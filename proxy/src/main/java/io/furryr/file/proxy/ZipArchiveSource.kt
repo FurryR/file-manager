@@ -7,7 +7,6 @@ import io.furryr.file.core.source.SeekableCacheFileSource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.io.FileOutputStream
 import java.io.InputStream
 import java.util.zip.Inflater
 import java.util.zip.InflaterInputStream
@@ -238,12 +237,11 @@ class ZipArchiveSource private constructor(
                             throw error
                         }
                     } else {
-                        val temp = try {
+                        val staged = try {
                             stage(stagingDir, opened)
                         } finally {
                             runCatching { opened.close() }
                         }
-                        val staged = SeekableCacheFileSource(temp, OpenMode.READ)
                         try {
                             fromSource(staged)
                         } catch (error: Throwable) {
@@ -254,22 +252,26 @@ class ZipArchiveSource private constructor(
                 }
             }
 
-        /** Copy a stream-only backend once; [SeekableCacheFileSource] deletes it on close. */
-        private fun stage(stagingDir: File, source: FileSource): File {
+        /** Copy a stream-only backend once into an unlinked staging file. */
+        private fun stage(stagingDir: File, source: FileSource): FileSource {
             val temp = File.createTempFile("archive-", ".zip", stagingDir)
-            try {
-                FileOutputStream(temp).use { output ->
-                    var offset = 0L
-                    while (true) {
-                        val chunk = source.readChunk(offset, 256 * 1024)
-                        if (chunk.isEmpty()) break
-                        output.write(chunk)
-                        offset += chunk.size
-                    }
-                }
-                return temp
+            val staged = try {
+                SeekableCacheFileSource(temp, OpenMode.READ_WRITE)
             } catch (error: Throwable) {
                 runCatching { temp.delete() }
+                throw error
+            }
+            try {
+                var offset = 0L
+                while (true) {
+                    val chunk = source.readChunk(offset, 256 * 1024)
+                    if (chunk.isEmpty()) break
+                    staged.writeAt(offset, chunk)
+                    offset += chunk.size
+                }
+                return staged
+            } catch (error: Throwable) {
+                runCatching { staged.close() }
                 throw error
             }
         }

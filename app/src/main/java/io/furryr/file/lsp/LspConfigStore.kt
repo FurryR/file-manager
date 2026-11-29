@@ -51,8 +51,6 @@ internal object LspConfigStore {
     private const val PREFS = "lsp_settings"
     private const val CONFIG = "config"
     private const val GENERATION = "generation"
-    private const val LEGACY_PREFS = "editor_lsp"
-    private const val LEGACY_SUFFIX = ".command"
 
     fun load(context: Context): LspUserConfig {
         val raw = prefs(context).getString(CONFIG, null) ?: return LspUserConfig()
@@ -90,33 +88,6 @@ internal object LspConfigStore {
         val config = load(context)
         if (config.languages.isEmpty() && config.overrides.isEmpty()) return null
         return toJson(config)
-    }
-
-    /**
-     * Bridge the old `editor_lsp` per-language commands. Container/root are
-     * not copied: the runtime derives both from the file's VFS node.
-     */
-    fun migrateLegacy(context: Context) {
-        val legacy = context.getSharedPreferences(LEGACY_PREFS, Context.MODE_PRIVATE)
-        if (legacy.all.isEmpty()) return
-        if (prefs(context).contains(CONFIG)) {
-            legacy.edit().clear().apply()
-            return
-        }
-        val languages = legacy.all.mapNotNull { (key, value) ->
-            if (!key.endsWith(LEGACY_SUFFIX)) return@mapNotNull null
-            val id = key.removeSuffix(LEGACY_SUFFIX)
-            val command = (value as? String)?.trim().orEmpty()
-            if (id.isBlank() || command.isBlank()) return@mapNotNull null
-            LspLanguageRule(
-                id = id,
-                label = id,
-                command = listOf("/bin/sh"),
-                args = listOf("-c", "exec $command"),
-            )
-        }
-        if (languages.isNotEmpty()) save(context, LspUserConfig(languages = languages))
-        legacy.edit().clear().apply()
     }
 
     private fun languageRule(id: String, value: JSONObject): LspLanguageRule {

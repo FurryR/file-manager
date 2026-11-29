@@ -32,7 +32,6 @@ private const val TAG = "TermuxTerminal"
 /** How a terminal tab is spawned; captured when the tab is created. */
 private data class TerminalSpec(
     val label: String,
-    val remote: Boolean,
     val provider: ExecProvider,
     val cwd: VFolder,
     val vfs: Vfs,
@@ -79,7 +78,8 @@ internal class TermuxTerminalTab private constructor(
         private set
     override var connectionLost by mutableStateOf(false)
         private set
-    override val remote: Boolean = spec.remote
+    override var remote by mutableStateOf(false)
+        private set
     override var session by mutableStateOf<TerminalSession?>(null)
         private set
     private var closed = false
@@ -114,7 +114,10 @@ internal class TermuxTerminalTab private constructor(
         error = null
         scope.launch {
             withContext(Dispatchers.IO) { spec.create(24, 80, id) }
-                .mapCatching { SessionManager.createSession(it, context, id).getOrThrow() }
+                .mapCatching { process ->
+                    remote = process.remote
+                    SessionManager.createSession(process, context, id).getOrThrow()
+                }
                 .onSuccess {
                     bind(it)
                     ready.complete(Unit)
@@ -240,7 +243,6 @@ internal class TermuxTerminalTab private constructor(
             label: String,
             provider: ExecProvider,
             cwd: VFolder,
-            remote: Boolean = false,
             vfs: Vfs,
             create: suspend (rows: Int, cols: Int, terminalId: String) -> Result<TerminalProcess>,
         ): TermuxTerminalTab =
@@ -248,7 +250,6 @@ internal class TermuxTerminalTab private constructor(
                 context.applicationContext,
                 TerminalSpec(
                     label = label,
-                    remote = remote,
                     provider = provider,
                     cwd = cwd,
                     vfs = vfs,

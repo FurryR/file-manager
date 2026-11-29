@@ -23,7 +23,7 @@ internal class ErrorRendererSession(
     override val title: String get() = path
     override val suppressBookmark: Boolean get() = true
     override val isLocationRenderer: Boolean get() = locationPage
-    override fun close() = Unit
+    override fun dispose() = Unit
 }
 
 /**

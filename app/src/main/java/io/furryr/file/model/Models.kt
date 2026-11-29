@@ -71,8 +71,7 @@ class Page(
     fun close() {
         val current = renderer ?: return
         renderer = null
-        runCatching { current.onRelease() }
-        current.close()
+        current.dispose()
     }
 }
 

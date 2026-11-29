@@ -12,6 +12,9 @@ interface TerminalProcess {
     /** Container this shell runs in, or null for host and remote shells. */
     val containerName: String? get() = null
 
+    /** True when the shell lives behind a network connection, not a local PTY. */
+    val remote: Boolean get() = false
+
     /** Fill [buffer]; -1 ends the stream. */
     fun read(buffer: ByteArray, offset: Int, length: Int): Int
 

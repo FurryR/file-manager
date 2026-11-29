@@ -1,6 +1,7 @@
 package io.furryr.file
 
 import android.content.Context
+import android.util.Log
 import io.furryr.file.agent.AgentEnvironment
 import io.furryr.file.agent.AgentSettings
 import io.furryr.file.cache.CacheJanitor
@@ -19,7 +20,6 @@ import io.furryr.file.editor.EditorFactory
 import io.furryr.file.editor.EditorLanguages
 import io.furryr.file.forward.ShareToken
 import io.furryr.file.lsp.LspCatalog
-import io.furryr.file.lsp.LspConfigStore
 import io.furryr.file.home.HomeStore
 import io.furryr.file.provider.DocumentFileProvider
 import io.furryr.file.provider.FtpProvider
@@ -66,10 +66,8 @@ fun ensureProcessServices(context: Context) {
     WebTransfers.init { WebTransferService.start(appContext) }
     AgentSettings.install(appContext)
     runCatching { UserScriptEngine.load(appContext) }
+        .onFailure { Log.e("UserScript", "Could not load installed scripts", it) }
     PulseSettings.install(appContext)
-    // Bridge the old per-language command store once. Container/root were
-    // workarounds; the new runtime derives both from the file's VFS node.
-    LspConfigStore.migrateLegacy(appContext)
     // Languages added through the settings page still get an editor entry, so
     // a new extension is editable before any TextMate grammar exists.
     LspCatalog.load(appContext).editorLanguages().forEach { language ->
@@ -100,8 +98,8 @@ fun ensureProcessServices(context: Context) {
         }
     }
     processInstalled = true
-    // Reclaim staging files and container runtime dirs left by a killed
-    // process, a deleted container or a rename. Cache-only, background thread.
+    // Reclaim container runtime dirs left by a killed process, a deleted
+    // container or a rename. Cache-only, background thread.
     Thread {
         runCatching { CacheJanitor.sweep(appContext) }
     }.apply { isDaemon = true }.start()

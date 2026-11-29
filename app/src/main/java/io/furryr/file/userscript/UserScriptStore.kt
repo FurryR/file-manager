@@ -9,6 +9,8 @@ import java.io.File
 import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.nio.file.Files
+import java.nio.file.NoSuchFileException
 import java.security.MessageDigest
 import java.util.UUID
 import java.util.zip.GZIPInputStream
@@ -215,14 +217,13 @@ object UserScriptStore {
     fun requires(context: Context, scriptId: String): List<UserScriptRequire> {
         val root = requireDirectory(context, scriptId)
         val manifest = readManifest(File(root, MANIFEST))
-        return manifest.mapNotNull { item ->
+        return manifest.map { item ->
             val name = item.optString("file")
             val body = File(root, name)
-            if (!body.isFile) return@mapNotNull null
             UserScriptRequire(
                 url = item.optString("url"),
                 sha256 = item.optString("sha256"),
-                body = runCatching { body.readText() }.getOrNull() ?: return@mapNotNull null,
+                body = body.readText(),
             )
         }
     }
@@ -230,15 +231,14 @@ object UserScriptStore {
     fun resources(context: Context, scriptId: String): List<UserScriptResource> {
         val root = resourceDirectory(context, scriptId)
         val manifest = readManifest(File(root, MANIFEST))
-        return manifest.mapNotNull { item ->
+        return manifest.map { item ->
             val name = item.optString("name")
             val body = File(root, item.optString("file"))
-            if (!body.isFile) return@mapNotNull null
             UserScriptResource(
                 name = name,
                 url = item.optString("url"),
                 sha256 = item.optString("sha256"),
-                body = runCatching { body.readBytes() }.getOrNull() ?: return@mapNotNull null,
+                body = body.readBytes(),
             )
         }
     }
@@ -275,12 +275,12 @@ object UserScriptStore {
 
     private fun readScripts(context: Context): List<UserScript> {
         val raw = prefs(context).getString(KEY_SCRIPTS, null) ?: return emptyList()
-        val array = runCatching { JSONArray(raw) }.getOrNull() ?: return emptyList()
+        val array = JSONArray(raw)
         return buildList {
             for (index in 0 until array.length()) {
                 val item = array.optJSONObject(index) ?: continue
                 val id = item.optString("id").takeIf { it.isNotBlank() } ?: continue
-                val body = runCatching { scriptFile(context, id).readText() }.getOrNull() ?: continue
+                val body = scriptFile(context, id).readText()
                 add(
                     UserScript(
                         id = id,
@@ -368,9 +368,12 @@ object UserScriptStore {
     }
 
     private fun readValues(context: Context, scriptId: String): Map<String, String> {
-        val text = runCatching { valuesFile(context, scriptId).readText() }.getOrNull()
-            ?: return emptyMap()
-        val json = runCatching { JSONObject(text) }.getOrNull() ?: return emptyMap()
+        val text = try {
+            String(Files.readAllBytes(valuesFile(context, scriptId).toPath()), Charsets.UTF_8)
+        } catch (_: NoSuchFileException) {
+            return emptyMap()
+        }
+        val json = JSONObject(text)
         return buildMap {
             for (key in json.keys()) put(key, json.optString(key))
         }
@@ -412,8 +415,12 @@ object UserScriptStore {
     }
 
     private fun readManifest(file: File): List<JSONObject> {
-        if (!file.isFile) return emptyList()
-        val array = runCatching { JSONArray(file.readText()) }.getOrNull() ?: return emptyList()
+        val text = try {
+            String(Files.readAllBytes(file.toPath()), Charsets.UTF_8)
+        } catch (_: NoSuchFileException) {
+            return emptyList()
+        }
+        val array = JSONArray(text)
         return buildList {
             for (index in 0 until array.length()) {
                 array.optJSONObject(index)?.let(::add)

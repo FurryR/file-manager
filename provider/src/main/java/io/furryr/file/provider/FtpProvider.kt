@@ -19,9 +19,9 @@ import org.apache.commons.net.ftp.FTPClient
 import org.apache.commons.net.ftp.FTPFile
 import java.io.File
 import java.io.FileNotFoundException
-import java.io.FileOutputStream
 import java.io.FilterInputStream
 import java.io.InputStream
+import java.io.OutputStream
 
 /**
  * FileProvider for remote FTP servers.
@@ -172,25 +172,31 @@ class FtpProvider(
             return@runCatching StreamFileSource(inputStream = wrapped, size = size, absolutePath = null)
         }
         val staged = File.createTempFile("ftp-", ".stage", cacheDir)
-        if (mode == OpenMode.READ_WRITE) {
-            try {
-                if (!ftp.retrieveFile(remotePath, FileOutputStream(staged))) {
-                    throw FileNotFoundException("Not found: $path")
-                }
-            } catch (failure: Throwable) {
-                staged.delete()
-                throw failure
-            }
-        }
         try {
             SeekableCacheFileSource(
                 staged,
                 mode,
                 "ftp://${server.host}$remotePath",
-                commit = { file ->
-                    val stored = file.inputStream().use { ftp.storeFile(remotePath, it) }
+                commit = { input, _ ->
+                    val stored = ftp.storeFile(remotePath, input)
                     if (!stored) throw IllegalStateException("Failed to write: $path")
                 },
+                preload = if (mode == OpenMode.READ_WRITE) { cache ->
+                    val sink = object : OutputStream() {
+                        private var offset = 0L
+                        override fun write(b: Int) {
+                            cache.writeAt(offset, byteArrayOf(b.toByte()))
+                            offset++
+                        }
+                        override fun write(b: ByteArray, off: Int, len: Int) {
+                            cache.writeAt(offset, b.copyOfRange(off, off + len))
+                            offset += len
+                        }
+                    }
+                    if (!ftp.retrieveFile(remotePath, sink)) {
+                        throw FileNotFoundException("Not found: $path")
+                    }
+                } else null,
             )
         } catch (failure: Throwable) {
             staged.delete()

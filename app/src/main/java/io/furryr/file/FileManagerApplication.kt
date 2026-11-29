@@ -16,6 +16,8 @@ import java.io.File
 class FileManagerApplication : Application() {
     override fun onCreate() {
         super.onCreate()
+        // Run format/data migrations before any store reads persisted files.
+        runCatching { io.furryr.file.store.migrations.AppDataMigrations.runIfNeeded(this) }
         runCatching { PickerTokens.install(File(filesDir, "picker-token.bin")) }
         CrashReporter.install(this)
         // Loads the serialized engine on a worker thread; a disabled blocker

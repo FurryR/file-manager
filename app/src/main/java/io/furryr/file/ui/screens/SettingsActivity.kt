@@ -75,6 +75,7 @@ import io.furryr.file.editor.EditorPreferences
 import io.furryr.file.picker.FilePickerActivity
 import io.furryr.file.picker.PickerDocuments
 import io.furryr.file.pulse.PulseManager
+import io.furryr.file.settings.BiometricGate
 import io.furryr.file.settings.PulseSettings
 import io.furryr.file.settings.SettingsBackup
 import io.furryr.file.ui.theme.FileManagerTheme
@@ -234,6 +235,10 @@ private fun SettingsMainPage(
         }
     }
 
+    val importGateTitle = stringResource(R.string.biometric_import_title)
+    val exportGateTitle = stringResource(R.string.biometric_export_title)
+    val gateSubtitle = stringResource(R.string.biometric_subtitle)
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -304,6 +309,22 @@ private fun SettingsMainPage(
                 value = stringResource(R.string.userscripts_count, userScriptCount),
                 onClick = {
                     context.startActivity(Intent(context, UserScriptSettingsActivity::class.java))
+                },
+            )
+            SettingsDivider()
+            SettingsValueRow(
+                title = stringResource(R.string.settings_site_data),
+                value = stringResource(R.string.settings_site_data_desc),
+                onClick = {
+                    context.startActivity(Intent(context, SiteDataActivity::class.java))
+                },
+            )
+            SettingsDivider()
+            SettingsValueRow(
+                title = stringResource(R.string.settings_clear_data),
+                value = stringResource(R.string.settings_clear_data_desc),
+                onClick = {
+                    context.startActivity(Intent(context, ClearSiteDataActivity::class.java))
                 },
             )
             SettingsDivider()
@@ -420,24 +441,30 @@ private fun SettingsMainPage(
 
             fun storeFont(uri: Uri, editor: Boolean) {
                 scope.launch {
+                    val key = if (editor) EditorPreferences.FONT_KEY else "terminal_font"
+                    val previous = prefs.getString(key, "").orEmpty()
                     val path = withContext(Dispatchers.IO) {
                         val displayName = PickerDocuments.pathOf(uri)?.substringAfterLast('/')
                             ?.takeIf { it.isNotBlank() } ?: "custom_font.ttf"
-                        val dest = if (editor) File(context.cacheDir, "fonts/editor/$displayName")
-                        else File(context.cacheDir, "fonts/$displayName")
+                        val root = File(context.filesDir, "fonts")
+                        val dest = if (editor) File(root, "editor/$displayName")
+                        else File(root, displayName)
                         dest.parentFile?.mkdirs()
                         context.contentResolver.openInputStream(uri)?.use { input ->
                             dest.outputStream().use { output -> input.copyTo(output) }
                         }
+                        // Drop the font this setting replaced. Older builds kept
+                        // copies in cacheDir, which a cache clear silently lost.
+                        if (previous.isNotEmpty() && previous != dest.absolutePath) {
+                            val old = File(previous)
+                            val owned = File(context.filesDir, "fonts").path + File.separator
+                            val legacy = File(context.cacheDir, "fonts").path + File.separator
+                            if (old.path.startsWith(owned) || old.path.startsWith(legacy)) old.delete()
+                        }
                         dest.absolutePath
                     }
-                    if (editor) {
-                        editorFont = path
-                        prefs.edit().putString(EditorPreferences.FONT_KEY, path).apply()
-                    } else {
-                        terminalFont = path
-                        prefs.edit().putString("terminal_font", path).apply()
-                    }
+                    if (editor) editorFont = path else terminalFont = path
+                    prefs.edit().putString(key, path).apply()
                 }
             }
 
@@ -555,9 +582,11 @@ private fun SettingsMainPage(
                 title = stringResource(R.string.settings_config_import),
                 value = stringResource(R.string.settings_config_import_desc),
                 onClick = {
-                    configImportLauncher.launch(
-                        pickerIntent(Intent.ACTION_OPEN_DOCUMENT, "application/json"),
-                    )
+                    BiometricGate.require(context, importGateTitle, gateSubtitle) {
+                        configImportLauncher.launch(
+                            pickerIntent(Intent.ACTION_OPEN_DOCUMENT, "application/json"),
+                        )
+                    }
                 },
             )
             SettingsDivider()
@@ -565,13 +594,15 @@ private fun SettingsMainPage(
                 title = stringResource(R.string.settings_config_export),
                 value = stringResource(R.string.settings_config_export_desc),
                 onClick = {
-                    configExportLauncher.launch(
-                        pickerIntent(
-                            Intent.ACTION_CREATE_DOCUMENT,
-                            "application/json",
-                            title = "file-manager-config.json",
-                        ),
-                    )
+                    BiometricGate.require(context, exportGateTitle, gateSubtitle) {
+                        configExportLauncher.launch(
+                            pickerIntent(
+                                Intent.ACTION_CREATE_DOCUMENT,
+                                "application/json",
+                                title = "file-manager-config.json",
+                            ),
+                        )
+                    }
                 },
             )
             SettingsDivider()

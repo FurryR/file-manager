@@ -15,7 +15,7 @@ import io.furryr.file.R
 import io.furryr.file.container.ContainerUris
 import io.furryr.file.model.PageIcon
 import io.furryr.file.provider.ProviderSchemes
-import io.furryr.file.clipboard.ClipboardAction
+import io.furryr.file.clipboard.ClipboardEntry
 import io.furryr.file.clipboard.ClipboardState
 import io.furryr.file.clipboard.ClipboardSink
 import io.furryr.file.clipboard.ClipboardStore
@@ -25,20 +25,18 @@ import io.furryr.file.core.VFile
 import io.furryr.file.core.VFolder
 import io.furryr.file.core.Vfs
 import io.furryr.file.core.model.FileEntry
-import io.furryr.file.home.Bookmarks
 import io.furryr.file.home.HomeEntry
 import io.furryr.file.home.HomeEntryKind
-import io.furryr.file.home.HomeStore
 import io.furryr.file.isHomePath
 import io.furryr.file.model.summary
 import io.furryr.file.provider.terminal.ExecProvider
 import io.furryr.file.terminal.TermuxTerminalTab
 import io.furryr.file.ui.components.BatchRenameDialog
-import io.furryr.file.ui.components.ContextMenu
 import io.furryr.file.ui.components.CreateDialog
 import io.furryr.file.ui.components.DeleteConfirmDialog
 import io.furryr.file.ui.components.RenameDialog
 import io.furryr.file.ui.util.errorText
+import io.furryr.file.ui.util.localFolderTitle
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -88,18 +86,6 @@ private fun String.pathLabel(): String? {
     val parsed = runCatching { Path.parse(this) }.getOrNull()
     return parsed?.name?.takeIf { it.isNotBlank() }
         ?: substringAfterLast('/').ifBlank { this }
-}
-
-/** Local volume labels change only presentation, never a node's address. */
-internal fun localFolderTitle(context: Context, path: Path): String? {
-    if (path.isViewed || (path.scheme != null && path.scheme != "file")) return null
-    val segments = path.segmentList
-    return when {
-        segments.isEmpty() -> context.getString(R.string.nav_root)
-        segments.size == 3 && segments[0] == "storage" && segments[1] == "emulated" &&
-            segments[2].isNotEmpty() && segments[2].all(Char::isDigit) -> context.getString(R.string.picker_root)
-        else -> null
-    }
 }
 
 /**
@@ -182,11 +168,7 @@ internal class FolderRendererSession(
         this.host = host
     }
 
-    override fun onRelease() {
-        listing.close()
-    }
-
-    override fun close() {
+    override fun dispose() {
         listing.close()
         scope.cancel()
     }
@@ -261,10 +243,6 @@ class FolderRenderer(
             (listing.loadedCapabilities.rename == null && listing.loadedCapabilities.delete == null)
 
     override val isLocationRenderer: Boolean get() = true
-
-    /** Long-press opens the renderer's own entry menu, not a shell dialog. */
-    var menuEntry by mutableStateOf<FileEntry?>(null)
-        internal set
 
     /** The renderer's own create dialog, opened by the "+" slot. */
     var showCreateDialog by mutableStateOf(false)
@@ -398,7 +376,48 @@ class FolderRenderer(
                 onClick = { showSortDialog = true },
             ),
         )
+        val hereFolder = listing.loadedFolder ?: state.folder
+        add(
+            RendererMenuItem(
+                title = context.getString(R.string.select_here),
+                icon = Icons.Default.SelectAll,
+                enabled = hereFolder != null && !ClipboardStore.state.inTransfer,
+                onClick = ::selectHere,
+            ),
+        )
         bookmarkMenuItem(context, bookmarkEntry())?.let(::add)
+    }
+
+    /** Select the folder being browsed, or its archive file at a view root. */
+    internal fun selectHere() {
+        val folder = listing.loadedFolder ?: state.folder ?: return
+        val host = folderSession.host ?: return
+        folderSession.scope.launch {
+            val node = if (folder.path.isViewed &&
+                folder.path.views.lastOrNull().isNullOrEmpty()
+            ) {
+                val backing = folder.path.parent() ?: return@launch
+                withContext(Dispatchers.IO) { vfs.node(backing).getOrNull() }
+            } else {
+                folder
+            }
+            // The page may have been left while the backing file resolved.
+            if (node == null || host.folderView() == null) return@launch
+            listing.clearDisplayedSelection()
+            ClipboardStore.select(listOf(ClipboardEntry(node, node.name)))
+        }
+    }
+
+    internal fun openEntryMenu(entry: FileEntry) {
+        val host = folderSession.host ?: return
+        if (ClipboardStore.state.inTransfer) return
+        val seeded = ClipboardStore.state.entries.isEmpty()
+        if (seeded) ClipboardStore.select(listing.clipboardEntries(listOf(entry)))
+        if (ClipboardStore.state.entries.isEmpty()) return
+        host.showFileMenu {
+            // Copy/move replaces the seeded target with a frozen payload.
+            if (seeded && !ClipboardStore.state.inTransfer) ClipboardStore.clear()
+        }
     }
 
     override val capabilities: RenderCapabilities
@@ -411,7 +430,13 @@ class FolderRenderer(
                     return@let null
                 }
                 TerminalFactory { ctx ->
-                    TermuxTerminalTab.start(ctx, current.name, exec, current, vfs = vfs) { rows, cols, terminalId ->
+                    TermuxTerminalTab.start(
+                        ctx,
+                        current.name,
+                        exec,
+                        current,
+                        vfs = vfs,
+                    ) { rows, cols, terminalId ->
                         exec.terminal(current, rows, cols, terminalId)
                     }
                 }
@@ -575,15 +600,12 @@ class FolderRenderer(
     }
 
     override fun blur() {
-        menuEntry = null
         showCreateDialog = false
         showSortDialog = false
         listing.clearDisplayedSelection()
     }
 
-    override fun onRelease() = folderSession.onRelease()
-
-    override fun close() = folderSession.close()
+    override fun dispose() = folderSession.dispose()
 
     override fun reset() = folderSession.reset()
 }
@@ -631,72 +653,12 @@ internal class FolderSessionView(
                         }
                     }
                 },
-                onLongPress = { entry -> renderer.menuEntry = entry },
+                onLongPress = { entry -> renderer.openEntryMenu(entry) },
                 opening = state.opening,
                 onCancelOpening = host::cancelOpening,
                 onFileDragStart = host::onFileDragStart,
                 onFileDragEnd = host::onFileDragEnd,
             )
-            renderer.menuEntry?.let { entry ->
-                val selected = listing.selectedEntries
-                val batch = selected.ifEmpty { listOf(entry) }
-                val readOnly = renderer.isReadOnly()
-                // Reading the revision subscribes this menu to bookmark edits.
-                HomeStore.revision()
-                val bookmarkEntry = HomeEntry(
-                    kind = if (entry.isDirectory) HomeEntryKind.FOLDER else HomeEntryKind.FILE,
-                    location = entry.path,
-                    title = if (entry.isDirectory) localFolderTitle(context, Path.parse(entry.path)) ?: entry.name else entry.name,
-                    detail = entry.path,
-                )
-                val bookmarked = Bookmarks.isBookmarked(bookmarkEntry)
-                ContextMenu(
-                    entry = entry,
-                    onDismiss = { renderer.menuEntry = null },
-                    onCopy = {
-                        host.putOnClipboard(listing.clipboardEntries(batch), ClipboardAction.COPY)
-                        renderer.menuEntry = null
-                    },
-                    onMove = {
-                        host.putOnClipboard(listing.clipboardEntries(batch), ClipboardAction.MOVE)
-                        renderer.menuEntry = null
-                    },
-                    onRename = {
-                        renderer.requestRename(batch)
-                        renderer.menuEntry = null
-                    },
-                    onDelete = {
-                        renderer.requestDelete(batch)
-                        renderer.menuEntry = null
-                    },
-                    onProperties = {
-                        host.requestProperties(entry)
-                        renderer.menuEntry = null
-                    },
-                    onShare = {
-                        host.requestShare(listing.clipboardEntries(batch))
-                        renderer.menuEntry = null
-                    },
-                    onOpenWith = {
-                        renderer.menuEntry = null
-                        scope.launch {
-                            val node = withContext(Dispatchers.IO) {
-                                host.vfs.node(entry.path).getOrNull()
-                            } as? VFile ?: return@launch
-                            host.open(host.opener.chooser(node))
-                        }
-                    },
-                    onBookmark = {
-                        renderer.menuEntry = null
-                        Bookmarks.toggle(bookmarkEntry)
-                    },
-                    bookmarked = bookmarked,
-                    canCopy = true,
-                    canMove = !readOnly,
-                    canShare = batch.all { !it.isDirectory },
-                    canModify = !readOnly,
-                )
-            }
             if (renderer.showCreateDialog) {
                 CreateDialog(
                     initialPath = listing.loadedPath ?: state.path,

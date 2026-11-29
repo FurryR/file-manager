@@ -118,5 +118,5 @@ internal class GenericRendererSession(
     internal val state: GenericPageState = seedState ?: GenericPageState()
     override val title: String get() = file.name
     override val suppressBookmark: Boolean get() = true
-    override fun close() = Unit
+    override fun dispose() = Unit
 }

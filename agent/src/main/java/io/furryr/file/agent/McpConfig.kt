@@ -2,10 +2,12 @@ package io.furryr.file.agent
 
 import io.furryr.file.core.FileWorld
 import io.furryr.file.core.Path
+import io.furryr.file.core.exception.NodeNotFoundException
+import io.furryr.file.core.runCatchingCancellable
 import io.furryr.file.core.source.OpenMode
 import io.furryr.file.daemon.DaemonTarget
-import org.json.JSONArray
 import org.json.JSONObject
+import java.io.IOException
 
 /**
  * Resolve the remote MCP server catalog for one caller. Global servers come
@@ -21,8 +23,7 @@ object McpConfig {
 
     suspend fun servers(target: DaemonTarget, cwd: String, world: FileWorld): List<AgentMcpServer> {
         val merged = LinkedHashMap<String, AgentMcpServer>()
-        runCatching { AgentEnvironment.globalMcpServers?.invoke().orEmpty() }
-            .getOrDefault(emptyList())
+        AgentEnvironment.globalMcpServers?.invoke().orEmpty()
             .forEach { merged[it.name] = it }
         if (AgentEnvironment.workspaceMcpEnabled?.invoke() == true) {
             val chain = ancestorChain(target, cwd)
@@ -52,9 +53,17 @@ object McpConfig {
         world: FileWorld,
     ): List<AgentMcpServer> {
         val path = directory.child(".agent").child("mcp.json").toString()
-        val text = runCatching { readText(path, world) }.getOrNull() ?: return emptyList()
-        val root = runCatching { JSONObject(text) }.getOrNull() ?: return emptyList()
-        val servers = root.optJSONObject("mcpServers") ?: return emptyList()
+        val text = runCatchingCancellable { readText(path, world) }.getOrElse { error ->
+            if (error is NodeNotFoundException) return emptyList()
+            throw IOException("Could not read MCP configuration: $path", error)
+        }
+        val root = try {
+            JSONObject(text)
+        } catch (error: org.json.JSONException) {
+            throw IOException("Invalid MCP configuration: $path", error)
+        }
+        if (!root.has("mcpServers")) return emptyList()
+        val servers = root.getJSONObject("mcpServers")
         val result = ArrayList<AgentMcpServer>()
         for (name in servers.keys()) {
             val entry = servers.optJSONObject(name) ?: continue

@@ -7,6 +7,8 @@ import io.furryr.file.core.NodeOps
 import io.furryr.file.core.VFile
 import io.furryr.file.core.VFolder
 import io.furryr.file.core.VNode
+import io.furryr.file.core.exception.NodeNotFoundException
+import io.furryr.file.core.runCatchingCancellable
 import io.furryr.file.core.model.CopyProgress
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -42,7 +44,10 @@ data class ClipboardState(
     val action: ClipboardAction = ClipboardAction.NONE,
     val entries: List<ClipboardEntry> = emptyList(),
 ) {
-    val inTransfer: Boolean get() = action != ClipboardAction.NONE
+    val inTransfer: Boolean
+        get() = action == ClipboardAction.COPY || action == ClipboardAction.MOVE
+    val hasSelection: Boolean
+        get() = action == ClipboardAction.NONE && entries.isNotEmpty()
     val sourceParent: String get() = entries.firstOrNull()?.node?.parent?.name.orEmpty()
     val paths: Set<String> get() = entries.mapTo(HashSet(entries.size)) { it.node.path.toString() }
 }
@@ -65,7 +70,7 @@ object ClipboardStore {
 
     /** Freeze the current selection into a cross-tab copy/move payload. */
     fun begin(entries: List<ClipboardEntry>, action: ClipboardAction) {
-        require(action != ClipboardAction.NONE)
+        require(action == ClipboardAction.COPY || action == ClipboardAction.MOVE)
         if (entries.isEmpty()) return
         state = ClipboardState(action, entries.distinctBy { it.node.path.toString() })
     }
@@ -95,7 +100,7 @@ object ClipboardTransfer {
         folder: VFolder,
         nodeOps: NodeOps,
         onProgress: (CopyProgress) -> Unit,
-    ): Result<Unit> = runCatching {
+    ): Result<Unit> = runCatchingCancellable {
         require(state.inTransfer) { "Nothing to paste" }
         for (entry in state.entries) {
             currentCoroutineContext().ensureActive()
@@ -126,11 +131,15 @@ object ClipboardTransfer {
     }
 
     /** The child folder [name] of [folder], created when missing. */
-    private suspend fun destinationFolder(folder: VFolder, name: String): VFolder =
-        when (val node = folder.child(name).getOrNull()) {
-            null -> folder.mkdir(name).getOrThrow()
+    private suspend fun destinationFolder(folder: VFolder, name: String): VFolder {
+        val node = folder.child(name).getOrElse { error ->
+            if (error !is NodeNotFoundException) throw error
+            return folder.mkdir(name).getOrThrow()
+        }
+        return when (node) {
             is VFolder -> node
             is VFile -> error("$name is a file")
             else -> error("unsupported child: $name")
         }
+    }
 }

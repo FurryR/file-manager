@@ -4,6 +4,7 @@ import android.content.Context
 import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import io.furryr.file.store.migrations.AppDataMigrations
 
 /**
  * Ordered `(host, name, port, username, identity)` table shared by the FTP and
@@ -26,29 +27,59 @@ abstract class ServerDatabase<T>(
         sortOrder: Int,
     ) -> T,
     private val nameOf: (T) -> String,
-) : SQLiteOpenHelper(context, name, null, 2) {
-
-    override fun onCreate(db: SQLiteDatabase) {
-        db.execSQL(
-            """
-            CREATE TABLE servers (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                host TEXT NOT NULL UNIQUE,
-                name TEXT NOT NULL,
-                port INTEGER NOT NULL DEFAULT $defaultPort,
-                username TEXT NOT NULL DEFAULT '',
-                password TEXT NOT NULL DEFAULT '',
-                identity_id TEXT NOT NULL DEFAULT '',
-                sort_order INTEGER NOT NULL DEFAULT 0
+) {
+    private class Helper(
+        context: Context,
+        name: String,
+        private val defaultPort: Int,
+    ) : SQLiteOpenHelper(
+        context.applicationContext,
+        name,
+        null,
+        AppDataMigrations.versionCode(context),
+    ) {
+        override fun onCreate(db: SQLiteDatabase) {
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS servers (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    host TEXT NOT NULL UNIQUE,
+                    name TEXT NOT NULL,
+                    port INTEGER NOT NULL DEFAULT $defaultPort,
+                    username TEXT NOT NULL DEFAULT '',
+                    password TEXT NOT NULL DEFAULT '',
+                    identity_id TEXT NOT NULL DEFAULT '',
+                    sort_order INTEGER NOT NULL DEFAULT 0
+                )
+                """.trimIndent(),
             )
-            """.trimIndent(),
-        )
+        }
+
+        override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+            // Release versions carry unrelated changes, so every upgrade aligns
+            // the columns this schema expects instead of keying off a number.
+            ensureColumns(db)
+        }
+
+        private fun ensureColumns(db: SQLiteDatabase) {
+            val columns = mutableSetOf<String>()
+            db.rawQuery("PRAGMA table_info(servers)", null).use { cursor ->
+                val nameIndex = cursor.getColumnIndex("name")
+                while (cursor.moveToNext()) {
+                    if (nameIndex >= 0) columns.add(cursor.getString(nameIndex))
+                }
+            }
+            if ("password" !in columns) db.execSQL("ALTER TABLE servers ADD COLUMN password TEXT NOT NULL DEFAULT ''")
+            if ("identity_id" !in columns) db.execSQL("ALTER TABLE servers ADD COLUMN identity_id TEXT NOT NULL DEFAULT ''")
+            if ("sort_order" !in columns) db.execSQL("ALTER TABLE servers ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0")
+        }
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, oldV: Int, newV: Int) {
-        if (oldV < 2) db.execSQL("ALTER TABLE servers ADD COLUMN identity_id TEXT NOT NULL DEFAULT ''")
-    }
+    private val helper = Helper(context, name, defaultPort)
+    private val database: SQLiteDatabase get() = helper.writableDatabase
 
+    protected val writableDatabase: SQLiteDatabase get() = database
+    protected val readableDatabase: SQLiteDatabase get() = helper.readableDatabase
     fun insert(host: String, name: String, port: Int, username: String, identityId: String) {
         writableDatabase.execSQL(
             "INSERT OR IGNORE INTO servers (host, name, port, username, password, identity_id, sort_order) VALUES (?, ?, ?, ?, '', ?, (SELECT COALESCE(MAX(sort_order),0)+1 FROM servers))",

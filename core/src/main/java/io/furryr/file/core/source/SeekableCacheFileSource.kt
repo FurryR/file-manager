@@ -1,19 +1,51 @@
 package io.furryr.file.core.source
 
 import java.io.File
+import java.io.FileInputStream
+import java.io.FilterInputStream
+import java.io.InputStream
 import java.io.RandomAccessFile
 
-/** Private local staging file. A writable close commits synchronously and propagates failure. */
+/**
+ * Private local staging file. The directory entry is removed as soon as the
+ * handle is open, so the inode lives only while this source does and a killed
+ * process cannot leave a staging file behind.
+ *
+ * A writable close commits synchronously from the still-open handle and
+ * propagates failure. [preload] fills a freshly unlinked handle before the
+ * source is returned.
+ */
 class SeekableCacheFileSource(
     private val cacheFile: File,
     private val mode: OpenMode,
     override val absolutePath: String? = null,
-    private val commit: ((File) -> Unit)? = null,
+    private val commit: ((InputStream, Long) -> Unit)? = null,
+    preload: ((SeekableCacheFileSource) -> Unit)? = null,
 ) : FileSource() {
-    private val file = RandomAccessFile(cacheFile, if (mode == OpenMode.READ) "r" else "rw")
+    private val file = RandomAccessFile(cacheFile, "rw")
+    private val unlinked = cacheFile.delete()
     private var closed = false
     private var dirty = mode == OpenMode.WRITE
     private var failed = false
+    private var preloading = false
+
+    init {
+        if (preload != null) {
+            preloading = true
+            try {
+                preload(this)
+            } catch (failure: Throwable) {
+                failed = true
+                runCatching { file.close() }
+                if (!unlinked) cacheFile.delete()
+                throw failure
+            } finally {
+                preloading = false
+            }
+            if (mode == OpenMode.READ) dirty = false
+        }
+    }
+
     override val readable get() = mode != OpenMode.WRITE
     override val writable get() = mode != OpenMode.READ
     override val seekable get() = true
@@ -28,7 +60,7 @@ class SeekableCacheFileSource(
         return bytes
     }
     @Synchronized override fun writeAt(offset: Long, data: ByteArray) {
-        check(!closed && writable) { "source is not writable" }
+        check(!closed && (writable || preloading)) { "source is not writable" }
         require(offset >= 0)
         file.seek(offset)
         try { file.write(data) } catch (failure: Throwable) { failed = true; throw failure }
@@ -36,7 +68,7 @@ class SeekableCacheFileSource(
     }
     @Synchronized override fun seek(position: Long) { check(!closed); require(position >= 0); file.seek(position) }
     @Synchronized override fun truncate(newSize: Long) {
-        check(!closed && writable) { "source is not writable" }
+        check(!closed && (writable || preloading)) { "source is not writable" }
         require(newSize >= 0)
         try { file.setLength(newSize) } catch (failure: Throwable) { failed = true; throw failure }
         dirty = true
@@ -45,10 +77,25 @@ class SeekableCacheFileSource(
         if (closed) return
         closed = true
         try {
-            try { if (dirty) file.fd.sync() } finally { file.close() }
-            if (dirty && !failed) commit?.invoke(cacheFile)
+            try {
+                if (dirty) file.fd.sync()
+                if (dirty && !failed) {
+                    val sink = commit
+                    if (sink != null) {
+                        file.seek(0)
+                        // The commit reader shares the open descriptor; its
+                        // close must not close the handle this source owns.
+                        val input = object : FilterInputStream(FileInputStream(file.fd)) {
+                            override fun close() = Unit
+                        }
+                        sink(input, file.length())
+                    }
+                }
+            } finally {
+                file.close()
+            }
         } finally {
-            if (cacheFile.exists() && !cacheFile.delete()) cacheFile.deleteOnExit()
+            if (!unlinked) cacheFile.delete()
         }
     }
     /** Discard a partial operation without publishing its staged bytes. */

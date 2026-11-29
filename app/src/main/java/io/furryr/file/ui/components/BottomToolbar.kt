@@ -66,8 +66,7 @@ fun BottomToolbar(
     onInvertSelection: () -> Unit = {},
     onCancelSelection: () -> Unit = {},
     onSelectSameType: () -> Unit = {},
-    onShare: () -> Unit = {},
-    canShare: Boolean = true,
+    onSelectionMenu: () -> Unit = {},
     copyActive: Boolean = false,
     canConfirmCopyMove: Boolean = true,
     onCopyMoveConfirm: () -> Unit = {},
@@ -141,8 +140,8 @@ fun BottomToolbar(
                 }
             }
             if (selectionMode && !copyActive) {
-                IconButton(enabled = canShare, onClick = onShare) {
-                    Icon(Icons.Default.Share, contentDescription = stringResource(R.string.share))
+                IconButton(onClick = onSelectionMenu) {
+                    Icon(Icons.Default.Menu, contentDescription = stringResource(R.string.cd_more))
                 }
             } else {
                 IconButton(

@@ -55,6 +55,12 @@ object HomeStore {
     /** Read in a composition to follow visits, titles and bookmark edits. */
     fun revision(): Int = revision
 
+    /** Re-read after an import replaced the persisted lists. */
+    @Synchronized
+    fun reload() {
+        if (::prefs.isInitialized) revision++
+    }
+
     @Synchronized
     fun recent(): List<HomeEntry> = read(RECENT_KEY)
 

@@ -60,9 +60,11 @@ object RemoteLocationStore : RemoteLocationSource {
     private var cached: List<RemoteLocation>? = null
     private var savedIdentities = emptyList<Identity>()
     private var savedHosts = emptyList<TrustedHost>()
+    private var formatVersion = 0
 
     @Synchronized fun init(context: Context) {
         storage = AtomicFile(File(context.noBackupFilesDir, "remote-locations.enc"))
+        formatVersion = io.furryr.file.store.migrations.AppDataMigrations.versionCode(context)
         cached = null
         savedIdentities = emptyList()
         savedHosts = emptyList()
@@ -100,30 +102,42 @@ object RemoteLocationStore : RemoteLocationSource {
             cached = emptyList()
             return
         }
+        val root = JSONObject(decryptText())
+        savedIdentities = identities(root)
+        savedHosts = hosts(root)
+        cached = locations(root.getJSONArray("locations")).sortedBy { it.sortOrder }
+    }
+
+    private fun decryptText(): String {
         val envelope = storage.openRead().use { JSONObject(it.readBytes().toString(Charsets.UTF_8)) }
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, decode(envelope.getString("iv"))))
-        val text = cipher.doFinal(decode(envelope.getString("data"))).toString(Charsets.UTF_8)
-        val legacy = text.trimStart().startsWith('[')
-        val root = if (legacy) JSONObject().put("locations", JSONArray(text)) else JSONObject(text)
-        savedIdentities = root.optJSONArray("keys")?.let { rows ->
-            (0 until rows.length()).map { i -> rows.getJSONObject(i).let { row ->
-                Identity(
-                    row.getString("id"),
-                    row.getString("name"),
-                    password = row.optString("password"),
-                    privateKey = row.optString("privateKey"),
-                    passphrase = row.optString("passphrase"),
-                )
-            } }
-        }.orEmpty()
-        savedHosts = root.optJSONArray("hosts")?.let { rows ->
-            (0 until rows.length()).map { i -> rows.getJSONObject(i).let { row ->
-                TrustedHost(row.getString("host"), row.getInt("port"), row.getString("key"))
-            } }
-        }.orEmpty()
-        val records = root.getJSONArray("locations")
-        val stored = (0 until records.length()).mapNotNull { index -> records.getJSONObject(index).let { row ->
+        val payload = JSONObject(cipher.doFinal(decode(envelope.getString("data"))).toString(Charsets.UTF_8))
+        // A payload from an older release is read as-is; its formatVersion names
+        // the versionCode that wrote it.
+        return payload.toString()
+    }
+
+    private fun identities(root: JSONObject): List<Identity> = root.optJSONArray("keys")?.let { rows ->
+        (0 until rows.length()).map { i -> rows.getJSONObject(i).let { row ->
+            Identity(
+                row.getString("id"),
+                row.getString("name"),
+                password = row.optString("password"),
+                privateKey = row.optString("privateKey"),
+                passphrase = row.optString("passphrase"),
+            )
+        } }
+    }.orEmpty()
+
+    private fun hosts(root: JSONObject): List<TrustedHost> = root.optJSONArray("hosts")?.let { rows ->
+        (0 until rows.length()).map { i -> rows.getJSONObject(i).let { row ->
+            TrustedHost(row.getString("host"), row.getInt("port"), row.getString("key"))
+        } }
+    }.orEmpty()
+
+    private fun locations(records: JSONArray): List<RemoteLocation> =
+        (0 until records.length()).mapNotNull { index -> records.getJSONObject(index).let { row ->
             val id = row.getString("id")
             val name = row.getString("name")
             val basePath = row.optString("basePath", "/")
@@ -142,20 +156,14 @@ object RemoteLocationStore : RemoteLocationSource {
                     username = row.optString("username"), password = row.optString("password"),
                     privateKey = row.optString("privateKey"), passphrase = row.optString("passphrase"),
                     hostKey = row.optString("hostKey"),
-                    identityId = row.optString("identityId")
-                        .ifBlank { row.optString("privateKeyId") },
+                    identityId = row.optString("identityId"),
                 )
                 else -> null
             }
         } }
-        val migrated = stored.map(::migrate).sortedBy { it.sortOrder }
-        cached = migrated
-        // Old records carried secrets inline; rewrite once they have been
-        // folded into identities so the file stops duplicating them.
-        if (legacy || migrated != stored.sortedBy { it.sortOrder }) write(migrated)
-    }
 
-    private fun migrate(location: RemoteLocation): RemoteLocation = when (location) {
+    /** Fold an inline secret into an identity before the connection is stored. */
+    private fun withIdentity(location: RemoteLocation): RemoteLocation = when (location) {
         is SshLocation -> {
             var identityId = location.identityId
             if (identityId.isBlank()) {
@@ -215,7 +223,7 @@ object RemoteLocationStore : RemoteLocationSource {
         val previousIdentities = savedIdentities
         val previousHosts = savedHosts
         try {
-            val migrated = migrate(location)
+            val migrated = withIdentity(location)
             val identityId = when (migrated) {
                 is SshLocation -> migrated.identityId
                 is AlistLocation -> migrated.identityId
@@ -418,7 +426,9 @@ object RemoteLocationStore : RemoteLocationSource {
         }) }
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, key())
-        val payload = JSONObject().put("locations", records)
+        val payload = JSONObject()
+            .put("formatVersion", formatVersion)
+            .put("locations", records)
             .put("keys", JSONArray().apply { savedIdentities.forEach { identity ->
                 put(JSONObject().put("id", identity.id).put("name", identity.name)
                     .put("password", identity.password)

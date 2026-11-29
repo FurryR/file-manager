@@ -237,7 +237,13 @@ internal class EditorRendererSession(
             val terminal = parentFolder?.let { folder ->
                 (folder.provider as? ExecProvider)?.let { exec ->
                     TerminalFactory { ctx ->
-                        TermuxTerminalTab.start(ctx, folder.name, exec, folder, vfs = vfs) { rows, cols, terminalId ->
+                        TermuxTerminalTab.start(
+                            ctx,
+                            folder.name,
+                            exec,
+                            folder,
+                            vfs = vfs,
+                        ) { rows, cols, terminalId ->
                             exec.terminal(folder, rows, cols, terminalId)
                         }
                     }
@@ -276,7 +282,7 @@ internal class EditorRendererSession(
         this.host = host
     }
 
-    override suspend fun requestUnload(context: RendererContext): Boolean {
+    override suspend fun close(context: RendererContext): Boolean {
         if (saving) {
             appContext?.let { error = it.getString(R.string.editor_saving_wait) }
             return false
@@ -814,7 +820,7 @@ internal class EditorRendererSession(
         editorView = null
     }
 
-    override fun close() {
+    override fun dispose() {
         if (closed) return
         closed = true
         pendingSave?.invoke(false)

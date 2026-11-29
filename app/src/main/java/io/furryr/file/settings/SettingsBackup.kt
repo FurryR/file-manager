@@ -1,6 +1,13 @@
 package io.furryr.file.settings
 
 import android.content.Context
+import android.util.Base64
+import android.util.Log
+import android.webkit.CookieManager
+import io.furryr.file.adblock.AdBlockEngine
+import io.furryr.file.adblock.AdBlockSettings
+import io.furryr.file.home.HomeEntryKind
+import io.furryr.file.home.HomeStore
 import io.furryr.file.provider.model.FtpServer
 import io.furryr.file.provider.model.SafLocation
 import io.furryr.file.provider.model.SftpServer
@@ -11,6 +18,7 @@ import io.furryr.file.provider.remote.SshLocation
 import io.furryr.file.store.IdentityRepository
 import io.furryr.file.store.LocationStores
 import io.furryr.file.store.RemoteLocationStore
+import io.furryr.file.store.WebLocationStore
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -24,8 +32,11 @@ import java.io.File
  * `sessions` (one entry per `agent/sessions/<id>.json`).
  */
 object SettingsBackup {
-    private const val VERSION = 1
     private const val SESSIONS = "agent/sessions"
+
+    /** Editable file trees the backup carries body-by-body. */
+    private val DATA_DIRS = listOf("userscripts", "adblock/lists")
+
     private val PREF_FILES = listOf(
         "settings",
         "agent_settings",
@@ -34,9 +45,13 @@ object SettingsBackup {
         "adblock_settings",
         "local_locations",
         "web_locations",
+        "home",
+        "userscript_settings",
     )
 
     fun export(context: Context): String {
+        // Ensure the default built-in lists and their toggles are persisted.
+        AdBlockSettings.lists(context)
         val prefsJson = JSONObject()
         for (name in PREF_FILES) {
             val values = JSONObject()
@@ -48,20 +63,24 @@ object SettingsBackup {
         val sessionsJson = JSONObject()
         for (file in File(context.filesDir, SESSIONS).listFiles().orEmpty()) {
             if (!file.isFile || !file.name.endsWith(".json")) continue
-            val body = runCatching { file.readText() }.getOrNull() ?: continue
+            val body = file.readText()
             sessionsJson.put(file.name, body)
         }
         return JSONObject()
-            .put("version", VERSION)
+            .put("version", versionCode(context))
             .put("prefs", prefsJson)
             .put("locations", exportLocations())
             .put("sessions", sessionsJson)
+            .put("cookies", exportCookies())
+            .put("files", exportFiles(context))
             .toString(2)
     }
 
     fun import(context: Context, text: String): Result<Unit> = runCatching {
         val root = JSONObject(text)
-        require(root.getInt("version") == VERSION) { "Unsupported configuration version" }
+        // The document names the versionCode that exported it; anything from an
+        // older release is merged with the same readers.
+        require(root.getInt("version") in 1..versionCode(context)) { "Unsupported configuration version" }
         val prefsJson = root.getJSONObject("prefs")
         for (name in PREF_FILES) {
             val values = prefsJson.optJSONObject(name) ?: continue
@@ -86,16 +105,101 @@ object SettingsBackup {
             editor.commit()
         }
         root.optJSONObject("locations")?.let(::importLocations)
-        val sessionsJson = root.optJSONObject("sessions") ?: return@runCatching
-        val directory = File(context.filesDir, SESSIONS)
-        directory.mkdirs()
-        for (name in sessionsJson.keys()) {
-            val safe = File(name).name
-            if (!safe.endsWith(".json") || safe != name) continue
-            val body = sessionsJson.optString(name)
-            if (body.isBlank()) continue
-            File(directory, safe).writeText(body)
+        root.optJSONObject("sessions")?.let { sessionsJson ->
+            val directory = File(context.filesDir, SESSIONS)
+            directory.mkdirs()
+            for (name in sessionsJson.keys()) {
+                val safe = File(name).name
+                if (!safe.endsWith(".json") || safe != name) continue
+                val body = sessionsJson.optString(name)
+                if (body.isBlank()) continue
+                File(directory, safe).writeText(body)
+            }
         }
+        importCookies(root.optJSONArray("cookies"))
+        val adBlockChanged = prefsJson.optJSONObject("adblock_settings") != null
+        val filesChanged = importFiles(context, root.optJSONObject("files"))
+        if (adBlockChanged || filesChanged) {
+            AdBlockSettings.engineCache(context).delete()
+            AdBlockEngine.resetAttempt()
+            if (AdBlockSettings.isEnabled(context)) AdBlockEngine.rebuildNow(context)
+        }
+        HomeStore.reload()
+    }
+
+    private fun versionCode(context: Context): Int =
+        io.furryr.file.store.migrations.AppDataMigrations.versionCode(context)
+
+    // ── Browser history, bookmarks, cookies and editable data files ───
+
+    /**
+     * Android exposes no API that lists every stored cookie, so the backup
+     * covers the http(s) addresses the app itself knows: recent visits,
+     * bookmarks and pinned web locations.
+     */
+    private fun exportCookies(): JSONArray {
+        val urls = linkedSetOf<String>()
+        for (entry in HomeStore.recent() + HomeStore.bookmarks()) {
+            if (entry.kind == HomeEntryKind.WEB) urls.add(entry.location)
+        }
+        for (location in WebLocationStore.all()) urls.add(location.url)
+        val manager = CookieManager.getInstance()
+        val rows = JSONArray()
+        for (url in urls) {
+            if (!url.startsWith("http://", true) && !url.startsWith("https://", true)) continue
+            val value = manager.getCookie(url).orEmpty()
+            if (value.isBlank()) continue
+            rows.put(JSONObject().put("url", url).put("value", value))
+        }
+        return rows
+    }
+
+    private fun importCookies(rows: JSONArray?) {
+        if (rows == null) return
+        val manager = CookieManager.getInstance()
+        for (index in 0 until rows.length()) {
+            val row = rows.optJSONObject(index) ?: continue
+            val url = row.optString("url")
+            if (url.isBlank()) continue
+            for (part in row.optString("value").split(';')) {
+                val cookie = part.trim()
+                if (cookie.isNotEmpty()) manager.setCookie(url, cookie)
+            }
+        }
+        manager.flush()
+    }
+
+    /** User-script bodies, extra files and filter-list bodies as Base64. */
+    private fun exportFiles(context: Context): JSONObject {
+        val filesJson = JSONObject()
+        for (relative in DATA_DIRS) {
+            val base = File(context.filesDir, relative)
+            if (!base.isDirectory) continue
+            for (file in base.walkTopDown()) {
+                if (!file.isFile) continue
+                val name = file.relativeTo(context.filesDir).path.replace(File.separatorChar, '/')
+                val bytes = file.readBytes()
+                filesJson.put(name, Base64.encodeToString(bytes, Base64.NO_WRAP))
+            }
+        }
+        return filesJson
+    }
+
+    /** Write the exported files back; returns true when any file was written. */
+    private fun importFiles(context: Context, filesJson: JSONObject?): Boolean {
+        if (filesJson == null) return false
+        val base = context.filesDir.canonicalFile
+        val allowed = DATA_DIRS.map { File(base, it).path + File.separator }
+        var written = false
+        for (name in filesJson.keys()) {
+            val target = File(base, name).canonicalFile
+            require(allowed.any { target.path.startsWith(it) }) { "Invalid backup file path: $name" }
+            val bytes = Base64.decode(filesJson.getString(name), Base64.DEFAULT)
+            target.parentFile?.mkdirs()
+            target.writeBytes(bytes)
+            written = true
+        }
+        return written
     }
 
     // ── Locations stored outside preferences ─────────────────────────
@@ -214,15 +318,18 @@ object SettingsBackup {
             }
             if (restored.isNotEmpty()) LocationStores.sftp.restore(restored)
         }
-        // An old backup's FTP/SFTP rows carry an inline password; fold it into
-        // an identity like the on-device migration does.
-        LocationStores.migrateServerIdentities()
         locations.optJSONArray("remote")?.let { rows ->
             val ids = mutableListOf<String>()
             for (index in 0 until rows.length()) {
                 val row = rows.optJSONObject(index) ?: continue
-                val location = runCatching { remote(row, index) }.getOrNull() ?: continue
-                runCatching { RemoteLocationStore.put(location) }.onSuccess { ids.add(location.id) }
+                // Old records without a scheme are intentionally unsupported.
+                if (!row.has("scheme")) {
+                    Log.w("SettingsBackup", "Skipping legacy remote connection without a scheme")
+                    continue
+                }
+                val location = remote(row, index)
+                RemoteLocationStore.put(location)
+                ids.add(location.id)
             }
             if (ids.isNotEmpty()) RemoteLocationStore.reorder(ids)
         }

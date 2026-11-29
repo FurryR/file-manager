@@ -21,7 +21,6 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileNotFoundException
-import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.util.Vector
@@ -194,30 +193,37 @@ class SftpProvider(
             }
         } else {
             val staged = File.createTempFile("sftp-", ".stage", cacheDir)
-            if (mode == OpenMode.READ_WRITE) {
-                val ch = channel(server)
-                try {
-                    ch.get(remotePath, FileOutputStream(staged))
-                } catch (failure: Throwable) {
-                    staged.delete()
-                    throw failure
-                } finally {
-                    runCatching { ch.disconnect() }
-                }
-            }
             try {
                 SeekableCacheFileSource(
                     staged,
                     mode,
                     "sftp://${server.host}$remotePath",
-                    commit = { file ->
+                    commit = { input, _ ->
                         val ch = channel(server)
                         try {
-                            ch.put(file.absolutePath, remotePath)
+                            ch.put(input, remotePath)
                         } finally {
                             runCatching { ch.disconnect() }
                         }
                     },
+                    preload = if (mode == OpenMode.READ_WRITE) { cache ->
+                        val ch = channel(server)
+                        try {
+                            ch.get(remotePath).use { input ->
+                                var offset = 0L
+                                val buffer = ByteArray(256 * 1024)
+                                while (true) {
+                                    val read = input.read(buffer)
+                                    if (read < 0) break
+                                    if (read == 0) continue
+                                    cache.writeAt(offset, buffer.copyOf(read))
+                                    offset += read
+                                }
+                            }
+                        } finally {
+                            runCatching { ch.disconnect() }
+                        }
+                    } else null,
                 )
             } catch (failure: Throwable) {
                 staged.delete()

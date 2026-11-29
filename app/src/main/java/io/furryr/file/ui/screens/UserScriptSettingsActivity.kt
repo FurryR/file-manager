@@ -52,6 +52,7 @@ import io.furryr.file.R
 import io.furryr.file.picker.FilePickerActivity
 import io.furryr.file.ui.icons.Icons
 import io.furryr.file.ui.theme.FileManagerTheme
+import io.furryr.file.ui.util.errorText
 import io.furryr.file.userscript.UserScript
 import io.furryr.file.userscript.UserScriptDraft
 import io.furryr.file.userscript.UserScriptEngine
@@ -88,7 +89,8 @@ class UserScriptSettingsActivity : ComponentActivity() {
 private fun UserScriptPage(onBack: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var scripts by remember { mutableStateOf(UserScriptStore.scripts(context)) }
+    var loaded by remember { mutableStateOf(runCatching { UserScriptStore.scripts(context) }) }
+    val scripts = loaded.getOrDefault(emptyList())
     var busy by remember { mutableStateOf(false) }
     var busyText by remember { mutableStateOf<String?>(null) }
     var addMenuOpen by remember { mutableStateOf(false) }
@@ -99,7 +101,7 @@ private fun UserScriptPage(onBack: () -> Unit) {
     var menuFor by remember { mutableStateOf<String?>(null) }
 
     fun refresh() {
-        scripts = UserScriptStore.scripts(context)
+        loaded = runCatching { UserScriptStore.scripts(context) }
     }
 
     fun fail(message: Int) {
@@ -127,10 +129,12 @@ private fun UserScriptPage(onBack: () -> Unit) {
             }
             busy = false
             busyText = null
-            result.onSuccess { script ->
+            result.onSuccess {
                 runCatching { UserScriptEngine.refresh(context) }
+                    .onFailure {
+                        Toast.makeText(context, context.errorText(it), Toast.LENGTH_LONG).show()
+                    }
                 refresh()
-                openEditor(script)
             }.onFailure {
                 fail(R.string.userscripts_install_failed)
             }
@@ -139,6 +143,9 @@ private fun UserScriptPage(onBack: () -> Unit) {
 
     LifecycleResumeEffect(Unit) {
         runCatching { UserScriptEngine.refresh(context) }
+            .onFailure {
+                Toast.makeText(context, context.errorText(it), Toast.LENGTH_LONG).show()
+            }
         refresh()
         onPauseOrDispose { }
     }
@@ -154,8 +161,14 @@ private fun UserScriptPage(onBack: () -> Unit) {
             busy = false
             busyText = null
             result.onSuccess { draft ->
-                pendingReplace = UserScriptStore.conflict(context, draft)
-                pending = draft
+                runCatching { UserScriptStore.conflict(context, draft) }
+                    .onSuccess {
+                        pendingReplace = it
+                        pending = draft
+                    }
+                    .onFailure {
+                        Toast.makeText(context, context.errorText(it), Toast.LENGTH_LONG).show()
+                    }
             }.onFailure {
                 fail(R.string.userscripts_install_failed)
             }
@@ -176,8 +189,14 @@ private fun UserScriptPage(onBack: () -> Unit) {
             busy = false
             busyText = null
             parsed.onSuccess { draft ->
-                pendingReplace = UserScriptStore.conflict(context, draft)
-                pending = draft
+                runCatching { UserScriptStore.conflict(context, draft) }
+                    .onSuccess {
+                        pendingReplace = it
+                        pending = draft
+                    }
+                    .onFailure {
+                        Toast.makeText(context, context.errorText(it), Toast.LENGTH_LONG).show()
+                    }
             }.onFailure {
                 fail(R.string.userscripts_install_failed)
             }
@@ -312,7 +331,14 @@ private fun UserScriptPage(onBack: () -> Unit) {
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                 )
             }
-            if (scripts.isEmpty()) {
+            val loadError = loaded.exceptionOrNull()
+            if (loadError != null) {
+                Text(
+                    context.errorText(loadError),
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.padding(16.dp),
+                )
+            } else if (scripts.isEmpty()) {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
@@ -342,7 +368,10 @@ private fun UserScriptPage(onBack: () -> Unit) {
                         onMenuOpen = { menuFor = script.id },
                         onMenuDismiss = { menuFor = null },
                         onToggle = { checked ->
-                            UserScriptEngine.setScriptEnabled(context, script.id, checked)
+                            runCatching { UserScriptEngine.setScriptEnabled(context, script.id, checked) }
+                                .onFailure {
+                                    Toast.makeText(context, context.errorText(it), Toast.LENGTH_LONG).show()
+                                }
                             refresh()
                         },
                         onUpdate = {
@@ -401,7 +430,10 @@ private fun UserScriptPage(onBack: () -> Unit) {
             confirmButton = {
                 TextButton(onClick = {
                     deleteTarget = null
-                    UserScriptEngine.delete(context, target.id)
+                    runCatching { UserScriptEngine.delete(context, target.id) }
+                        .onFailure {
+                            Toast.makeText(context, context.errorText(it), Toast.LENGTH_LONG).show()
+                        }
                     refresh()
                 }) {
                     Text(stringResource(R.string.delete))

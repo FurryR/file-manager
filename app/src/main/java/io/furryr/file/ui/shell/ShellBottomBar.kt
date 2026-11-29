@@ -3,6 +3,7 @@ package io.furryr.file.ui.shell
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onGloballyPositioned
+import io.furryr.file.clipboard.ClipboardState
 import io.furryr.file.clipboard.ClipboardStore
 import io.furryr.file.model.FileTab
 import io.furryr.file.render.RendererBase
@@ -17,6 +18,7 @@ import io.furryr.file.ui.components.BottomToolbar
 internal fun ShellBottomBar(
     tab: FileTab,
     renderer: RendererBase<*>?,
+    clipboard: ClipboardState,
     canGoBack: Boolean,
     canGoForward: Boolean,
     canGoParent: Boolean,
@@ -29,16 +31,12 @@ internal fun ShellBottomBar(
     onTerminal: () -> Unit,
     onPagesDrag: (Float) -> Unit,
     onPagesDragEnd: (Float) -> Unit,
-    onShare: () -> Unit,
+    onSelectionMenu: () -> Unit,
     onCopyMoveConfirm: () -> Unit,
     onCopyMoveCancel: () -> Unit,
 ) {
-    val clipboard = ClipboardStore.state
     val selection = renderer?.capabilities?.select
-    val selectionMode = !clipboard.inTransfer &&
-        selection != null && selection.selectedPaths.isNotEmpty()
-    val canShare = !clipboard.inTransfer && clipboard.entries.isNotEmpty() &&
-        clipboard.entries.all { it.node is io.furryr.file.core.VFile }
+    val selectionMode = clipboard.hasSelection && selection != null
     val copyActive = clipboard.inTransfer
     val canConfirmCopyMove = copyActive &&
         renderer?.clipboardSink?.accepts(clipboard) == true
@@ -61,10 +59,12 @@ internal fun ShellBottomBar(
         selectionMode = selectionMode,
         onSelectAll = { selection?.selectAll() },
         onInvertSelection = { selection?.invertSelection() },
-        onCancelSelection = { selection?.clearSelection() },
+        onCancelSelection = {
+            selection?.clearSelection()
+            ClipboardStore.clear()
+        },
         onSelectSameType = { selection?.selectSameType() },
-        onShare = onShare,
-        canShare = canShare,
+        onSelectionMenu = onSelectionMenu,
         copyActive = copyActive,
         canConfirmCopyMove = canConfirmCopyMove,
         onCopyMoveConfirm = onCopyMoveConfirm,

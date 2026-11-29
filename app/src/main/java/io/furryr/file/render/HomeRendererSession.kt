@@ -156,7 +156,7 @@ internal class HomeRendererSession(
         ),
     )
 
-    override fun close() {
+    override fun dispose() {
         openJob?.cancel()
         openJob = null
     }

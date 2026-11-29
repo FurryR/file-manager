@@ -42,6 +42,7 @@ internal class ClipboardController(
 
     fun clearSelection() {
         listing()?.clearSelection()
+        if (!ClipboardStore.state.inTransfer) ClipboardStore.clear()
     }
 
     /** Clear the pending payload and any plain selection left behind. */

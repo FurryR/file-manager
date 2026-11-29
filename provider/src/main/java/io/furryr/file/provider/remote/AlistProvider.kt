@@ -98,7 +98,7 @@ internal class AlistProvider(
             val file = newCache()
             return@io try {
                 mutablePath(remote)
-                SeekableCacheFileSource(file, mode, display, commit = { staged -> client.upload(remote, staged) })
+                SeekableCacheFileSource(file, mode, display, commit = { input, length -> client.upload(remote, input, length) })
             } catch (failure: Throwable) {
                 file.delete()
                 throw failure
@@ -108,8 +108,18 @@ internal class AlistProvider(
         require(!info.isDirectory) { "Cannot open a directory as a file" }
         val file = newCache()
         try {
-            client.download(remote, file)
-            SeekableCacheFileSource(file, mode, display, commit = null)
+            SeekableCacheFileSource(
+                file,
+                mode,
+                display,
+                preload = { cache ->
+                    var offset = 0L
+                    client.download(remote) { bytes, length ->
+                        cache.writeAt(offset, bytes.copyOf(length))
+                        offset += length
+                    }
+                },
+            )
         } catch (failure: Throwable) {
             file.delete()
             throw failure
@@ -127,23 +137,31 @@ internal class AlistProvider(
         val client = AlistBackend(location)
         mutablePath(remote)
         val staged = newCache()
+        val target = try {
+            SeekableCacheFileSource(
+                staged,
+                OpenMode.WRITE,
+                commit = { input, length -> client.upload(remote, input, length) },
+            )
+        } catch (failure: Throwable) {
+            staged.delete()
+            throw failure
+        }
         try {
             var offset = 0L
-            staged.outputStream().use { output ->
-                while (true) {
-                    interrupted()
-                    val bytes = src.readChunk(offset, 256 * 1024)
-                    if (bytes.isEmpty()) break
-                    output.write(bytes)
-                    offset += bytes.size
-                    emit(CopyProgress(src.size, offset, remote, false, isCopy))
-                }
+            while (true) {
+                interrupted()
+                val bytes = src.readChunk(offset, 256 * 1024)
+                if (bytes.isEmpty()) break
+                target.writeAt(offset, bytes)
+                offset += bytes.size
+                emit(CopyProgress(src.size, offset, remote, false, isCopy))
             }
             interrupted()
-            client.upload(remote, staged)
+            target.close()
             emit(CopyProgress(offset, offset, remote, true, isCopy))
         } finally {
-            staged.delete()
+            runCatching { target.close() }
         }
     }.flowOn(Dispatchers.IO)
 

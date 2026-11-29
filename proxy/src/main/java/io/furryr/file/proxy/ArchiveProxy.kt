@@ -27,8 +27,8 @@ class ArchiveProxy(
     private val sources = LinkedHashMap<Key, ArchiveSource>()
 
     override suspend fun open(file: VFile): Result<VFolder> = runCatchingCancellable {
-        val stat = file.stat().getOrNull()
-        val key = Key(file.path, stat?.size ?: -1L, stat?.modifiedAt ?: -1L)
+        val stat = file.stat().getOrThrow()
+        val key = Key(file.path, stat.size, stat.modifiedAt)
         val result: Pair<ArchiveSource, List<ArchiveSource>> = mutex.withLock {
             val cached = sources.remove(key)?.also { sources[key] = it }
             if (cached != null) {

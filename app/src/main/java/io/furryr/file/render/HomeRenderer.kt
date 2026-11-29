@@ -59,6 +59,7 @@ import io.furryr.file.home.HomeEntryKind
 import io.furryr.file.home.HomeStore
 import io.furryr.file.ui.components.OpeningOverlay
 import io.furryr.file.ui.icons.Icons
+import io.furryr.file.ui.util.localFolderTitle
 import kotlinx.coroutines.launch
 
 class HomeRenderer(

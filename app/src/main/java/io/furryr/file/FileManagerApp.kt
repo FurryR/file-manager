@@ -2,6 +2,7 @@ package io.furryr.file
 import io.furryr.file.model.*
 import io.furryr.file.open.IncomingOpen
 import io.furryr.file.open.OpenRequest
+import io.furryr.file.home.Bookmarks
 import io.furryr.file.home.HomeEntry
 import io.furryr.file.home.HomeEntryKind
 import io.furryr.file.home.HomeStore
@@ -379,11 +380,16 @@ fun FileManagerApp(
 
     /** LIFO modal stack: only the top entry is composed. */
     val modalStack = remember { mutableStateListOf<ShellModal>() }
+    // A popup owns the foreground; the bottom bar keeps the selection it had
+    // before the modal opened instead of flashing the popup's target state.
+    var stableBottomClipboard by remember { mutableStateOf(ClipboardStore.state) }
+    SideEffect {
+        if (modalStack.isEmpty()) stableBottomClipboard = ClipboardStore.state
+    }
 
-    /** Release hook then close; sessions may run this only once. */
+    /** Final disposal; sessions may run this only once. */
     fun releaseSession(session: RendererSession) {
-        runCatching { session.onRelease() }
-        session.close()
+        session.dispose()
     }
 
     /** Only the committed tab is visible; a pending renderer loads hidden. */
@@ -525,6 +531,129 @@ fun FileManagerApp(
         return newLocationSession(tab, page)
     }
 
+    /**
+     * Push the shell file menu as one modal-stack entry. Only the top entry
+     * composes, so the menu shares popup ordering and cancellation.
+     */
+    fun openFileMenu(tabId: String, pageId: String?, onDismiss: () -> Unit) {
+        if (ClipboardStore.state.entries.isEmpty()) return
+        lateinit var entry: ShellModal
+        entry = ShellModal(
+            tabId = tabId,
+            pageId = pageId,
+            content = {
+                val nodes = ClipboardStore.state.entries
+                if (nodes.isNotEmpty()) {
+                    val first = nodes.first()
+                    val firstPath = first.node.path.toString()
+                    val renderer = rendererOf(tabId)
+                    val rowsByPath = renderer?.capabilities?.select?.entries.orEmpty()
+                        .associateBy { it.path }
+                    val rows = nodes.mapNotNull { rowsByPath[it.node.path.toString()] }
+                    val writable = renderer?.capabilities?.let {
+                        it.rename != null || it.delete != null
+                    } == true
+                    val canMove = writable ||
+                        (nodes.size == 1 && (first.node as? VFile)?.writable == true)
+                    val paths = rows.mapTo(HashSet(rows.size)) { it.path }
+                    val canModify = writable && rows.isNotEmpty() && rows.size == nodes.size &&
+                        nodes.all { it.node.path.toString() in paths }
+                    val anchor = rows.firstOrNull { it.path == firstPath } ?: FileEntry(
+                        name = first.name,
+                        path = firstPath,
+                        isDirectory = first.node is VFolder,
+                        modifiedAt = 0L,
+                    )
+                    // Reading the revision subscribes this menu to bookmark edits.
+                    HomeStore.revision()
+                    val bookmarkEntries = nodes.map { clipboardEntry ->
+                        val isDirectory = clipboardEntry.node is VFolder
+                        val path = clipboardEntry.node.path.toString()
+                        HomeEntry(
+                            kind = if (isDirectory) HomeEntryKind.FOLDER else HomeEntryKind.FILE,
+                            location = path,
+                            title = if (isDirectory) {
+                                localFolderTitle(context, Path.parse(path)) ?: clipboardEntry.name
+                            } else {
+                                clipboardEntry.name
+                            },
+                            detail = path,
+                        )
+                    }
+                    val allBookmarked = bookmarkEntries.all(Bookmarks::isBookmarked)
+                    val close: () -> Unit = {
+                        if (modalStack.remove(entry)) onDismiss()
+                    }
+                    ContextMenu(
+                        entry = anchor,
+                        onDismiss = close,
+                        onCopy = {
+                            startClipboard(nodes, ClipboardAction.COPY)
+                            close()
+                        },
+                        onMove = {
+                            startClipboard(nodes, ClipboardAction.MOVE)
+                            close()
+                        },
+                        onRename = {
+                            if (canModify) renderer?.capabilities?.rename?.invoke(rows)
+                            close()
+                        },
+                        onDelete = {
+                            if (canModify) renderer?.capabilities?.delete?.invoke(rows)
+                            close()
+                        },
+                        onProperties = {
+                            showEntryInfo = anchor
+                            propertiesNode = null
+                            scope.launch {
+                                val result = withContext(Dispatchers.IO) { world.vfs.node(anchor.path) }
+                                result.onFailure {
+                                    Toast.makeText(context, context.errorText(it), Toast.LENGTH_SHORT).show()
+                                }
+                                propertiesNode = result.getOrNull()
+                            }
+                            close()
+                        },
+                        onShare = {
+                            scope.launch { shareEntries(context, nodes.map { it.node }) }
+                            close()
+                        },
+                        onOpenWith = {
+                            close()
+                            scope.launch {
+                                val result = withContext(Dispatchers.IO) { world.vfs.node(anchor.path) }
+                                val node = result.getOrElse {
+                                    Toast.makeText(context, context.errorText(it), Toast.LENGTH_SHORT).show()
+                                    return@launch
+                                } as? VFile ?: return@launch
+                                val host = contextFor(tabId, null).also { it.bindPage(pageId) }
+                                host.open(host.opener.chooser(node))
+                            }
+                        },
+                        onBookmark = {
+                            close()
+                            if (allBookmarked) {
+                                bookmarkEntries.forEach(Bookmarks::remove)
+                            } else {
+                                bookmarkEntries
+                                    .filterNot(Bookmarks::isBookmarked)
+                                    .forEach { Bookmarks.toggle(it) }
+                            }
+                        },
+                        bookmarked = allBookmarked,
+                        canCopy = nodes.isNotEmpty(),
+                        canMove = canMove,
+                        canShare = nodes.all { it.node is VFile },
+                        canModify = canModify,
+                    )
+                }
+            },
+            cancel = { onDismiss() },
+        )
+        modalStack.add(entry)
+    }
+
     fun pendingForCurrent(): FileTab? = pendingNavigations[currentTab().id]
 
     fun recordHome(kind: HomeEntryKind, location: String, title: String, detail: String = "") {
@@ -650,7 +779,7 @@ fun FileManagerApp(
         if (!renderer.needsUnloadGuard) return false
         scope.launch {
             val host = contextFor(id, null).also { it.bindPage(page.id) }
-            if (renderer.requestUnload(host)) {
+            if (renderer.close(host)) {
                 page.close()
                 action()
             }
@@ -1215,10 +1344,16 @@ fun FileManagerApp(
                 showEntryInfo = entry
                 propertiesNode = null
                 scope.launch {
-                    propertiesNode = withContext(Dispatchers.IO) {
-                        world.vfs.node(entry.path).getOrNull()
+                    val result = withContext(Dispatchers.IO) { world.vfs.node(entry.path) }
+                    result.onFailure {
+                        Toast.makeText(context, context.errorText(it), Toast.LENGTH_SHORT).show()
                     }
+                    propertiesNode = result.getOrNull()
                 }
+            }
+
+            override fun showFileMenu(onDismiss: () -> Unit) {
+                openFileMenu(id, boundPageId, onDismiss)
             }
 
             override fun putOnClipboard(entries: List<ClipboardEntry>, action: ClipboardAction) {
@@ -1687,8 +1822,7 @@ fun FileManagerApp(
         val moved = tab.movedTo(index)
         replaceTab(moved)
         if (!target.location) {
-            // A stale renderer for the target would otherwise be replaced
-            // without its release hook.
+            // Dispose the stale target renderer before replacing it.
             target.close()
             restorePageNode(tab.id, target)
         }
@@ -1907,7 +2041,7 @@ fun FileManagerApp(
             val renderer = page.renderer ?: return step(at + 1)
             scope.launch {
                 val host = contextFor(tab.id, null).also { it.bindPage(page.id) }
-                if (renderer.requestUnload(host)) step(at + 1)
+                if (renderer.close(host)) step(at + 1)
             }
         }
         step(0)
@@ -1980,6 +2114,13 @@ fun FileManagerApp(
         clipboardController.clearSelection()
     }
 
+    /** Open the shell menu for the current clipboard selection. */
+    fun showSelectionMenu() {
+        if (ClipboardStore.state.inTransfer) return
+        val tabId = currentTab().id
+        openFileMenu(tabId, activeTabState(tabId)?.currentPage?.id) {}
+    }
+
     fun clearClipboard() {
         clipboardController.clear()
     }
@@ -1995,12 +2136,20 @@ fun FileManagerApp(
         }
     }
 
+    LaunchedEffect(currentTab().id, currentTab().path) {
+        // A plain selection belongs to the location it was made in. A
+        // copy/move payload is frozen and survives navigation until pasted.
+        if (!ClipboardStore.state.inTransfer && ClipboardStore.state.entries.isNotEmpty()) {
+            ClipboardStore.clear()
+        }
+    }
+
     var lastRefreshedTabIndex by remember { mutableIntStateOf(selectedTabIndex) }
     LaunchedEffect(selectedTabIndex) {
         if (lastRefreshedTabIndex != selectedTabIndex) {
             // A plain selection belongs to one tab: leaving it discards the
             // selection. A copy/move payload is frozen and allowed to cross.
-            if (ClipboardStore.state.action == ClipboardAction.NONE) {
+            if (!ClipboardStore.state.inTransfer) {
                 val previous = tabs.getOrNull(lastRefreshedTabIndex)
                 if (previous != null && previous.id != currentTab().id) {
                     val listing = previous.currentPage.renderer?.capabilities?.select
@@ -2072,7 +2221,9 @@ fun FileManagerApp(
     }
 
     BackHandler {
-        if (currentTab().selectedPaths.isNotEmpty()) {
+        if (currentTab().selectedPaths.isNotEmpty() ||
+            (!ClipboardStore.state.inTransfer && ClipboardStore.state.entries.isNotEmpty())
+        ) {
             clearSelection()
         } else if (drawerState.isOpen) {
             scope.launch { drawerState.close() }
@@ -2225,6 +2376,11 @@ fun FileManagerApp(
                 ShellBottomBar(
                     tab = barTab,
                     renderer = barRenderer,
+                    clipboard = if (modalStack.isEmpty()) {
+                        ClipboardStore.state
+                    } else {
+                        stableBottomClipboard
+                    },
                     canGoBack = barState.canGoBack || !barState.currentPage.location,
                     canGoForward = barState.canGoForward,
                     canGoParent = currentCanGoParent(),
@@ -2243,10 +2399,7 @@ fun FileManagerApp(
                             showPages = true
                         }
                     },
-                    onShare = {
-                        val entries = ClipboardStore.state.entries
-                        scope.launch { shareEntries(context, entries.map { it.node }) }
-                    },
+                    onSelectionMenu = ::showSelectionMenu,
                     onCopyMoveConfirm = ::performPaste,
                     onCopyMoveCancel = ::clearClipboard,
                 )
@@ -2365,8 +2518,8 @@ fun FileManagerApp(
         onDropAccepted = { terminalDropAccepted = true },
     )
 
-    // LIFO modal stack. Session manager, renderer popups and unload prompts
-    // all compose here; only the top entry is visible and interactive.
+    // LIFO modal stack. File menu, renderer popups and unload prompts all
+    // compose here; only the top entry is visible and interactive.
     ModalStackHost(modalStack)
 }
 

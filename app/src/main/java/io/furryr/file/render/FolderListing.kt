@@ -198,6 +198,11 @@ class FolderListing(
      * the list only shows the destination from here on.
      */
     fun clearDisplayedSelection() {
+        // A copy/move payload freezes selection only while it exists. A page
+        // created during the transfer locked itself in enter(); it is not
+        // re-entered after a paste, so clearing must release that lock too,
+        // otherwise selection can no longer start on the current page.
+        if (!ClipboardStore.state.inTransfer) selectionLocked = false
         if (selectedPaths.isEmpty() && lastSelectedIndex == -1) return
         selectedPaths = emptySet()
         lastSelectedIndex = -1

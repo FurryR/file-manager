@@ -196,20 +196,30 @@ private class ContentDocument(
         require(facts.writable) { "$uri is read-only" }
         val staged = File.createTempFile("content-", ".stage", context.cacheDir)
         try {
-            if (mode == OpenMode.READ_WRITE) {
-                val input = resolver.openInputStream(uri)
-                    ?: throw IllegalStateException("Cannot open: $uri")
-                input.use { source -> staged.outputStream().use { source.copyTo(it) } }
-            }
             SeekableCacheFileSource(
                 staged,
                 mode,
                 uri.toString(),
-                commit = { file ->
+                commit = { input, _ ->
                     val output = resolver.openOutputStream(uri, "wt")
                         ?: throw IllegalStateException("Cannot write: $uri")
-                    output.use { sink -> file.inputStream().use { it.copyTo(sink) } }
+                    output.use { sink -> input.copyTo(sink) }
                 },
+                preload = if (mode == OpenMode.READ_WRITE) { cache ->
+                    val input = resolver.openInputStream(uri)
+                        ?: throw IllegalStateException("Cannot open: $uri")
+                    input.use { source ->
+                        var offset = 0L
+                        val buffer = ByteArray(256 * 1024)
+                        while (true) {
+                            val read = source.read(buffer)
+                            if (read < 0) break
+                            if (read == 0) continue
+                            cache.writeAt(offset, buffer.copyOf(read))
+                            offset += read
+                        }
+                    }
+                } else null,
             )
         } catch (failure: Throwable) {
             staged.delete()

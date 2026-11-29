@@ -58,20 +58,19 @@ class AgentSession(
     private var compactUsage: TokenUsage? = null
 
     init {
-        val stored = runCatching { AgentEnvironment.sessionLoad?.invoke(sessionId) }.getOrNull()
-        if (!stored.isNullOrBlank()) {
-            messages = runCatching { JSONArray(stored) }.getOrElse { JSONArray() }
+        val stored = AgentEnvironment.sessionLoad?.invoke(sessionId)
+        if (stored != null) {
+            messages = JSONArray(stored)
             repairDanglingToolCalls(messages)
         }
-        usage = runCatching { AgentEnvironment.sessionUsageLoad?.invoke(sessionId) }.getOrNull()
-            ?: AgentUsageState()
+        usage = AgentEnvironment.sessionUsageLoad?.invoke(sessionId) ?: AgentUsageState()
     }
 
     /** Token accounting persisted by the app and returned on attach. */
     fun usage(): AgentUsageState = usage
 
     private fun saveUsage() {
-        runCatching { AgentEnvironment.sessionUsageSave?.invoke(sessionId, usage) }
+        AgentEnvironment.sessionUsageSave?.invoke(sessionId, usage)
     }
 
     /** Register the MCP host's tool definitions once it finishes initialization. */
@@ -571,18 +570,40 @@ class AgentSession(
         messages.put(message)
     }
 
-    private fun persist() {
-        runCatching { AgentEnvironment.sessionSave?.invoke(sessionId, messages.toString()) }
+    private suspend fun persist() {
+        try {
+            AgentEnvironment.sessionSave?.invoke(sessionId, messages.toString())
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            withContext(NonCancellable) {
+                emit(
+                    AgentEvent.newBuilder()
+                        .setError("Could not save session: ${error.message ?: error.javaClass.simpleName}")
+                        .build(),
+                )
+            }
+        }
     }
 
     private fun maybeTitle(prompt: String) {
         if (messages.length() != 1) return
         val titleModel = model.ifBlank {
-            runCatching { AgentEnvironment.aiConfigProvider?.invoke()?.model }.getOrNull().orEmpty()
+            AgentEnvironment.aiConfigProvider?.invoke()?.model.orEmpty()
         }
         scope.launch {
-            val title = AiService.titleFor(titleModel, prompt, sessionId) ?: return@launch
-            AgentEnvironment.sessionAutoTitle?.invoke(sessionId, title)
+            try {
+                val title = AiService.titleFor(titleModel, prompt, sessionId) ?: return@launch
+                AgentEnvironment.sessionAutoTitle?.invoke(sessionId, title)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                emit(
+                    AgentEvent.newBuilder()
+                        .setError("Could not update session title: ${error.message ?: error.javaClass.simpleName}")
+                        .build(),
+                )
+            }
         }
     }
 

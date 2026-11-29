@@ -15,6 +15,8 @@ import javax.crypto.spec.GCMParameterSpec
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.NoSuchFileException
 
 /** User configuration is read on each hub request; credentials never enter shell environments. */
 object AgentSettings {
@@ -143,7 +145,6 @@ object AgentSettings {
     }
 
     fun providers(context: Context): List<Provider> {
-        migrate(context)
         val prefs = prefs(context)
         val raw = prefs.getString(PROVIDERS, null) ?: return emptyList()
         val array = runCatching { JSONArray(raw) }.getOrNull() ?: return emptyList()
@@ -296,7 +297,7 @@ object AgentSettings {
             val id = sessionId.ifBlank { "default" }
             val file = sessionFile(context, id)
             val existing = readSessionFile(file)
-            val parsed = runCatching { JSONArray(messages) }.getOrElse { JSONArray() }
+            val parsed = JSONArray(messages)
             val title = if (existing?.titleGenerated == true) {
                 existing.title
             } else {
@@ -320,7 +321,7 @@ object AgentSettings {
                 AgentEvents.publishTitle(id, title)
             }
             title
-        }.getOrNull()
+        }.getOrThrow()
 
     @Synchronized
     fun sessions(context: Context): List<SessionInfo> {
@@ -377,7 +378,7 @@ object AgentSettings {
             )
             AgentEvents.publishTitle(sessionId, trimmed)
             trimmed
-        }.getOrNull()
+        }.getOrThrow()
 
     @Synchronized
     fun renameSession(context: Context, sessionId: String, title: String) {
@@ -397,7 +398,7 @@ object AgentSettings {
                     .toString(),
             )
             AgentEvents.publishTitle(sessionId, trimmed)
-        }
+        }.getOrThrow()
     }
 
     @Synchronized
@@ -439,15 +440,14 @@ object AgentSettings {
             ?: JSONObject()
 
     private fun readSessionFile(file: File): SessionData? {
-        if (!file.isFile) return null
-        val text = runCatching { file.readText() }.getOrNull()?.trim().orEmpty()
-        if (text.isEmpty()) return null
-        val objectRoot = if (text.startsWith("[")) null else runCatching { JSONObject(text) }.getOrNull()
-        val messages = if (objectRoot != null) {
-            objectRoot.optJSONArray("messages") ?: return null
-        } else {
-            runCatching { JSONArray(text) }.getOrNull() ?: return null
+        val text = try {
+            String(Files.readAllBytes(file.toPath()), Charsets.UTF_8).trim()
+        } catch (_: NoSuchFileException) {
+            return null
         }
+        require(text.isNotEmpty()) { "Session file is empty: ${file.name}" }
+        val objectRoot = if (text.startsWith("[")) null else JSONObject(text)
+        val messages = objectRoot?.getJSONArray("messages") ?: JSONArray(text)
         val id = objectRoot?.optString("id")?.takeIf { it.isNotBlank() }
             ?: file.nameWithoutExtension
         val title = objectRoot?.optString("title")?.takeIf { it.isNotBlank() }
@@ -627,7 +627,7 @@ object AgentSettings {
                     .put("messages", session.messages)
                     .toString(),
             )
-        }
+        }.getOrThrow()
     }
 
     private fun writeMcpServers(context: Context, servers: List<McpServer>) {
@@ -652,27 +652,6 @@ object AgentSettings {
             if (char.isLetterOrDigit() || char == '-' || char == '_') char else '_'
         }.joinToString("")
         return File(context.filesDir, "agent/sessions/$safe.json")
-    }
-
-    private fun migrate(context: Context) {
-        val prefs = prefs(context)
-        if (prefs.contains(PROVIDERS)) return
-        val baseUrl = prefs.getString("base_url", "").orEmpty().trim()
-        val model = prefs.getString("model", "").orEmpty().trim()
-        if (baseUrl.isNotEmpty()) {
-            val provider = Provider(
-                id = UUID.randomUUID().toString(),
-                name = "Default",
-                baseUrl = baseUrl,
-                apiKey = prefs.getString("api_key_encrypted", null)?.let {
-                    runCatching { decrypt(it) }.getOrDefault("")
-                }.orEmpty(),
-            )
-            writeProviders(context, listOf(provider))
-            prefs.edit().putString(ACTIVE_PROVIDER, provider.id).apply()
-            if (model.isNotEmpty()) prefs.edit().putString(LAST_MODEL, model).apply()
-        }
-        prefs.edit().remove("base_url").remove("api_key_encrypted").remove("model").apply()
     }
 
     @Synchronized

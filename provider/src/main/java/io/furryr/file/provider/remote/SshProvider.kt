@@ -130,7 +130,7 @@ internal class SshProvider(
             val file = newCache()
             return@io try {
                 mutablePath(remote)
-                SeekableCacheFileSource(file, mode, display, commit = { staged -> client.upload(remote, staged) })
+                SeekableCacheFileSource(file, mode, display, commit = { input, length -> client.uploadStream(remote, input, length) })
             } catch (failure: Throwable) {
                 file.delete()
                 throw failure
@@ -174,23 +174,31 @@ internal class SshProvider(
             return@flow
         }
         val staged = newCache()
+        val target = try {
+            SeekableCacheFileSource(
+                staged,
+                OpenMode.WRITE,
+                commit = { input, length -> client.uploadStream(remote, input, length) },
+            )
+        } catch (failure: Throwable) {
+            staged.delete()
+            throw failure
+        }
         try {
             var offset = 0L
-            staged.outputStream().use { output ->
-                while (true) {
-                    interrupted()
-                    val bytes = src.readChunk(offset, 256 * 1024)
-                    if (bytes.isEmpty()) break
-                    output.write(bytes)
-                    offset += bytes.size
-                    emit(CopyProgress(src.size, offset, remote, false, isCopy))
-                }
+            while (true) {
+                interrupted()
+                val bytes = src.readChunk(offset, 256 * 1024)
+                if (bytes.isEmpty()) break
+                target.writeAt(offset, bytes)
+                offset += bytes.size
+                emit(CopyProgress(src.size, offset, remote, false, isCopy))
             }
             interrupted()
-            client.upload(remote, staged)
+            target.close()
             emit(CopyProgress(offset, offset, remote, true, isCopy))
         } finally {
-            staged.delete()
+            runCatching { target.close() }
         }
     }.flowOn(Dispatchers.IO)
 

@@ -20,6 +20,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import io.furryr.file.R
 import io.furryr.file.agent.AgentSettings
+import io.furryr.file.ui.util.errorText
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -80,9 +81,11 @@ internal fun AgentSettingsItem() {
 internal fun SessionSettingsItem() {
     val context = LocalContext.current
     val summary = ioOnResume<String?>(initial = null) {
-        val count = AgentSettings.sessions(context).size
-        if (count > 0) context.getString(R.string.agent_sessions_desc) + " ($count)"
-        else context.getString(R.string.agent_sessions_empty)
+        runCatching {
+            val count = AgentSettings.sessions(context).size
+            if (count > 0) context.getString(R.string.agent_sessions_desc) + " ($count)"
+            else context.getString(R.string.agent_sessions_empty)
+        }.getOrElse { context.errorText(it) }
     }
     Column(
         modifier = Modifier

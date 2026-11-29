@@ -54,6 +54,8 @@ import io.furryr.file.core.Path
 import io.furryr.file.core.VFile
 import io.furryr.file.core.VFolder
 import io.furryr.file.core.VNode
+import io.furryr.file.core.exception.NodeNotFoundException
+import io.furryr.file.core.runCatchingCancellable
 import io.furryr.file.core.model.FileEntry
 import io.furryr.file.home.HomeStore
 import io.furryr.file.render.DefaultRendererErrorView
@@ -68,6 +70,7 @@ import io.furryr.file.ui.state.rememberLocationCollections
 import io.furryr.file.ui.util.PathSuggestion
 import io.furryr.file.ui.util.PathSuggestionSource
 import io.furryr.file.ui.util.PathSuggestions
+import io.furryr.file.ui.util.errorText
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -229,42 +232,23 @@ fun FilePickerApp(
 
     fun open(entry: FileEntry, node: VNode?) {
         directFile = null
-        when (node) {
-            is VFolder -> navigate(node.path.toString())
-            is VFile -> scope.launch {
+        if (node is VFolder) {
+            navigate(node.path.toString())
+            return
+        }
+        if (node == null && entry.isDirectory) {
+            navigate(entry.path)
+            return
+        }
+        scope.launch {
+            operationError = null
+            runCatchingCancellable {
                 val renderer = withContext(Dispatchers.IO) {
-                    runCatching { world.opener.route(node) }.getOrNull()
+                    val file = node as? VFile ?: world.vfs.file(entry.path).getOrThrow()
+                    world.opener.route(file)
                 }
-                renderer?.close()
-            }
-            null -> {
-                if (entry.isDirectory) {
-                    navigate(entry.path)
-                } else {
-                    scope.launch {
-                        val resolved = withContext(Dispatchers.IO) {
-                            runCatching { world.vfs.file(entry.path).getOrThrow() }.getOrNull()
-                        }
-                        if (resolved != null) {
-                            val renderer = withContext(Dispatchers.IO) {
-                                runCatching { world.opener.route(resolved) }.getOrNull()
-                            }
-                            renderer?.close()
-                        }
-                    }
-                }
-            }
-            else -> scope.launch {
-                val resolved = withContext(Dispatchers.IO) {
-                    runCatching { world.vfs.file(entry.path).getOrThrow() }.getOrNull()
-                }
-                if (resolved != null) {
-                    val renderer = withContext(Dispatchers.IO) {
-                        runCatching { world.opener.route(resolved) }.getOrNull()
-                    }
-                    renderer?.close()
-                }
-            }
+                renderer.dispose()
+            }.onFailure { operationError = context.errorText(it) }
         }
     }
 
@@ -278,19 +262,22 @@ fun FilePickerApp(
         scope.launch {
             createBusy = true
             operationError = null
-            if (withContext(Dispatchers.IO) { folder.child(name).getOrNull() != null }) {
-                operationError = context.getString(R.string.picker_name_exists)
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    runCatchingCancellable {
+                        val existing = folder.child(name)
+                        existing.exceptionOrNull()?.let { if (it !is NodeNotFoundException) throw it }
+                        check(existing.isFailure) { context.getString(R.string.picker_name_exists) }
+                        folder.destination(name).getOrThrow()
+                    }
+                }
+                result.fold(
+                    onSuccess = { onCreated(it) },
+                    onFailure = { operationError = context.errorText(it) },
+                )
+            } finally {
                 createBusy = false
-                return@launch
             }
-            val result = withContext(Dispatchers.IO) { folder.destination(name) }
-            result.fold(
-                onSuccess = { onCreated(it) },
-                onFailure = {
-                    operationError = it.message ?: context.getString(R.string.picker_error)
-                },
-            )
-            createBusy = false
         }
     }
 
@@ -301,16 +288,12 @@ fun FilePickerApp(
     fun selectWebLocation(url: String) {
         scope.launch {
             drawerState.close()
-            val file = withContext(Dispatchers.IO) {
-                runCatching { world.vfs.file(url).getOrThrow() }.getOrNull()
-            }
-            if (file != null) {
+            runCatchingCancellable {
+                val file = withContext(Dispatchers.IO) { world.vfs.file(url).getOrThrow() }
                 listing.clearSelection()
                 directFile = file
                 operationError = null
-            } else {
-                operationError = context.getString(R.string.picker_error)
-            }
+            }.onFailure { operationError = context.errorText(it) }
         }
     }
 

@@ -16,20 +16,8 @@ object PulseSettings {
     private const val PREF_MIC = "pulse_mic_enabled"
     private const val PREF_BUFFER = "pulse_buffer_ms"
 
-    private fun preferences(context: Context): SharedPreferences {
-        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        // Keep existing choices when upgrading from the replaced backend.
-        val editor = prefs.edit()
-        for (key in listOf(PREF_ENABLED, PREF_MIC, PREF_BUFFER)) {
-            val legacy = key.replaceFirst("pulse_", "pipewire_")
-            if (!prefs.contains(key) && prefs.contains(legacy)) {
-                if (key == PREF_BUFFER) editor.putInt(key, prefs.getInt(legacy, PulseManager.DEFAULT_BUFFER_MS))
-                else editor.putBoolean(key, prefs.getBoolean(legacy, key == PREF_ENABLED))
-            }
-        }
-        editor.apply()
-        return prefs
-    }
+    private fun preferences(context: Context): SharedPreferences =
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     fun isEnabled(context: Context): Boolean =
         preferences(context).getBoolean(PREF_ENABLED, true)

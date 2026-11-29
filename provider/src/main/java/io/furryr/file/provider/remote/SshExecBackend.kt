@@ -166,10 +166,6 @@ internal class SshExecBackend(private val location: SshLocation) {
             runCatching { SshWorkers.release(location, current) }
         }
     }
-    fun upload(path: String, source: File) {
-        mutablePath(path)
-        source.inputStream().use { uploadStream(path, it, source.length()) }
-    }
     fun uploadStream(path: String, source: InputStream, length: Long) {
         mutablePath(path)
         // The sender may stall on a slow source or a paused copy, so it must

@@ -39,6 +39,7 @@ import io.furryr.file.AppLocale
 import io.furryr.file.R
 import io.furryr.file.agent.AgentSettings
 import io.furryr.file.ui.theme.FileManagerTheme
+import io.furryr.file.ui.util.errorText
 
 class AgentSessionsActivity : ComponentActivity() {
     override fun attachBaseContext(newBase: Context) {
@@ -62,12 +63,13 @@ class AgentSessionsActivity : ComponentActivity() {
 @Composable
 private fun SessionsPage(onBack: () -> Unit) {
     val context = LocalContext.current
-    var sessions by remember { mutableStateOf(AgentSettings.sessions(context)) }
+    var loaded by remember { mutableStateOf(runCatching { AgentSettings.sessions(context) }) }
+    val sessions = loaded.getOrDefault(emptyList())
     var viewing by remember { mutableStateOf<AgentSettings.SessionInfo?>(null) }
     var renaming by remember { mutableStateOf<AgentSettings.SessionInfo?>(null) }
 
     fun reload() {
-        sessions = AgentSettings.sessions(context)
+        loaded = runCatching { AgentSettings.sessions(context) }
     }
 
     Scaffold(
@@ -88,7 +90,14 @@ private fun SessionsPage(onBack: () -> Unit) {
                 .padding(padding)
                 .verticalScroll(rememberScrollState()),
         ) {
-            if (sessions.isEmpty()) {
+            val loadError = loaded.exceptionOrNull()
+            if (loadError != null) {
+                Text(
+                    context.errorText(loadError),
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.padding(16.dp),
+                )
+            } else if (sessions.isEmpty()) {
                 Text(
                     stringResource(R.string.agent_sessions_empty),
                     style = MaterialTheme.typography.bodyMedium,
@@ -140,9 +149,16 @@ private fun SessionsPage(onBack: () -> Unit) {
             session = session,
             onDismiss = { renaming = null },
             onSave = { title ->
-                AgentSettings.renameSession(context, session.id, title)
-                renaming = null
-                reload()
+                runCatching { AgentSettings.renameSession(context, session.id, title) }
+                    .onSuccess {
+                        renaming = null
+                        reload()
+                    }
+                    .onFailure { error ->
+                        android.widget.Toast.makeText(
+                            context, context.errorText(error), android.widget.Toast.LENGTH_LONG,
+                        ).show()
+                    }
             },
         )
     }
@@ -154,13 +170,17 @@ private fun SessionViewDialog(
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
-    val messages = remember(session.id) { AgentSettings.sessionMessages(context, session.id) }
+    val loaded = remember(session.id) { runCatching { AgentSettings.sessionMessages(context, session.id) } }
+    val messages = loaded.getOrDefault(emptyList())
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(session.title) },
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                if (messages.isEmpty()) {
+                val loadError = loaded.exceptionOrNull()
+                if (loadError != null) {
+                    Text(context.errorText(loadError), color = MaterialTheme.colorScheme.error)
+                } else if (messages.isEmpty()) {
                     Text(stringResource(R.string.agent_sessions_empty))
                 }
                 for (message in messages) {

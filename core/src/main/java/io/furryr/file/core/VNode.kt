@@ -1,5 +1,6 @@
 package io.furryr.file.core
 
+import io.furryr.file.core.exception.NodeNotFoundException
 import io.furryr.file.core.model.FileEntry
 import io.furryr.file.core.model.ProviderStat
 import io.furryr.file.core.source.FileSource
@@ -124,12 +125,16 @@ interface VFolder : VNode {
      * hands it to [NodeOps.copyTo], so a provider path is never formatted for an
      * operation.
      */
-    suspend fun destination(name: String): Result<VFile> =
-        when (val node = child(name).getOrNull()) {
-            null -> create(name)
+    suspend fun destination(name: String): Result<VFile> {
+        val node = child(name).getOrElse { error ->
+            if (error is kotlin.coroutines.cancellation.CancellationException) throw error
+            return if (error is NodeNotFoundException) create(name) else Result.failure(error)
+        }
+        return when (node) {
             is VFile -> Result.success(node)
             is VFolder -> Result.failure(IllegalStateException("$name is a folder"))
             else -> Result.failure(IllegalStateException("unsupported child: $name"))
         }
+    }
 
 }

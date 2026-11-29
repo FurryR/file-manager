@@ -1,13 +1,17 @@
 package io.furryr.file.render
 
 import android.annotation.SuppressLint
+import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.res.ColorStateList
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.util.Log
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -24,9 +28,11 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -37,14 +43,20 @@ import io.furryr.file.ui.icons.Icons
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -65,6 +77,9 @@ import io.furryr.file.adblock.AdBlockEngine
 import io.furryr.file.core.OpenIcon
 import io.furryr.file.core.OpenOption
 import io.furryr.file.core.VFile
+import io.furryr.file.core.exception.ErrorPresentation
+import io.furryr.file.core.exception.NodeNotFoundException
+import io.furryr.file.core.exception.PresentableException
 import io.furryr.file.core.model.ProviderStat
 import io.furryr.file.core.runCatchingCancellable
 import io.furryr.file.home.HomeEntry
@@ -86,6 +101,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONTokener
 import java.io.ByteArrayInputStream
 import java.util.Locale
+import java.net.URISyntaxException
 
 private const val ASSET_HOST = "file.local"
 private const val DOCUMENT_PATH = "__document__"
@@ -286,7 +302,7 @@ internal class WebRendererSession(
     override fun adopt(address: String, next: RendererSession): Boolean {
         val other = next as? WebRendererSession ?: return false
         if (!isRemote || !other.isRemote) return false
-        other.close()
+        other.dispose()
         load(address)
         return true
     }
@@ -294,6 +310,8 @@ internal class WebRendererSession(
     /** Link or image under the last long press; drives the renderer dialog. */
     var hitTarget by mutableStateOf<WebHitTarget?>(null)
         private set
+
+    internal var externalUrl by mutableStateOf<Uri?>(null)
 
     /** False once the page is gone; the DevTools tab shows its closed state. */
     override var devToolsAlive by mutableStateOf(true)
@@ -344,7 +362,7 @@ internal class WebRendererSession(
 
     override val consumesEdgeGestures: Boolean get() = true
 
-    override suspend fun requestUnload(context: RendererContext): Boolean {
+    override suspend fun close(context: RendererContext): Boolean {
         if (closing) return true
         val view = webView
         if (view == null || unloadResult != null) {
@@ -376,6 +394,7 @@ internal class WebRendererSession(
         pendingUnload?.cancel()
         pendingUnload = null
         hitTarget = null
+        externalUrl = null
         initialUrl = url
         address = url
         approvedNavigations += url
@@ -434,6 +453,7 @@ internal class WebRendererSession(
         pendingUnload?.cancel()
         pendingUnload = null
         hitTarget = null
+        externalUrl = null
         val view = webView ?: return
         webView = null
         setPageProgress(null)
@@ -450,7 +470,7 @@ internal class WebRendererSession(
         view.destroy()
     }
 
-    override fun close() {
+    override fun dispose() {
         if (closing) return
         closing = true
         devToolsAlive = false
@@ -550,11 +570,10 @@ internal class WebRendererSession(
                     // The body read happens on Chromium's request thread and can
                     // fail (a vanished archive, a provider that went away). The
                     // callback must answer with a response, never throw.
-                    return runCatching {
+                    return try {
                         val path = uri.path.orEmpty().trimStart('/')
                         val relative = if (path.isEmpty() || path == DOCUMENT_PATH) null else path
-                        val resource = runBlocking { document.open(relative) }.getOrNull()
-                            ?: return@runCatching notFound()
+                        val resource = runBlocking { document.open(relative).getOrThrow() }
                         val text = resource.mime?.let {
                             it.startsWith("text/") || it.contains("json") ||
                                 it.contains("xml") || it.contains("javascript")
@@ -567,7 +586,9 @@ internal class WebRendererSession(
                             emptyMap<String, String>(),
                             resource.openStream(),
                         )
-                    }.getOrElse { notFound() }
+                    } catch (error: Exception) {
+                        resourceError(error)
+                    }
                 }
 
                 override fun shouldOverrideUrlLoading(
@@ -575,18 +596,26 @@ internal class WebRendererSession(
                     request: WebResourceRequest?,
                 ): Boolean {
                     if (closing || view == null || view !== webView) return false
-                    // Only user-facing main-frame navigations are candidates;
-                    // resources and POST submissions stay with the WebView.
-                    if (request == null || !request.isForMainFrame) return false
-                    if (request.method != "GET") return false
+                    val navigation = request ?: return false
+                    val uri = navigation.url
+                    when (uri.scheme?.lowercase(Locale.ROOT)) {
+                        null, "http", "https", "about", "data", "blob", "javascript", "file", "content" -> Unit
+                        else -> {
+                            // Cancel the load even for redirects and iframe attempts:
+                            // only the visible page may ask to leave the app.
+                            if (view.isAttachedToWindow && host != null) externalUrl = uri
+                            return true
+                        }
+                    }
+                    // Resources and POST submissions stay with the WebView.
+                    if (!navigation.isForMainFrame || navigation.method != "GET") return false
                     // A redirect is not a link click: the WebView follows it
                     // itself so onPageStarted/onPageFinished move this page's
                     // stop. Routing it here would open the target as a second
                     // page and leave the first stop titleless.
-                    if (request.isRedirect) {
+                    if (navigation.isRedirect) {
                         return false
                     }
-                    val uri = request.url ?: return false
                     // A projected document owns its own pages through ASSET_HOST.
                     if (uri.host == ASSET_HOST) return false
                     if (!BrowseAddress.isWebUrl(uri.toString())) return false
@@ -616,6 +645,7 @@ internal class WebRendererSession(
 
                 override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
                     if (closing || view == null || view !== webView) return
+                    externalUrl = null
                     this@WebRendererSession.userScripts?.onPageStarted()
                     pageIcon = PageIcon.Vector(Icons.Default.Language)
                     host?.updatePageIcon(pageIcon)
@@ -666,6 +696,7 @@ internal class WebRendererSession(
                     // from the address that was showing.
                     if (view == null || view !== webView) return true
                     webView = null
+                    externalUrl = null
                     userScripts?.detach()
                     userScripts = null
                     unloadResult?.complete(false)
@@ -980,15 +1011,33 @@ internal class WebRendererSession(
         return if (parent.isEmpty()) path else "$parent/$path"
     }
 
-    private fun notFound(): WebResourceResponse =
-        WebResourceResponse(
+    private fun resourceError(error: Exception): WebResourceResponse {
+        val presentation = (error as? PresentableException)?.presentation
+        val status = when {
+            error is NodeNotFoundException -> 404
+            error is SecurityException || error is java.nio.file.AccessDeniedException ||
+                presentation == ErrorPresentation.PermissionDenied -> 403
+            presentation is ErrorPresentation.ServiceUnavailable -> 503
+            error is kotlinx.coroutines.CancellationException -> 499
+            else -> 500
+        }
+        val reason = when (status) {
+            404 -> "Not Found"
+            403 -> "Forbidden"
+            503 -> "Service Unavailable"
+            499 -> "Request Cancelled"
+            else -> "Internal Server Error"
+        }
+        if (status != 404) Log.w("WebRenderer", "Document resource request failed (HTTP $status)", error)
+        return WebResourceResponse(
             "text/plain",
             "utf-8",
-            404,
-            "Not Found",
+            status,
+            reason,
             emptyMap<String, String>(),
-            ByteArrayInputStream(ByteArray(0)),
+            ByteArrayInputStream(reason.toByteArray(Charsets.UTF_8)),
         )
+    }
 
     /** An empty 200: the request is answered without fetching the advertiser. */
     private fun blockedResponse(): WebResourceResponse =
@@ -1055,7 +1104,73 @@ internal class WebSessionView(
     @Composable
     override fun Content(host: RendererContext, darkTheme: Boolean, modifier: Modifier) {
         session.host = host
-        WebContent(session, modifier)
+        val context = LocalContext.current
+        val snackbarHostState = remember(session) { SnackbarHostState() }
+        val externalUrl = session.externalUrl
+        DisposableEffect(session) {
+            onDispose { session.externalUrl = null }
+        }
+        LaunchedEffect(session, externalUrl) {
+            val url = externalUrl ?: return@LaunchedEffect
+            try {
+                val intent = Intent.parseUri(url.toString(), Intent.URI_INTENT_SCHEME).apply {
+                    action = Intent.ACTION_VIEW
+                    addCategory(Intent.CATEGORY_BROWSABLE)
+                    component = null
+                    selector = null
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                    clipData = null
+                }
+                val appName = withContext(Dispatchers.IO) {
+                    val pm = context.packageManager
+                    val candidates = pm.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY)
+                    val preferred = pm.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY)
+                    val handler = candidates.firstOrNull {
+                        val info = it.activityInfo
+                        info.exported && info.packageName != context.packageName &&
+                            info.packageName == preferred?.activityInfo?.packageName &&
+                            info.name == preferred?.activityInfo?.name
+                    } ?: candidates.firstOrNull {
+                        it.activityInfo.exported && it.activityInfo.packageName != context.packageName
+                    }
+                    handler?.activityInfo?.let { info ->
+                        // The app named in the prompt is the app the action opens.
+                        intent.component = ComponentName(info.packageName, info.name)
+                        info.applicationInfo.loadLabel(pm).toString().ifBlank { info.packageName }
+                    }
+                }
+                if (appName == null) {
+                    snackbarHostState.showSnackbar(context.getString(R.string.toast_no_app, url))
+                } else {
+                    val result = snackbarHostState.showSnackbar(
+                        message = context.getString(R.string.web_open_external_app, appName),
+                        actionLabel = context.getString(R.string.web_follow),
+                        duration = SnackbarDuration.Long,
+                    )
+                    if (result == SnackbarResult.ActionPerformed &&
+                        session.externalUrl == url && !session.closed &&
+                        session.currentView?.isAttachedToWindow == true
+                    ) {
+                        context.startActivity(intent)
+                    }
+                }
+            } catch (_: ActivityNotFoundException) {
+                snackbarHostState.showSnackbar(context.getString(R.string.toast_no_app, url))
+            } catch (_: SecurityException) {
+                snackbarHostState.showSnackbar(context.getString(R.string.service_launch_failed))
+            } catch (_: URISyntaxException) {
+                snackbarHostState.showSnackbar(context.getString(R.string.toast_cannot_open, url))
+            } finally {
+                if (session.externalUrl == url) session.externalUrl = null
+            }
+        }
+        Box(modifier = modifier.fillMaxSize()) {
+            WebContent(session, Modifier.matchParentSize())
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier.align(Alignment.BottomCenter).padding(12.dp),
+            )
+        }
     }
 }
 

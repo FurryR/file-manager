@@ -185,28 +185,33 @@ class SAFProvider(
                     return@runCatching StreamFileSource(inputStream = stream, size = size, absolutePath = null)
                 }
                 val staged = File.createTempFile("saf-", ".stage", appContext.cacheDir)
-                if (mode == OpenMode.READ_WRITE) {
-                    try {
-                        val input = appContext.contentResolver.openInputStream(docUri)
-                            ?: throw FileNotFoundException("Cannot open: $path")
-                        input.use { source -> staged.outputStream().use { source.copyTo(it) } }
-                    } catch (failure: Throwable) {
-                        staged.delete()
-                        throw failure
-                    }
-                }
                 try {
                     SeekableCacheFileSource(
                         staged,
                         mode,
                         "saf://${loc.hexId}/$relPath",
-                        commit = { file ->
+                        commit = { input, _ ->
                             // "wt" truncates first; a plain "w" may append in
                             // providers that ignore ContentResolver's mode.
                             val output = appContext.contentResolver.openOutputStream(docUri, "wt")
                                 ?: throw IllegalStateException("Cannot open for writing: $path")
-                            output.use { sink -> file.inputStream().use { it.copyTo(sink) } }
+                            output.use { sink -> input.copyTo(sink) }
                         },
+                        preload = if (mode == OpenMode.READ_WRITE) { cache ->
+                            val input = appContext.contentResolver.openInputStream(docUri)
+                                ?: throw FileNotFoundException("Cannot open: $path")
+                            input.use { source ->
+                                var offset = 0L
+                                val buffer = ByteArray(256 * 1024)
+                                while (true) {
+                                    val read = source.read(buffer)
+                                    if (read < 0) break
+                                    if (read == 0) continue
+                                    cache.writeAt(offset, buffer.copyOf(read))
+                                    offset += read
+                                }
+                            }
+                        } else null,
                     )
                 } catch (failure: Throwable) {
                     staged.delete()

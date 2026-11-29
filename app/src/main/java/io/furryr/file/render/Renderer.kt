@@ -218,6 +218,12 @@ interface RendererContext {
     fun requestShare(entries: List<ClipboardEntry>) {}
     fun requestProperties(entry: FileEntry) {}
     fun putOnClipboard(entries: List<ClipboardEntry>, action: ClipboardAction) {}
+
+    /**
+     * Ask the shell to show its file context menu for the current selection.
+     * [onDismiss] runs once when the menu closes, after any action.
+     */
+    fun showFileMenu(onDismiss: () -> Unit = {}) {}
     fun onSelectionChanged(paths: Set<String>, lastIndex: Int, entries: List<ClipboardEntry>) {}
     fun onFolderLoaded(path: String) {}
     fun onFolderCancelled() {}
@@ -244,7 +250,7 @@ abstract class PageSession<S : PageState>(
     protected val seedState: S? = initialState
 }
 
-interface RendererSession : AutoCloseable {
+interface RendererSession {
     /** Callback handles the shared toolbar projects; null means unavailable. */
     val capabilities: RenderCapabilities get() = RenderCapabilities()
 
@@ -300,7 +306,7 @@ interface RendererSession : AutoCloseable {
 
     /**
      * Reuse this live session for a new open of the same kind. [next] is the
-     * freshly created session; the receiver closes it when it takes over.
+     * freshly created session; the receiver disposes it when it takes over.
      */
     fun adopt(address: String, next: RendererSession): Boolean = false
 
@@ -323,7 +329,7 @@ interface RendererSession : AutoCloseable {
      * Ask this page to close. The renderer shows any prompt it needs and
      * returns true when the shell may release it, false to keep the page.
      */
-    suspend fun requestUnload(context: RendererContext): Boolean = true
+    suspend fun close(context: RendererContext): Boolean = true
 
     /** Menu items this renderer contributes while it owns the tab. */
     fun menuItems(context: Context): List<RendererMenuItem> = emptyList()
@@ -334,13 +340,8 @@ interface RendererSession : AutoCloseable {
      */
     val clipboardSink: io.furryr.file.clipboard.ClipboardSink? get() = null
 
-    /**
-     * Called exactly once before [close], when the tab is about to drop this
-     * renderer (close, location replacement or activity dispose). Renderers
-     * release listeners and cancel background work here; host callbacks are
-     * ignored after this begins.
-     */
-    fun onRelease() {}
+    /** Final resource release; the renderer is not reusable afterwards. */
+    fun dispose()
 
     /** Top-bar path content; null keeps the shell's directory fallback. */
     fun pathBar(context: Context): RendererPath? = null

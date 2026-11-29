@@ -553,10 +553,14 @@ private fun TerminalSurfaceBody(
                             modifier = Modifier.padding(top = 12.dp),
                         )
                         Text(
-                            stringResource(
-                                if (tab.remote) R.string.terminal_connection_lost
-                                else R.string.terminal_exited_abnormally,
-                            ),
+                            if (tab.remote) {
+                                stringResource(R.string.terminal_connection_lost)
+                            } else {
+                                stringResource(
+                                    R.string.terminal_exited_abnormally,
+                                    current?.exitStatus ?: -1,
+                                )
+                            },
                             color = MaterialTheme.colorScheme.error,
                             style = MaterialTheme.typography.bodyMedium,
                             textAlign = TextAlign.Center,

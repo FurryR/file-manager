@@ -6,6 +6,7 @@ import io.furryr.file.ui.util.*
 import io.furryr.file.model.*
 import io.furryr.file.render.SortMode
 import io.furryr.file.R
+import io.furryr.file.clipboard.ClipboardStore
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -222,7 +223,7 @@ fun ContextMenu(
                         Icons.AutoMirrored.Filled.OpenInNew,
                         onOpenWith,
                         Modifier.weight(1f),
-                        enabled = !entry.isDirectory,
+                        enabled = ClipboardStore.state.entries.size <= 1 && !entry.isDirectory,
                     )
                     ActionRow(
                         stringResource(if (bookmarked) R.string.bookmark_remove else R.string.bookmark_add),

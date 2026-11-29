@@ -32,7 +32,7 @@ internal class ApkRenderer(private val file: VFile) : RendererBase<ApkPageState>
         object : PageSession<ApkPageState>(state) {
             override val title: String get() = file.name
             override val suppressBookmark: Boolean get() = true
-            override fun close() = Unit
+            override fun dispose() = Unit
         }
 
     override suspend fun enter(host: RendererContext) {

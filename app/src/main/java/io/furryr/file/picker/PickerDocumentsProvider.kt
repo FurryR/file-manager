@@ -22,6 +22,7 @@ import io.furryr.file.core.Path
 import io.furryr.file.core.VFile
 import io.furryr.file.core.VFolder
 import io.furryr.file.core.VNode
+import io.furryr.file.core.exception.NodeNotFoundException
 import io.furryr.file.core.source.FileSource
 import io.furryr.file.core.source.OpenMode
 import io.furryr.file.daemon.source.FdFileSource
@@ -235,7 +236,9 @@ class PickerDocumentsProvider : DocumentsProvider() {
             // document provider must not silently return the old file when a
             // caller asked to create a new one; DocumentsUI has already
             // proposed a free name when it wanted one.
-            if (folder.child(name).getOrNull() != null) {
+            val existing = folder.child(name)
+            existing.exceptionOrNull()?.let { if (it !is NodeNotFoundException) throw it }
+            if (existing.isSuccess) {
                 throw java.nio.file.FileAlreadyExistsException(name)
             }
             if (mimeType == Document.MIME_TYPE_DIR) {

@@ -57,7 +57,6 @@ class LspSettingsActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        LspConfigStore.migrateLegacy(applicationContext)
         val prefs = getSharedPreferences("settings", MODE_PRIVATE)
         setContent {
             FileManagerTheme(darkTheme = prefs.getBoolean("dark_theme", true)) {

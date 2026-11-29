@@ -5,28 +5,47 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import io.furryr.file.provider.SafLocationSource
 import io.furryr.file.provider.model.SafLocation
+import io.furryr.file.store.migrations.AppDataMigrations
 
-class SafDatabase(context: Context) : SQLiteOpenHelper(context, "saf_locations.db", null, 2),
-    SafLocationSource {
+class SafDatabase(context: Context) : SafLocationSource {
 
-    override fun onCreate(db: SQLiteDatabase) {
-        db.execSQL("""
-            CREATE TABLE locations (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                hex_id TEXT NOT NULL UNIQUE,
-                name TEXT NOT NULL,
-                tree_uri TEXT NOT NULL UNIQUE,
-                sort_order INTEGER NOT NULL DEFAULT 0
+    private class Helper(context: Context) : SQLiteOpenHelper(
+        context.applicationContext,
+        "saf_locations.db",
+        null,
+        AppDataMigrations.versionCode(context),
+    ) {
+        override fun onCreate(db: SQLiteDatabase) {
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS locations (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    hex_id TEXT NOT NULL UNIQUE,
+                    name TEXT NOT NULL,
+                    tree_uri TEXT NOT NULL UNIQUE,
+                    sort_order INTEGER NOT NULL DEFAULT 0
+                )
+                """.trimIndent(),
             )
-        """)
-    }
+        }
 
-    override fun onUpgrade(db: SQLiteDatabase, oldV: Int, newV: Int) {
-        if (oldV < 2) {
-            db.execSQL("DROP TABLE IF EXISTS locations")
-            onCreate(db)
+        override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+            // Release versions carry unrelated changes, so every upgrade aligns
+            // the columns this schema expects instead of keying off a number.
+            val columns = mutableSetOf<String>()
+            db.rawQuery("PRAGMA table_info(locations)", null).use { cursor ->
+                val nameIndex = cursor.getColumnIndex("name")
+                while (cursor.moveToNext()) {
+                    if (nameIndex >= 0) columns.add(cursor.getString(nameIndex))
+                }
+            }
+            if ("sort_order" !in columns) db.execSQL("ALTER TABLE locations ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0")
         }
     }
+
+    private val helper = Helper(context)
+    private val writableDatabase: SQLiteDatabase get() = helper.writableDatabase
+    private val readableDatabase: SQLiteDatabase get() = helper.readableDatabase
 
     private fun generateHexId(): String {
         val chars = "0123456789ABCDEF"

@@ -13,6 +13,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.InputStreamReader
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.zip.GZIPInputStream
@@ -108,8 +109,8 @@ object AiService {
                 if (effort.isNotBlank() && effort != "auto") {
                     put("reasoning_effort", effort)
                 }
-                val tools = runCatching { JSONArray(toolsJson) }.getOrNull()
-                if (tools != null && tools.length() > 0) {
+                val tools = JSONArray(toolsJson)
+                if (tools.length() > 0) {
                     put("tools", tools)
                     put("tool_choice", "auto")
                 }
@@ -399,8 +400,8 @@ object AiService {
         if (effort.isNotBlank() && effort != "auto") {
             put("reasoning", JSONObject().put("effort", effort))
         }
-        val tools = runCatching { JSONArray(toolsJson) }.getOrNull()
-        if (tools != null && tools.length() > 0) {
+        val tools = JSONArray(toolsJson)
+        if (tools.length() > 0) {
             val converted = JSONArray()
             for (index in 0 until tools.length()) {
                 val tool = tools.optJSONObject(index)?.optJSONObject("function") ?: continue
@@ -439,7 +440,11 @@ object AiService {
         val data = trimmed.removePrefix("data:").trim()
         if (data.isEmpty()) return false
         if (data == "[DONE]") return true
-        val chunk = runCatching { JSONObject(data) }.getOrNull() ?: return false
+        val chunk = try {
+            JSONObject(data)
+        } catch (error: org.json.JSONException) {
+            throw IOException("API returned an invalid JSON stream event.", error)
+        }
         val type = chunk.optString("type")
         return if (type.startsWith("response.") || type == "error") {
             applyResponsesEvent(chunk, type, calls, emit, toolCalling)

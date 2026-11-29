@@ -147,6 +147,15 @@ android {
     packaging {
         jniLibs.useLegacyPackaging = true
         jniLibs.excludes.add("**/libtermux.so")
+        // .proto sources are compile-time inputs only: the lite generated
+        // classes never read them. They reach Java resources through the
+        // protobuf plugin and the protobuf-javalite artifact's well-known
+        // types, so keep them out of the APK.
+        // The protobuf-javalite artifact also bundles the serialized
+        // descriptor set for google/protobuf/java_features.proto (Editions
+        // feature defaults). Nothing in the lite runtime loads it.
+        resources.excludes.add("**/*.proto")
+        resources.excludes.add("**/*.proto.bin")
     }
 
     androidResources {
@@ -216,7 +225,7 @@ fun registerNativeBuild(name: String, abis: List<String>, descriptionText: Strin
             nativeDir.file("patches/proot/LICENSE"),
             nativeDir.file("build-pulse.sh"),
             nativeDir.file("sepolicy/shim.c"),
-            rootProject.layout.projectDirectory.file("proto/file_daemon.proto"),
+            rootProject.layout.projectDirectory.file("proto/src/main/proto/file_daemon.proto"),
         ).withPathSensitivity(PathSensitivity.RELATIVE)
         inputs.dir(nativeDir.dir("src"))
         inputs.dir(nativeDir.dir("wayland/src"))

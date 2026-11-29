@@ -18,8 +18,7 @@ import io.furryr.file.provider.remote.RemoteLocation
  * the app opens the SQLite databases and encrypted files behind them.
  *
  * FTP/SFTP rows store only an identity reference. This facade resolves the
- * password for the provider and folds legacy inline passwords into identities
- * once, so a provider never reads the identity store.
+ * password for the provider; a provider never reads the identity store.
  */
 object LocationStores :
     SafLocationSource,
@@ -45,31 +44,7 @@ object LocationStores :
         sftp = SftpDatabase(context.applicationContext)
         RemoteLocationStore.init(context.applicationContext)
         DocumentTreeStore.init(context.applicationContext)
-        migrateServerIdentities()
         initialized = true
-    }
-
-    /** Fold legacy inline FTP/SFTP passwords into shared password identities. */
-    @Synchronized
-    fun migrateServerIdentities() {
-        ftp.getAll().forEach { server ->
-            if (server.identityId.isBlank() && server.password.isNotBlank()) {
-                val identity = IdentityRepository.ensure(
-                    name = server.name.ifBlank { server.host },
-                    password = server.password,
-                )
-                ftp.setIdentity(server.host, identity.id)
-            }
-        }
-        sftp.getAll().forEach { server ->
-            if (server.identityId.isBlank() && server.password.isNotBlank()) {
-                val identity = IdentityRepository.ensure(
-                    name = server.name.ifBlank { server.host },
-                    password = server.password,
-                )
-                sftp.setIdentity(server.host, identity.id)
-            }
-        }
     }
 
     override fun safLocations(): List<SafLocation> = saf.getAll()

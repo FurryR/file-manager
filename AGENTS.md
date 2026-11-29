@@ -90,9 +90,11 @@ file-manager/
 │   ├── agent/src/        # modular ratatui + crossterm terminal AI chat UI
 │   ├── hub-client/       # shared hub wire protocol and descriptor transport
 │   └── adblock/src/lib.rs # JNI ad-blocking engine over adblock-rust (libadblock.so)
-├── proto/               # Protobuf IPC (generated into :daemon)
-│   ├── file_daemon.proto  # daemon protocol
-│   └── hub.proto          # run0 hub attach handshake
+├── proto/               # :proto — protobuf IPC messages (leaf module)
+│   └── src/main/proto/
+│       ├── file_daemon.proto  # daemon protocol
+│       ├── hub.proto          # run0 hub protocol
+│       └── agent.proto        # agent attach/prompt/event protocol
 ├── tools/devtools/      # npm pin + sync for the official Chrome DevTools frontend
 │   ├── package.json / package-lock.json
 │   └── scripts/sync.mjs   # dist → app/src/main/assets/devtools
@@ -102,6 +104,14 @@ file-manager/
 ## LAYERING (do not break)
 
 - `:uds` is the **proto-agnostic transport**: opaque frames + optional fds.
+- `:proto` is the **IPC message leaf**: every `.proto` file lives in
+  `proto/src/main/proto` and this is the only module that enables the protobuf
+  plugin. It has no project dependencies; `:daemon`, `:agent` and `:hub`
+  consume the generated messages. `:agent`'s use of `proto.hub` and `:hub`'s
+  use of `proto.agent` are edges to this neutral module, not to each other.
+  The plugin registers the proto sources as Java resources and
+  `protobuf-javalite` ships the well-known types, so `:app` excludes
+  `**/*.proto` from APK packaging: the lite runtime never reads them.
 - `:core` is the **pure VFS abstraction** (Kotlin/JVM): `Path`, `Vfs`,
   `FileWorld` (one independent router + node ops), `Folder`/`File`,
   `FileProvider`, location entries, models and the
@@ -132,7 +142,8 @@ file-manager/
   through `SafLocationSource` / `FtpServerSource` / `SftpServerSource` /
   `RemoteLocationSource` / `DocumentTreeSource` at `init()` time.
 - `:container` owns container lifecycle and exposes **one** `ContainerProvider`
-  for all containers. It depends on `:core`, `:daemon`, `:pulse` and `:wayland`.
+  for all containers. It depends on `:core`, `:daemon`, `:provider` (its
+  terminal SPI), `:pulse` and `:wayland`.
 - `:wayland` hosts the nested compositor and wires it into containers: the
   Smithay implementation lives in the Rust crate `native/wayland`
   (`libwayland_compositor.so`), while this module owns its lifecycle, the
@@ -148,7 +159,8 @@ file-manager/
   tool definitions, tool-call parsing, loop, approval policy and session
   history. It executes built-in tools directly through `:daemon`; the terminal
   shell only renders events and answers approval requests.
-- `:hub` owns `Hub`/`HubServer` and depends on `:agent` + `:daemon` + `:uds`.
+- `:hub` owns `Hub`/`HubServer` and depends on `:core` + `:agent` + `:daemon` +
+  `:proto` + `:uds`.
   It is transport-only: socket auth, exec/PTY, file primitives for legacy
   clients, and agent event forwarding.
 - `:pulse` is the resident embedded-PulseAudio host over `:uds`.
@@ -175,6 +187,17 @@ file-manager/
   app's light/dark theme and locale (the sync stages one DevTools locale per
   app translation, fetched from the pinned revision) instead of starting
   English/light and flipping.
+
+### Module graph is enforced, not just documented
+
+The allowed project edges live in `moduleDependencies` at the top of the root
+`build.gradle.kts`, and `./gradlew verifyModuleDependencies` (wired into every
+module's `check`) fails the build on any edge outside that map. It checks both
+declared project dependencies and real `import io.furryr.file.<module>.*`
+statement in `src/`, so a transitive `api` leak or an undeclared import fails
+even when compilation would succeed. Add an edge to the map when a new
+cross-module dependency is genuinely needed; Gradle itself already rejects true
+cycles, so the map exists to stop upward (layering-violating) edges.
 
 ## WORLDS
 
@@ -363,8 +386,8 @@ file-manager/
 | here CLI | `native/here/src/main.rs` | Open target descriptor + request file-manager navigation |
 | agent CLI | `native/agent/src/ui.rs` | Modular ratatui + crossterm terminal AI chat UI |
 | Hub client transport | `native/hub-client/src/lib.rs` | Shared framing, abstract sockets and SCM_RIGHTS |
-| Hub protocol | `proto/hub.proto` | run0 transport: PTY/exec, auth, history, catalog, MCP proxy |
-| Agent protocol | `proto/agent.proto` | Attach/prompt/compact, streamed events, approval and MCP bridge |
+| Hub protocol | `proto/src/main/proto/hub.proto` | run0 transport: PTY/exec, auth, history, catalog, MCP proxy |
+| Agent protocol | `proto/src/main/proto/agent.proto` | Attach/prompt/compact, streamed events, approval and MCP bridge |
 | run0 bootstrap | `hub/.../Hub.kt` | Starts the hub, env contract |
 | Unified exec/PTY | `daemon/.../process/ExecService.kt` | `CommandSpec` → `ProcessChannel` |
 | AI gateway | `agent/.../AiService.kt` | OpenAI-compatible streaming, normalized Chat events, model catalog |
@@ -381,7 +404,7 @@ file-manager/
 | Native daemon | `native/src/main.rs` | File ops under root/shell |
 | Child reaping | `native/src/reaper.rs` | Central SIGCHLD reaper + `PR_SET_CHILD_SUBREAPER` (parentage only); exit-code channels, no process inventory |
 | Container cgroup | `native/src/cgroup.rs` | Group ownership opened before the chroot; one write ends the container (v2 kill / freeze, v1 freezer); `sweep` kills groups whose owner died |
-| IPC protocol | `proto/file_daemon.proto` | Request/Response messages |
+| IPC protocol | `proto/src/main/proto/file_daemon.proto` | Request/Response messages |
 
 ## CONVENTIONS
 
@@ -393,7 +416,11 @@ file-manager/
   Manual wiring in `app/.../Providers.kt`.
 - **No ViewModel** — State lives in `:app` as `remember`/`mutableStateOf`. Single-activity.
 - **All daemon I/O is blocking** — Kotlin wraps in `Dispatchers.IO`; Rust uses `current_thread` tokio.
-- **Proto lives in `:daemon`** — the `app`/`:core` modules must not enable the protobuf plugin.
+- **Proto lives in `:proto`** — the leaf module owns every `.proto` file and
+  the generated lite messages; only it enables the protobuf plugin. `:daemon`,
+  `:agent` and `:hub` depend on it (`:daemon` via `api` because its handle
+  modes are generated types). No module imports another module's wire messages
+  through a third module.
 - **Container-visible names stay generic** — never expose `file-manager` in
   container paths, sockets, services, or environment values. The audio host
   is on by default (`pulse_enabled` in `settings`). When off, `PulseManager`
@@ -502,14 +529,15 @@ Gradle, Cargo or native component; the app ships the generated asset.
   paths.** Locations and settings use SQLite/preferences; user scripts
   (`filesDir/userscripts`), adblock list bodies (`filesDir/adblock/lists`) and
   AI session JSON (`filesDir/agent/sessions`) stay as files so the editor can
-  open them. Reproducible data (adblock engine cache, staging, extracted fonts)
-  goes to `cacheDir`. Other `filesDir` entries are path-addressed artifacts:
-  `container/`, `bin/`, `xkb/`, `crash/` and the picker/share HMAC tokens.
+  open them. Reproducible data (adblock engine cache, staging) goes to
+  `cacheDir`. Other `filesDir` entries are path-addressed artifacts:
+  `container/`, `bin/`, `xkb/`, `crash/`, `fonts/` and the picker/share HMAC
+  tokens.
   Every new `filesDir` top-level entry needs an owner and a reason.
 - `DaemonManager.startHub()` runs the communication hub (bootstrap in
   [`hub/Hub.kt`]): an unauthenticated UDS server with a fresh random
   abstract socket name on every start that speaks
-  its **own** protocol ([`proto/hub.proto`]) and translates each request onto
+  its **own** protocol ([`proto/src/main/proto/hub.proto`]) and translates each request onto
   the selected daemon — it never exposes the daemon's file protocol. run0 (and,
   later, agents) attach to it; the hub holds the app identity, so it
   authenticates to the daemon on the client's behalf. The `run0` Rust CLI is a
@@ -790,6 +818,9 @@ Gradle, Cargo or native component; the app ships the generated asset.
 
 ## TODO - Bug checks
 
+- [ ] `build.gradle.kts` + `hub/build.gradle.kts`: verify `verifyModuleDependencies` passes on the current tree after the `:hub` → `:core` (api) and `:container` → `:provider` documentation fixes, fails on a deliberately reversed edge or an undeclared import, and runs from `check` without slowing it down.
+- [ ] `proto/build.gradle.kts` + `proto/src/main/proto/` + `native/build.rs` + `native/hub-client/build.rs`: verify `assembleDebug`/`assembleRelease` generate the lite messages once in `:proto`, the daemon and both Rust build scripts read the relocated `.proto` files, no stale `proto/*.proto` copies remain, and the packaged APK carries only the `:proto` generated classes.
+
 - [ ] `daemon/.../DaemonManager.kt` + `daemon/.../FileService.kt` + `core/.../MetadataProvider.kt` + `proto/file_daemon.proto` + `daemon/.../DaemonFileOps.kt`: verify the local owner/group picker lists every installed app (label + package icon) plus the passwd accounts, the app rows survive the daemon round trip through `description`/`icon`, and container targets keep their own passwd-only accounts.
 - [ ] `proto/file_daemon.proto` + `daemon/.../DaemonFileOps.kt` + `daemon/.../FileService.kt` + `core/.../MetadataProvider.kt` + `native/src/list.rs`: verify the new `FileEntry` owner/group/uid/gid fields, `SetMode`/`SetOwner`/`SetTimes` rpc round trips (including both recursive flags and a failing child), and the `Accounts` reply on host and container daemons.
 - [ ] `provider/.../remote/SshExecBackend.kt` + `provider/.../remote/RemoteProviders.kt`: verify SSH metadata fields, remote `chmod`/`chown`/`touch` recursion and remote `/etc/passwd` + `/etc/group` account search.
@@ -879,6 +910,16 @@ Gradle, Cargo or native component; the app ships the generated asset.
 - [ ] `app/src/main/res/values/strings.xml` + `app/src/main/res/values-zh/strings.xml` + `app/src/main/res/values-zh-rTW/strings.xml` + `app/src/main/res/values-ja/strings.xml`: verify resource linking, provider counts, clear-warning text, Drawer Edit, English Pin/Unpin, SSH management and APK/app-browser labels in all four locales; no resource build was run.
 - [ ] `wayland/src/main/java/io/furryr/file/wayland/WaylandView.kt`: manually verify the third finger shows (never hides) the IME, cancels prior client touches without stuck contacts, consumes the rest of that gesture, and preserves ordinary touch/mouse/text-input behavior; no Kotlin tests were added or run.
 - [ ] `provider/src/main/java/io/furryr/file/provider/remote/SshLocation.kt`: manually verify privateKeyId survives model copies and app persistence while provider authentication still receives only app-resolved key material, passphrase and host key; no Kotlin tests or compilation were run.
+- [ ] `app/src/main/res/values/strings.xml` + `app/src/main/res/values-zh/strings.xml` + `app/src/main/res/values-zh-rTW/strings.xml` + `app/src/main/res/values-ja/strings.xml`: manually verify the external-app Snackbar interpolates the installed app label, preserves its quotation marks, and keeps Follow at the right without clipping in English, Simplified Chinese, Traditional Chinese and Japanese; no UI checks or automated tests were added or run.
+- [ ] `core/.../VNode.kt` + `core/.../NodeOps.kt` + `app/.../clipboard/Clipboard.kt` + `app/.../picker/FilePickerApp.kt` + `app/.../picker/PickerDocumentsProvider.kt`: manually verify destination creation occurs only after NodeNotFoundException, permission/transport errors never trigger create/mkdir, same-name entries remain rejected, and cancellation clears the picker busy state without continuing a copy or create.
+- [ ] `app/.../settings/SettingsBackup.kt`: manually verify unreadable export files, invalid Base64 and failed restore writes report failure instead of success; legacy remote records without scheme remain explicitly skipped, while malformed supported records and store errors surface. Import remains a merge, not an atomic rollback.
+- [ ] `app/.../agent/AgentSettings.kt` + `agent/.../AgentSession.kt` + `app/.../ui/screens/AgentSessionsActivity.kt` + `app/.../ui/screens/AgentSettingsItem.kt`: manually verify damaged/unreadable sessions do not load as empty histories, save/usage/title failures are reported, session settings show read errors without crashing, and a conversation whose save fails retains its in-memory messages with an error event.
+- [ ] `app/.../userscript/UserScriptStore.kt` + `UserScriptEngine.kt` + `app/.../ui/screens/UserScriptSettingsActivity.kt` + `app/.../Providers.kt`: manually verify only genuinely missing value/manifest files use empty defaults, invalid or unreadable values block read-modify-write without replacing old keys, missing bodies/dependencies/resources retain diagnostic errors, and script settings and startup handle those failures without crashing.
+- [ ] `app/.../FileManagerApp.kt`: manually verify failed properties and Open with resolution display the provider error rather than silently doing nothing, while successful actions and stale-page guards remain unchanged.
+- [ ] `agent/.../McpConfig.kt`: manually verify absent workspace configurations remain optional, malformed/unreadable configurations report their path rather than returning an empty catalog, inherited overrides still merge, and cancellation escapes configuration reads.
+- [ ] `agent/.../AiService.kt`: manually verify malformed tool definitions and invalid JSON stream events report errors instead of silently dropping tools/content, and valid Chat Completions/Responses streaming and cancellation remain intact.
+- [ ] `app/.../render/WebRenderer.kt` + `HtmlDocument.kt`: manually verify projected resources distinguish missing (404), permission (403), unavailable (503), cancelled (499) and other failures (500), retain diagnostics, and valid HTML/archive assets still load.
+- [ ] `proxy/.../ArchiveProxy.kt`: manually verify a failed stat aborts the mount instead of using an unknown-metadata cache key, and archive replacement, mount reuse and eviction still work. No Kotlin or Rust unit tests were added or run for these error-handling changes.
 
 ## TODO - File picker
 
@@ -981,8 +1022,8 @@ Philosophy for every remaining phase:
   - Preserve the page-id gating rules exactly: a pending tab is not committed
     until `commit()`, `commit()` only promotes its own pending page, and a
     released renderer never receives later host callbacks.
-  - `close()`/`onRelease()` ordering stays: `onRelease` once, then `close`,
-    then remove from `pageContents`.
+  - Final release calls `dispose()` once, then removes the renderer from
+    `pageContents`; `close(context)` asks permission before final disposal.
   - Acceptance: page lifecycle, tab close veto, editor dirty prompt and WebView
     hand-back still use the same call order; no renderer is released twice.
 
@@ -1108,6 +1149,9 @@ Philosophy for every remaining phase:
 - [ ] `proxy/.../ZipArchiveSource.kt`: verify reading the local header name/extra keeps the first entry read sequential (no extra channel reopen) for local, SSH worker and streaming sources, and that a truncated header still reports an error.
 - [ ] `provider/.../remote/SshConnection.kt`: verify the removed session cap — every busy pool dials another session with no upper bound, idle sessions are still reused, `forget`/`disconnect` close all of them, and server `MaxSessions`/fd limits are not exhausted by many concurrent SSH opens or previews.
 - [ ] `provider/.../remote/SshWorker.kt`: verify on a real server that sequential and random 1 MiB worker reads after the first chunk no longer stall (blocking payload read replaced the `available()` poll), that cancellation still breaks a read out of the pipe via `InterruptedIOException`, and that a truncated reply (fewer bytes than the `R <id> <count>` header) ends when the channel/session dies; the old per-read 120 s idle timeout no longer applies to the payload.
+- [ ] `core/.../source/SeekableCacheFileSource.kt` + `provider/.../SftpProvider.kt` + `provider/.../FtpProvider.kt` + `provider/.../SAFProvider.kt` + `provider/.../remote/SshProvider.kt` + `provider/.../remote/AlistProvider.kt` + `app/.../open/IncomingOpen.kt`: verify staging opens the temp file, unlinks it immediately, and commits from the still-open descriptor without `/proc`; check WRITE, READ_WRITE preload, commit failure, abort, SIGKILL during preload/commit, and that no `*.stage` file survives; no device check was run.
+- [ ] `proxy/.../ZipArchiveSource.kt`: verify a stream-only archive stages into an unlinked `SeekableCacheFileSource`, lists/reads entries, closes on mount eviction, and leaves no `archive-*.zip` after a killed process; no device check was run.
+- [ ] `app/.../cache/CacheJanitor.kt` + `app/.../Providers.kt`: verify the staging sweep is gone, container runtime dirs of deleted/renamed containers are still reclaimed, and old `*.stage`/`archive-*.zip` files from a previous app version are no longer deleted by this sweep; no device check was run.
 
 ## NOTICE
 

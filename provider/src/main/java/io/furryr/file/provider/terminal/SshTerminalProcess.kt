@@ -9,6 +9,8 @@ import io.furryr.file.provider.remote.SshShell
 class SshTerminalProcess(
     private val shell: SshShell,
 ) : TerminalProcess {
+    override val remote: Boolean get() = true
+
     override fun read(buffer: ByteArray, offset: Int, length: Int): Int =
         shell.input.read(buffer, offset, length)
 

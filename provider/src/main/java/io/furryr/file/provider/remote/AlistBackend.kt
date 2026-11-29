@@ -4,7 +4,6 @@ import android.net.Uri
 import io.furryr.file.core.model.FileEntry
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.net.HttpURLConnection
@@ -50,7 +49,7 @@ internal class AlistBackend(private val location: AlistLocation) {
         // parent distinguishes absence from permission/network/driver errors.
         return list(parentPath(path)).firstOrNull { it.name == path.substringAfterLast('/') }
     }
-    fun download(path: String, destination: File) {
+    fun download(path: String, sink: (ByteArray, Int) -> Unit) {
         val data = api("/api/fs/get", JSONObject().put("path", path).put("password", location.directoryPassword)).getJSONObject("data")
         require(!data.getBoolean("is_dir")) { "Cannot download a directory" }
         var url = URL(data.getString("raw_url"))
@@ -68,17 +67,30 @@ internal class AlistBackend(private val location: AlistLocation) {
                     continue
                 }
                 if (code !in 200..299) throw IOException("AList download returned HTTP $code")
-                val bytes = connection.inputStream.use { input -> destination.outputStream().use { copy(input, it) } }
+                val bytes = connection.inputStream.use { input ->
+                    var total = 0L
+                    val buffer = ByteArray(256 * 1024)
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read < 0) break
+                        if (read == 0) continue
+                        sink(buffer, read)
+                        total += read
+                    }
+                    total
+                }
                 val expected = connection.getHeaderFieldLong("Content-Length", -1)
                 if (expected >= 0 && bytes != expected) throw IOException("AList download was incomplete")
                 return
             } finally { connection.disconnect() }
         }
     }
-    fun upload(path: String, source: File) { put(mutablePath(path), source, overwrite = true) }
+    fun upload(path: String, source: InputStream, length: Long) {
+        put(mutablePath(path), source, length, overwrite = true)
+    }
     fun createFile(path: String) {
         if (stat(path) != null) throw IOException("An entry with this name already exists")
-        put(mutablePath(path), null, overwrite = false)
+        put(mutablePath(path), null, 0, overwrite = false)
     }
     fun createDirectory(path: String) {
         if (stat(path) != null) throw IOException("An entry with this name already exists")
@@ -93,7 +105,7 @@ internal class AlistBackend(private val location: AlistLocation) {
         if (stat(parentPath(path).trimEnd('/') + "/" + newName) != null) throw IOException("The destination already exists")
         api("/api/fs/rename", JSONObject().put("path", path).put("name", newName))
     }
-    private fun put(path: String, source: File?, overwrite: Boolean) {
+    private fun put(path: String, source: InputStream?, length: Long, overwrite: Boolean) {
         val connection = authenticated("/api/fs/put", "PUT")
         try {
             connection.setRequestProperty("File-Path", Uri.encode(path, "/"))
@@ -101,8 +113,8 @@ internal class AlistBackend(private val location: AlistLocation) {
             connection.setRequestProperty("Overwrite", overwrite.toString())
             connection.setRequestProperty("Content-Type", "application/octet-stream")
             connection.doOutput = true
-            connection.setFixedLengthStreamingMode(source?.length() ?: 0L)
-            connection.outputStream.use { output -> source?.inputStream()?.use { copy(it, output) } }
+            connection.setFixedLengthStreamingMode(length)
+            connection.outputStream.use { output -> source?.copyTo(output) }
             val response = response(connection)
             // As-Task=false is synchronous in AList's FsStream/PutDirectly.
             // Never mistake an unexpected queued task for a completed save.

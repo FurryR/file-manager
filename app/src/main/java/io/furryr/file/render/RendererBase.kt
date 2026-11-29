@@ -50,11 +50,10 @@ abstract class RendererBase<S : PageState>(
     override fun settleConfirmation() = session.settleConfirmation()
     override fun matchesLocation(path: String): Boolean = session.matchesLocation(path)
     override val consumesEdgeGestures: Boolean get() = session.consumesEdgeGestures
-    override suspend fun requestUnload(context: RendererContext): Boolean =
-        session.requestUnload(context)
+    override suspend fun close(context: RendererContext): Boolean =
+        session.close(context)
     override fun menuItems(context: Context): List<RendererMenuItem> = session.menuItems(context)
     override val clipboardSink: ClipboardSink? get() = session.clipboardSink
-    override fun onRelease() = session.onRelease()
     override fun pathBar(context: Context): RendererPath? = session.pathBar(context)
     override suspend fun save(): Result<Unit> = session.save()
     override fun blur() = session.blur()
@@ -64,8 +63,8 @@ abstract class RendererBase<S : PageState>(
         if (sessionDelegate.isInitialized()) session.reset()
     }
 
-    /** Final close; the renderer is not reusable afterwards. */
-    override fun close() {
-        if (sessionDelegate.isInitialized()) session.close()
+    /** Final disposal; the renderer is not reusable afterwards. */
+    override fun dispose() {
+        if (sessionDelegate.isInitialized()) session.dispose()
     }
 }

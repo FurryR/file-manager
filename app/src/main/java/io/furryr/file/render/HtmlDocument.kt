@@ -5,6 +5,7 @@ import io.furryr.file.core.VFile
 import io.furryr.file.core.VFolder
 import io.furryr.file.core.VNode
 import io.furryr.file.core.Vfs
+import io.furryr.file.core.runCatchingCancellable
 import io.furryr.file.core.source.OpenMode
 import java.net.URI
 
@@ -26,15 +27,14 @@ class HtmlDocument(
     override val name: String get() = file.name
     override val remoteBase: String? get() = file.liveAddress
 
-    override suspend fun open(relative: String?): Result<DocumentResource> = runCatching {
+    override suspend fun open(relative: String?): Result<DocumentResource> = runCatchingCancellable {
         val live = file.liveAddress
         val target = if (relative.isNullOrBlank()) {
             file
         } else if (live != null) {
             // A live document answers for its own tree: resolve the reference
             // against the address and fetch it as a node like any other file.
-            val url = runCatching { URI(live).resolve(relative).toString() }
-                .getOrElse { live }
+            val url = URI(live).resolve(relative).toString()
             vfs.node(url).getOrThrow() as? VFile
                 ?: error("not a file: $relative")
         } else {

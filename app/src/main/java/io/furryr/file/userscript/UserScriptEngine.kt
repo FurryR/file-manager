@@ -1,6 +1,7 @@
 package io.furryr.file.userscript
 
 import android.content.Context
+import android.util.Log
 
 /**
  * Process-wide compiled user-script snapshot.
@@ -40,6 +41,7 @@ object UserScriptEngine {
     fun refreshIfChanged(context: Context) {
         if (UserScriptStore.latestModified(context) == loadedStamp) return
         runCatching { refresh(context) }
+            .onFailure { Log.e("UserScript", "Could not refresh installed scripts", it) }
     }
 
     fun scriptsFor(url: String): List<UserScriptSource> =
@@ -61,13 +63,13 @@ object UserScriptEngine {
     }
 
     fun delete(context: Context, id: String) {
-        runCatching { UserScriptStore.delete(context, id) }
-        runCatching { refresh(context) }
+        UserScriptStore.delete(context, id)
+        refresh(context)
     }
 
     fun setScriptEnabled(context: Context, id: String, enabled: Boolean) {
-        runCatching { UserScriptStore.setScriptEnabled(context, id, enabled) }
-        runCatching { refresh(context) }
+        UserScriptStore.setScriptEnabled(context, id, enabled)
+        refresh(context)
     }
 
     fun value(context: Context, scriptId: String, key: String): String? =

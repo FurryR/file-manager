@@ -38,10 +38,6 @@ object SearchEngines {
     private const val PREFS = "search_settings"
     private const val CONFIG = "config"
 
-    /** Legacy preference from the fixed-engine version. */
-    private const val LEGACY_PREFS = "settings"
-    private const val LEGACY_KEY = "search_engine"
-
     /** DuckDuckGo leads the list because it is the default engine. */
     val builtIns: List<SearchEngine> = listOf(
         SearchEngine(
@@ -136,8 +132,7 @@ object SearchEngines {
                 if (!isBuiltIn(engine.id)) engines += engine
             }
         }
-        val selected = root?.optString("selected").orEmpty()
-            .ifBlank { legacySelection(context) ?: DEFAULT_ID }
+        val selected = root?.optString("selected").orEmpty().ifBlank { DEFAULT_ID }
         return Config(selected, engines)
     }
 
@@ -166,14 +161,6 @@ object SearchEngines {
         val template = value.optString("template").takeIf { it.isNotBlank() } ?: return null
         val suggestion = value.optString("suggestion").takeIf { it.isNotBlank() }
         return SearchEngine(id, label, template, suggestion)
-    }
-
-    /** Old builds stored the enum name (`GOOGLE`, `DUCKDUCKGO`, ...). */
-    private fun legacySelection(context: Context): String? {
-        val raw = context.getSharedPreferences(LEGACY_PREFS, Context.MODE_PRIVATE)
-            .getString(LEGACY_KEY, null)
-            ?: return null
-        return builtIns.firstOrNull { it.id.equals(raw, ignoreCase = true) }?.id
     }
 
     private fun prefs(context: Context) =

@@ -50,7 +50,7 @@ private class PickerSelectRenderer : RendererBase<PageState>(null) {
 
     override fun createSession(state: PageState?): PageSession<PageState> =
         object : PageSession<PageState>(null) {
-            override fun close() = Unit
+            override fun dispose() = Unit
         }
 
     override suspend fun enter(host: RendererContext) {

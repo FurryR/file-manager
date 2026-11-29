@@ -1,9 +1,6 @@
-import com.google.protobuf.gradle.proto
-
 plugins {
     id("com.android.library")
     id("org.jetbrains.kotlin.android")
-    id("com.google.protobuf")
 }
 
 android {
@@ -22,31 +19,11 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
-
-    sourceSets.getByName("main") {
-        proto {
-            srcDir("../proto")
-        }
-    }
-}
-
-protobuf {
-    protoc {
-        artifact = "com.google.protobuf:protoc:4.28.2"
-    }
-    generateProtoTasks {
-        all().forEach { task ->
-            task.builtins {
-                create("java") {
-                    option("lite")
-                }
-            }
-        }
-    }
 }
 
 dependencies {
     api(project(":core"))
+    api(project(":proto"))
     implementation(project(":uds"))
     implementation("com.google.protobuf:protobuf-javalite:4.28.2")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")

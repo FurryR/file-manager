@@ -60,6 +60,7 @@ internal fun SettingsValueRow(
     title: String,
     value: String,
     enabled: Boolean = true,
+    destructive: Boolean = false,
     onClick: () -> Unit,
 ) {
     Row(
@@ -70,7 +71,15 @@ internal fun SettingsValueRow(
             .padding(horizontal = 16.dp, vertical = 12.dp),
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            Text(text = title, style = MaterialTheme.typography.bodyLarge)
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge,
+                color = if (destructive) {
+                    MaterialTheme.colorScheme.error
+                } else {
+                    MaterialTheme.colorScheme.onSurface
+                },
+            )
             Text(
                 text = value,
                 style = MaterialTheme.typography.bodySmall,

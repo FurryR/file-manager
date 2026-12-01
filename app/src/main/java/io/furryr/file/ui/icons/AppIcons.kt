@@ -840,6 +840,24 @@ object Icons {
                 }
             }
         }
+        val Home: ImageVector by lazy {
+            icon("Home", autoMirror = false) {
+                path {
+                    moveTo(10f, 20f)
+                    verticalLineToRelative(-6f)
+                    horizontalLineToRelative(4f)
+                    verticalLineToRelative(6f)
+                    horizontalLineToRelative(5f)
+                    verticalLineToRelative(-8f)
+                    horizontalLineToRelative(3f)
+                    lineTo(12f, 3f)
+                    lineTo(2f, 12f)
+                    horizontalLineToRelative(3f)
+                    verticalLineToRelative(8f)
+                    close()
+                }
+            }
+        }
         val History: ImageVector by lazy {
             icon("History", autoMirror = false) {
                 path {

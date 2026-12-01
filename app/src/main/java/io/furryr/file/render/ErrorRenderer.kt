@@ -38,6 +38,9 @@ internal class ErrorRenderer(
 ) : RendererBase<ErrorPageState>(initialState) {
     private var failure by mutableStateOf(failure)
 
+    /** The failure this page shows; the open-with route inspects it for a retry. */
+    internal val shownFailure: Throwable get() = failure
+
     override val pagePath: String = path
     override val pageIcon: PageIcon get() = PageIcon.Vector(Icons.Default.Language)
 

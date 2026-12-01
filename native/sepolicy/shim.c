@@ -1079,7 +1079,8 @@ static int image_version(const unsigned char *data, size_t len, int *vers)
 }
 
 FC_API int file_container_ensure(const char *root_context,
-                                 const char *app_context, char **err)
+                                 const char *app_context, int isolated,
+                                 char **err)
 {
     char *image = NULL;
     size_t image_len = 0;
@@ -1215,45 +1216,45 @@ FC_API int file_container_ensure(const char *root_context,
     }
     base = base_datum->s.value;
 
-    /* The domain is shared by every container and the rules it needs depend on
-     * the caller, not on the policy version: each launch re-derives them for
-     * the domain it runs from and the rootfs it was given (a different root
-     * solution or a second rootfs label must still reach its entry point).
-     * Only a real change is written back. */
-    existing = hashtab_search(p->p_types.table, (hashtab_key_t)FC_DOMAIN);
-    if (existing && existing->flavor != TYPE_TYPE) {
-        set_error(err, "%s is not a type", FC_DOMAIN);
-        goto out;
-    }
-    if (!existing) {
-        if (add_type(p, FC_DOMAIN, &new_id, &changed, err) != 0)
+    new_id = base;
+    if (isolated) {
+        /* Re-derive the restricted domain for this caller and rootfs. */
+        existing = hashtab_search(p->p_types.table, (hashtab_key_t)FC_DOMAIN);
+        if (existing && existing->flavor != TYPE_TYPE) {
+            set_error(err, "%s is not a type", FC_DOMAIN);
             goto out;
-    } else {
-        new_id = existing->s.value;
-    }
+        }
+        if (!existing) {
+            if (add_type(p, FC_DOMAIN, &new_id, &changed, err) != 0)
+                goto out;
+        } else {
+            new_id = existing->s.value;
+        }
 
-    if (copy_attributes(p, base, new_id, &changed, err) != 0)
-        goto out;
-    if (copy_constraint_memberships(p, base, new_id, &changed, err) != 0)
-        goto out;
-    if (add_membership(p, new_id, "domain", &changed, err) != 0)
-        goto out;
-    if (add_role_type(p, role, new_id, &changed, err) != 0)
-        goto out;
-    if (build_filters(p, &filters, err) != 0)
-        goto out;
-    if (copy_rules(p, base, new_id, filters, &changed, err) != 0)
-        goto out;
-    if (install_transition(p, base, new_id, root_type, &changed, err) != 0)
-        goto out;
-    if (install_mounts(p, new_id, &changed, err) != 0)
-        goto out;
+        if (copy_attributes(p, base, new_id, &changed, err) != 0)
+            goto out;
+        if (copy_constraint_memberships(p, base, new_id, &changed, err) != 0)
+            goto out;
+        if (add_membership(p, new_id, "domain", &changed, err) != 0)
+            goto out;
+        if (add_role_type(p, role, new_id, &changed, err) != 0)
+            goto out;
+        if (build_filters(p, &filters, err) != 0)
+            goto out;
+        if (copy_rules(p, base, new_id, filters, &changed, err) != 0)
+            goto out;
+        if (install_transition(p, base, new_id, root_type, &changed, err) != 0)
+            goto out;
+        if (install_mounts(p, new_id, &changed, err) != 0)
+            goto out;
+    }
 
     /* The app must be able to receive what a container process creates.
      *
      * `security_file_receive` runs two checks on a received descriptor:
      * `fd { use }` against the label saved when the file was created (the
-     * creator's context, so `file_container`) and the inode permissions
+     * creator's context, either `file_container` or the daemon's original
+     * domain) and the inode permissions
      * against the inode's label. The inode keeps the label Android's app
      * transition gives it (`appdomain_tmpfs`), which the app already reads and
      * maps; only the `fd use` half needs a rule of its own. Without both the
@@ -1267,7 +1268,8 @@ FC_API int file_container_ensure(const char *root_context,
 
         app_datum = hashtab_search(p->p_types.table, (hashtab_key_t)app_type);
         if (app_datum && app_datum->flavor == TYPE_TYPE) {
-            int labeled = install_shm_transition(p, new_id, &changed, err);
+            int labeled = isolated
+                ? install_shm_transition(p, new_id, &changed, err) : 0;
 
             if (labeled < 0)
                 goto out;
@@ -1279,7 +1281,7 @@ FC_API int file_container_ensure(const char *root_context,
             }
             /* No appdomain_tmpfs in this policy: keep the inode reachable by
              * granting the mount label instead. */
-            if (!labeled &&
+            if (isolated && !labeled &&
                 add_allow_type_name(p, app_datum->s.value, "tmpfs", "file",
                                     shm_file_perms,
                                     sizeof(shm_file_perms) /
@@ -1287,6 +1289,34 @@ FC_API int file_container_ensure(const char *root_context,
                                     &changed) != 0) {
                 set_error(err, "failed to add %s tmpfs access", app_type);
                 goto out;
+            }
+            if (!isolated) {
+                /* Keep the root solution's existing tmpfs label. Grant only
+                 * reads to that inode type; never relabel the host domain's
+                 * memfds or grant the app writes to its other files. */
+                static const char *const read_perms[] = {
+                    "read", "getattr", "map", "lock",
+                };
+                type_datum_t *tmpfs = hashtab_search(p->p_types.table, "tmpfs");
+                uint32_t cls = class_id(p, "file");
+                if (tmpfs && cls) {
+                    avtab_key_t key = {
+                        .source_type = (uint16_t)base,
+                        .target_type = (uint16_t)tmpfs->s.value,
+                        .target_class = (uint16_t)cls,
+                        .specified = AVTAB_TRANSITION,
+                    };
+                    avtab_datum_t *transition = avtab_search(&p->te_avtab, &key);
+                    uint32_t shm_type = transition
+                        ? transition->data : tmpfs->s.value;
+                    if (add_allow_name(p, app_datum->s.value, shm_type, "file",
+                                       read_perms,
+                                       sizeof(read_perms) / sizeof(read_perms[0]),
+                                       &changed) != 0) {
+                        set_error(err, "failed to add %s memfd access", app_type);
+                        goto out;
+                    }
+                }
             }
         }
     }
@@ -1324,7 +1354,7 @@ FC_API int file_container_ensure(const char *root_context,
     result = FC_STATUS_APPLIED;
 
 out:
-    if (result == FC_STATUS_APPLIED || result == FC_STATUS_PRESENT) {
+    if (isolated && (result == FC_STATUS_APPLIED || result == FC_STATUS_PRESENT)) {
         const char *chosen = level ? level : rest;
 
         free(FC_EXEC_LEVEL);

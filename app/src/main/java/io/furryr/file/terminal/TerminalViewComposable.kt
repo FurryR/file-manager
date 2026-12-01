@@ -45,13 +45,34 @@ import kotlin.math.roundToInt
 // ANSI colours live in the emulator, not the view, so a palette change has to
 // rewrite them in place and repaint; TerminalView.onScreenUpdated() also
 // re-renders the visible transcript.
+/**
+ * Repaint after the transcript changed, keeping a scrolled-up viewport where
+ * the user left it. Termux's `onScreenUpdated()` resets `mTopRow` to 0 (the
+ * bottom) on every write unless text is being selected, so a program that
+ * keeps printing drags a reader back down. Follow the bottom only while the
+ * view is already there; otherwise shift the viewport by the rows the
+ * emulator scrolled so the visible lines stay put.
+ */
+private fun repaintAfterOutput(view: TerminalView) {
+    val emulator = view.mEmulator
+    if (emulator == null || view.topRow >= 0 || view.isSelectingText) {
+        view.onScreenUpdated()
+        return
+    }
+    val top = (view.topRow - emulator.scrollCounter)
+        .coerceAtLeast(-emulator.screen.activeTranscriptRows)
+    view.topRow = top
+    emulator.clearScrollCounter()
+    view.invalidate()
+}
+
 private fun applyTerminalPalette(view: TerminalView, palette: TerminalPalette) {
     val colors = view.mEmulator?.mColors?.mCurrentColors ?: return
     // A recomposition (for example a file-tab switch) must not repaint through
     // onScreenUpdated(): Termux snaps the view to the bottom on every call.
     if (palette.matches(colors)) return
     palette.applyTo(colors)
-    view.onScreenUpdated()
+    repaintAfterOutput(view)
 }
 
 @Composable
@@ -162,9 +183,10 @@ private fun TerminalSurfaceContent(
                 // onScreenUpdated() scrolls the view to the bottom, so output
                 // from a background tab (a full-screen program keeps writing)
                 // would repeatedly yank the tab on screen down. Repaint only
-                // for the session this view is actually showing.
+                // for the session this view is actually showing, and keep a
+                // scrolled-up viewport instead of snapping to the bottom.
                 val listener: (TerminalSession) -> Unit = { changed ->
-                    if (changed === terminalView.currentSession) terminalView.onScreenUpdated()
+                    if (changed === terminalView.currentSession) repaintAfterOutput(terminalView)
                 }
                 SessionManager.addTextChangedListener(listener)
                 wrapper.addOnAttachStateChangeListener(object : OnAttachStateChangeListener {

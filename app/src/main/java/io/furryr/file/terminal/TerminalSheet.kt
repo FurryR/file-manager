@@ -17,6 +17,7 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -37,6 +38,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -53,7 +55,8 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -87,6 +90,9 @@ internal const val DRAWER_DRAG_THRESHOLD = 50f
 @Composable
 fun TerminalSheet(
     visible: Boolean,
+    dragPx: Float = 0f,
+    landscape: Boolean = false,
+    topInsetPx: Float = 0f,
     onDismiss: () -> Unit,
     onShow: () -> Unit,
     onDropAccepted: () -> Unit = {},
@@ -94,11 +100,26 @@ fun TerminalSheet(
     newTerminal: ((Context) -> TerminalTab?)? = null,
 ) {
     val context = LocalContext.current
-    val configuration = LocalConfiguration.current
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     val view = LocalView.current
     val focusManager = LocalFocusManager.current
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+    // ADJUST_RESIZE shrinks this parent when the IME opens, so the sheet rides
+    // above the keyboard. The resting height stays half of the keyboard-closed
+    // window; while the IME is up the sheet grows to the bottom of the address
+    // bar, covering the tab strip and leaving the address bar visible.
+    val layoutExtentPx = with(density) { (if (landscape) maxWidth else maxHeight).toPx() }
+    var baseExtentPx by remember(landscape) { mutableFloatStateOf(0f) }
+    if (layoutExtentPx > baseExtentPx) baseExtentPx = layoutExtentPx
+    val imeOpen = layoutExtentPx < baseExtentPx - 1f
+    val topInset = if (landscape) 0f else topInsetPx
+    val toAddressBarPx = (layoutExtentPx - topInset).coerceAtLeast(0f)
+    val sheetShape = if (landscape) RoundedCornerShape(topStart = 28.dp, bottomStart = 28.dp)
+        else RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+    val sheetExtentPx = remember { Animatable(0f) }
+    val currentExtentPx by rememberUpdatedState(sheetExtentPx.value)
+    val currentLandscape by rememberUpdatedState(landscape)
 
     val tabs = Terminal.tabs
     var showDrawer by remember { mutableStateOf(false) }
@@ -109,10 +130,16 @@ fun TerminalSheet(
     var dragDropped by remember { mutableStateOf(false) }
     var dragBounds by remember { mutableStateOf(Rect.Zero) }
     var currentToast by remember { mutableStateOf<Toast?>(null) }
-    val screenHeightPx = with(density) { configuration.screenHeightDp.dp.toPx() }
-    val smallTargetPx = screenHeightPx * SmallRatio
-    val largeTargetPx = screenHeightPx * LargeRatio
-    val currentSmallTargetPx by rememberUpdatedState(smallTargetPx)
+    val smallTargetPx = when {
+        landscape -> layoutExtentPx * SmallRatio
+        imeOpen -> toAddressBarPx
+        else -> baseExtentPx * SmallRatio
+    }
+    val largeTargetPx = when {
+        landscape -> layoutExtentPx * LargeRatio
+        imeOpen -> toAddressBarPx
+        else -> baseExtentPx * LargeRatio
+    }
     val currentDropTab by rememberUpdatedState(Terminal.active)
     val currentVisible by rememberUpdatedState(visible)
     val currentOnShow by rememberUpdatedState(onShow)
@@ -120,9 +147,14 @@ fun TerminalSheet(
     val currentOnDropAccepted by rememberUpdatedState(onDropAccepted)
 
     fun inDropZone(position: Offset): Boolean {
-        if (dragBounds.height <= 0f) return false
-        val top = (dragBounds.bottom - currentSmallTargetPx).coerceAtLeast(dragBounds.top)
-        return position.x in dragBounds.left..dragBounds.right && position.y in top..dragBounds.bottom
+        if (currentExtentPx <= 0f) return false
+        return if (currentLandscape) {
+            val left = (dragBounds.right - currentExtentPx).coerceAtLeast(dragBounds.left)
+            position.x in left..dragBounds.right && position.y in dragBounds.top..dragBounds.bottom
+        } else {
+            val top = (dragBounds.bottom - currentExtentPx).coerceAtLeast(dragBounds.top)
+            position.x in dragBounds.left..dragBounds.right && position.y in top..dragBounds.bottom
+        }
     }
 
     val dropTarget = remember {
@@ -203,27 +235,29 @@ fun TerminalSheet(
         showTabToast(tab)
     }
 
-    val sheetHeightPx = remember { Animatable(0f) }
     var wasVisible by remember { mutableStateOf(false) }
 
     BackHandler(enabled = visible) { onDismiss() }
 
-    LaunchedEffect(visible) {
+    LaunchedEffect(visible, dragPx, layoutExtentPx, topInset, landscape) {
         val isClosing = wasVisible && !visible
         wasVisible = visible
-        if (visible) {
-            sheetHeightPx.animateTo(smallTargetPx, spring(dampingRatio = Spring.DampingRatioLowBouncy))
+        if (dragPx > 0f && !visible) {
+            sheetExtentPx.snapTo(dragPx.coerceAtMost(largeTargetPx))
+        } else if (visible) {
+            sheetExtentPx.animateTo(
+                smallTargetPx,
+                spring(dampingRatio = Spring.DampingRatioLowBouncy),
+            )
         } else {
             if (isClosing) {
                 val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
                 imm?.hideSoftInputFromWindow(view.windowToken, 0)
                 focusManager.clearFocus(force = true)
                 (context as? Activity)?.currentFocus?.clearFocus()
-                // The sheet owns this drawer overlay; it must not reappear
-                // next time the terminal is opened.
                 showDrawer = false
             }
-            sheetHeightPx.animateTo(0f, spring(dampingRatio = Spring.DampingRatioNoBouncy))
+            sheetExtentPx.animateTo(0f, spring(dampingRatio = Spring.DampingRatioNoBouncy))
         }
     }
 
@@ -271,8 +305,8 @@ fun TerminalSheet(
             target = dropTarget,
         )
     ) {
-        if (sheetHeightPx.value > 0f) {
-            val alpha = ((sheetHeightPx.value / smallTargetPx).coerceIn(0f, 1f) * 0.4f)
+        if (sheetExtentPx.value > 0f) {
+            val alpha = ((sheetExtentPx.value / smallTargetPx.coerceAtLeast(1f)).coerceIn(0f, 1f) * 0.4f)
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -283,44 +317,37 @@ fun TerminalSheet(
 
         Box(
             modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth(),
+                .align(if (landscape) Alignment.CenterEnd else Alignment.BottomCenter)
+                .then(
+                    if (landscape) Modifier.fillMaxHeight().width(with(density) { sheetExtentPx.value.toDp() })
+                    else Modifier.fillMaxWidth().height(with(density) { sheetExtentPx.value.toDp() }),
+                ),
         ) {
-            Column(
+            Layout(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    // adjustResize keeps this height bounded by the space above the IME.
-                    .height(with(density) { sheetHeightPx.value.toDp() })
-                    .shadow(elevation = 16.dp, shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
-                    .background(
-                        MaterialTheme.colorScheme.surfaceContainer,
-                        RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-                    )
+                    .fillMaxSize()
+                    .shadow(elevation = 16.dp, shape = sheetShape)
+                    .background(MaterialTheme.colorScheme.surfaceContainer, sheetShape)
                     .then(
-                        if (dropHovered) {
-                            Modifier.border(
-                                2.dp,
-                                MaterialTheme.colorScheme.primary,
-                                RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-                            )
-                        } else {
-                            Modifier
-                        },
+                        if (dropHovered) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, sheetShape)
+                        else Modifier,
                     ),
-            ) {
-                // Handle row
+                content = {
+                // The handle follows the reveal edge: top in portrait, left in landscape.
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .height(32.dp)
-                        .pointerInput(smallTargetPx, largeTargetPx) {
+                        .then(
+                            if (landscape) Modifier.fillMaxHeight().width(32.dp)
+                            else Modifier.fillMaxWidth().height(32.dp),
+                        )
+                        .pointerInput(landscape, smallTargetPx, largeTargetPx) {
                             var horizontalDrag = 0f
                             detectDragGestures(
                                 onDragStart = { horizontalDrag = 0f },
                                 onDragEnd = {
                                     horizontalDrag = 0f
-                                    val current = sheetHeightPx.value
+                                    val current = sheetExtentPx.value
                                     val target = when {
                                         current >= (smallTargetPx + largeTargetPx) / 2 -> largeTargetPx
                                         current >= smallTargetPx * 0.5f -> smallTargetPx
@@ -330,7 +357,7 @@ fun TerminalSheet(
                                         onDismiss()
                                     } else {
                                         scope.launch {
-                                            sheetHeightPx.animateTo(
+                                            sheetExtentPx.animateTo(
                                                 target,
                                                 spring(dampingRatio = Spring.DampingRatioLowBouncy),
                                             )
@@ -342,27 +369,26 @@ fun TerminalSheet(
                                     change.consume()
                                     // Touch slop and frame deltas are small; the
                                     // gesture must accumulate before it counts.
-                                    horizontalDrag += dragAmount.x
+                                    horizontalDrag += if (landscape) dragAmount.y else dragAmount.x
                                     if (!showDrawer && abs(horizontalDrag) > DRAWER_DRAG_THRESHOLD) {
                                         showDrawer = true
                                     }
                                     scope.launch {
-                                        val newHeight = (sheetHeightPx.value - dragAmount.y)
-                                            .coerceIn(0f, largeTargetPx)
-                                        sheetHeightPx.snapTo(newHeight)
+                                        val delta = if (landscape) dragAmount.x else dragAmount.y
+                                        sheetExtentPx.snapTo((sheetExtentPx.value - delta).coerceIn(0f, largeTargetPx))
                                     }
                                 },
                             )
                         },
                 ) {
                     Box(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxSize(),
                         contentAlignment = Alignment.Center,
                     ) {
                         Box(
                             modifier = Modifier
-                                .width(32.dp)
-                                .height(4.dp)
+                                .then(if (landscape) Modifier.width(4.dp).height(32.dp)
+                                    else Modifier.width(32.dp).height(4.dp))
                                 .background(
                                     MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
                                     RoundedCornerShape(2.dp),
@@ -371,7 +397,7 @@ fun TerminalSheet(
                     }
                 }
 
-                Box(Modifier.weight(1f).fillMaxWidth()) {
+                Box(Modifier.fillMaxSize()) {
                     val drawerGesture = Terminal.active is TerminalViewTab
                     val drawerDrag = Modifier.pointerInput(Unit) {
                         var dragged = 0f
@@ -435,10 +461,31 @@ fun TerminalSheet(
                         },
                         onCloseTab = ::closeTab,
                         onNewTab = ::newTab,
+                        startInset = if (landscape) with(density) {
+                            sheetExtentPx.value.coerceIn(0f, 32.dp.toPx()).toDp()
+                        } else 0.dp,
                     )
+                }
+                },
+            ) { measurables, constraints ->
+                val width = constraints.maxWidth
+                val height = constraints.maxHeight
+                val handleSize = 32.dp.roundToPx().coerceAtMost(if (landscape) width else height)
+                val handle = measurables[0].measure(Constraints.fixed(
+                    if (landscape) handleSize else width,
+                    if (landscape) height else handleSize,
+                ))
+                val body = measurables[1].measure(Constraints.fixed(
+                    if (landscape) width - handleSize else width,
+                    if (landscape) height else height - handleSize,
+                ))
+                layout(width, height) {
+                    handle.place(0, 0)
+                    body.place(if (landscape) handleSize else 0, if (landscape) 0 else handleSize)
                 }
             }
         }
+    }
     }
 }
 
@@ -472,7 +519,8 @@ private fun TerminalSurfaceBody(
     val activity = LocalContext.current as? Activity
     // The terminal is the only screen that holds the IME above its content.
     // The mode follows the active tab instead of the sheet flag, so it cannot
-    // leak to a tab that is not showing a terminal.
+    // leak to a tab that is not showing a terminal. ADJUST_RESIZE shrinks the
+    // shell so the sheet rides up with the keyboard without losing height.
     DisposableEffect(activity, enabled) {
         if (enabled) {
             activity?.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)

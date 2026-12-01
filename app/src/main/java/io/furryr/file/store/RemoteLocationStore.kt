@@ -147,7 +147,6 @@ object RemoteLocationStore : RemoteLocationSource {
                     id = id, name = name, basePath = basePath, sortOrder = sortOrder,
                     endpoint = row.optString("endpoint"), username = row.optString("username"),
                     password = row.optString("password"), token = row.optString("token"),
-                    directoryPassword = row.optString("directoryPassword"),
                     identityId = row.optString("identityId"),
                 )
                 RemoteSchemes.SSH -> SshLocation(
@@ -415,7 +414,6 @@ object RemoteLocationStore : RemoteLocationSource {
                 is AlistLocation -> {
                     put("endpoint", entry.endpoint); put("username", entry.username)
                     put("token", entry.token)
-                    put("directoryPassword", entry.directoryPassword)
                     put("identityId", entry.identityId)
                 }
                 is SshLocation -> {

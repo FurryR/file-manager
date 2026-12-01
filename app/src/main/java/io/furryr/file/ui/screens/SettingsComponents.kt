@@ -12,6 +12,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
 @Composable
@@ -30,6 +31,7 @@ internal fun SettingsToggleRow(
     description: String,
     checked: Boolean,
     enabled: Boolean = true,
+    descriptionColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
     onCheckedChange: (Boolean) -> Unit,
 ) {
     Row(
@@ -44,7 +46,7 @@ internal fun SettingsToggleRow(
             Text(
                 text = description,
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = descriptionColor,
             )
         }
         Switch(

@@ -8,12 +8,14 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -62,10 +64,10 @@ data class PageRow(
 /**
  * Per-tab page panel.
  *
- * The panel sits above the bottom toolbar ([bottomInset] is that toolbar's
- * height) and is revealed *by the drag itself*: [dragPx] is how far the reveal
- * gesture has travelled, so the panel tracks the finger instead of jumping
- * open. Releasing decides [visible]; the remaining distance is animated.
+ * [bottomInset] is the measured toolbar thickness: bottom in portrait, right
+ * in landscape. [dragPx] is how far the reveal gesture has travelled, so the
+ * panel tracks the finger instead of jumping open. Releasing decides [visible];
+ * the remaining distance is animated.
  */
 @Composable
 fun PageSheet(
@@ -74,21 +76,22 @@ fun PageSheet(
     pages: List<PageRow>,
     bottomInset: Dp,
     onSelect: (PageRow) -> Unit,
+    landscape: Boolean = false,
     onDismiss: () -> Unit,
 ) {
-    var panelHeightPx by remember { mutableFloatStateOf(0f) }
-    var containerHeightPx by remember { mutableFloatStateOf(0f) }
+    var panelExtentPx by remember { mutableFloatStateOf(0f) }
+    var containerExtentPx by remember { mutableFloatStateOf(0f) }
+    var widthFraction by remember { mutableFloatStateOf(0.5f) }
     val revealPx = remember { Animatable(0f) }
     val shown by remember { derivedStateOf { revealPx.value > 0.5f } }
 
-    LaunchedEffect(visible, dragPx, panelHeightPx) {
+    LaunchedEffect(visible, dragPx, panelExtentPx, landscape) {
         when {
-            // Finger down: follow it exactly, never past the full height.
             dragPx > 0f -> revealPx.snapTo(
-                if (panelHeightPx > 0f) dragPx.coerceAtMost(panelHeightPx) else dragPx
+                if (panelExtentPx > 0f) dragPx.coerceAtMost(panelExtentPx) else dragPx
             )
-            visible && panelHeightPx > 0f ->
-                revealPx.animateTo(panelHeightPx, spring(dampingRatio = Spring.DampingRatioNoBouncy))
+            visible && panelExtentPx > 0f ->
+                revealPx.animateTo(panelExtentPx, spring(dampingRatio = Spring.DampingRatioNoBouncy))
             else -> revealPx.animateTo(0f, spring(dampingRatio = Spring.DampingRatioNoBouncy))
         }
     }
@@ -100,10 +103,10 @@ fun PageSheet(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(bottom = bottomInset)
+                    .padding(bottom = if (landscape) 0.dp else bottomInset, end = if (landscape) bottomInset else 0.dp)
                     .graphicsLayer {
                         alpha = 0.32f *
-                            (revealPx.value / panelHeightPx.coerceAtLeast(1f)).coerceIn(0f, 1f)
+                            (revealPx.value / panelExtentPx.coerceAtLeast(1f)).coerceIn(0f, 1f)
                     }
                     .background(MaterialTheme.colorScheme.scrim)
                     .pointerInput(Unit) { detectTapGestures { onDismiss() } }
@@ -114,25 +117,55 @@ fun PageSheet(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(bottom = bottomInset)
+                .padding(bottom = if (landscape) 0.dp else bottomInset, end = if (landscape) bottomInset else 0.dp)
                 .clipToBounds()
-                .onGloballyPositioned { containerHeightPx = it.size.height.toFloat() }
+                .onGloballyPositioned {
+                    containerExtentPx = (if (landscape) it.size.width else it.size.height).toFloat()
+                }
         ) {
             Surface(
-                shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+                shape = if (landscape) RoundedCornerShape(topStart = 28.dp, bottomStart = 28.dp)
+                    else RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
                 modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .onGloballyPositioned { panelHeightPx = it.size.height.toFloat() }
+                    .align(if (landscape) Alignment.CenterEnd else Alignment.BottomCenter)
+                    .then(
+                        if (landscape) Modifier.fillMaxWidth(widthFraction).fillMaxHeight()
+                        else Modifier.fillMaxWidth(),
+                    )
+                    .onGloballyPositioned {
+                        panelExtentPx = (if (landscape) it.size.width else it.size.height).toFloat()
+                    }
                     .graphicsLayer {
-                        // Before the first measurement, hide by the container
-                        // height so the closed panel never flashes.
-                        val hidden = if (panelHeightPx > 0f) panelHeightPx else containerHeightPx
-                        translationY = (hidden - revealPx.value).coerceAtLeast(0f)
+                        val hidden = if (panelExtentPx > 0f) panelExtentPx else containerExtentPx
+                        val offset = (hidden - revealPx.value).coerceAtLeast(0f)
+                        translationX = if (landscape) offset else 0f
+                        translationY = if (landscape) 0f else offset
                     },
             ) {
-                Column(modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+                Row {
+                    if (landscape) {
+                        Box(
+                            modifier = Modifier
+                                .width(32.dp)
+                                .fillMaxHeight()
+                                .pointerInput(Unit) {
+                                    detectHorizontalDragGestures { change, amount ->
+                                        change.consume()
+                                        widthFraction = (widthFraction - amount / containerExtentPx.coerceAtLeast(1f))
+                                            .coerceIn(0.25f, 0.9f)
+                                    }
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Box(Modifier.size(4.dp, 32.dp).background(
+                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
+                                RoundedCornerShape(2.dp),
+                            ))
+                        }
+                    }
+                Column(modifier = Modifier.weight(1f).padding(bottom = 8.dp)) {
+                    if (!landscape) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -148,6 +181,7 @@ fun PageSheet(
                                 )
                         )
                     }
+                    }
                     Text(
                         text = stringResource(R.string.pages_title),
                         style = MaterialTheme.typography.titleSmall,
@@ -161,7 +195,9 @@ fun PageSheet(
                             modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
                         )
                     } else {
-                        LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 240.dp)) {
+                        LazyColumn(modifier = Modifier.fillMaxWidth().then(
+                            if (landscape) Modifier.weight(1f) else Modifier.heightIn(max = 240.dp),
+                        )) {
                             itemsIndexed(pages) { _, row ->
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
@@ -206,6 +242,7 @@ fun PageSheet(
                             }
                         }
                     }
+                }
                 }
             }
         }

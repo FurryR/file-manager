@@ -119,7 +119,6 @@ object RemoteProtocols {
                         endpoint = endpoint,
                         username = address.username,
                         token = address.token,
-                        directoryPassword = address.directoryPassword,
                         identityId = address.identityId,
                     ),
                 )

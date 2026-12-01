@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.WindowInsets
 import io.furryr.file.ui.icons.Icons
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -29,13 +30,13 @@ import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.furryr.file.R
 import io.furryr.file.core.DirectoryStats
 import io.furryr.file.model.FileTab
 import io.furryr.file.model.OperationProgress
 import io.furryr.file.provider.web.WebTransfers
-import io.furryr.file.render.NodeAddress
 import io.furryr.file.render.RendererBase
 import io.furryr.file.render.RendererMenuItem
 import io.furryr.file.render.RendererMenuItemRow
@@ -43,6 +44,19 @@ import io.furryr.file.ui.components.TitleBlock
 import io.furryr.file.ui.util.PathSuggestion
 import io.furryr.file.ui.util.PathSuggestionSource
 import kotlinx.coroutines.delay
+
+/**
+ * True when the shell window is laid out wider than tall, i.e. the rail shell.
+ *
+ * Measured from the composition constraints at the shell root, not from
+ * `Configuration.orientation`: the locale-wrapped base context
+ * (`AppLocale.wrap`) keeps its own configuration snapshot, so the orientation
+ * flag can keep reporting portrait after the window has been rotated.
+ */
+internal val LocalShellLandscape = androidx.compose.runtime.staticCompositionLocalOf { false }
+
+@Composable
+internal fun isLandscape(): Boolean = LocalShellLandscape.current
 
 /**
  * Top bar: the one 2 dp progress strip, the path/title slot and the renderer
@@ -62,6 +76,7 @@ internal fun ShellTopBar(
     loadProgress: Int?,
     suggestionSource: PathSuggestionSource,
     suggestionAnchor: Rect?,
+    suggestionRightInset: Dp = 0.dp,
     onBounds: (Rect?) -> Unit,
     onTitleBounds: (Rect?) -> Unit,
     onNavigate: (String) -> Unit,
@@ -71,7 +86,6 @@ internal fun ShellTopBar(
     onSettings: () -> Unit,
     onExit: () -> Unit,
 ) {
-    val context = LocalContext.current
     val webLoading = loadProgress != null
     val webProgress = (loadProgress ?: 0) / 100f
     // Idle handles stay registered until they close, so track the
@@ -98,13 +112,9 @@ internal fun ShellTopBar(
     var menuChildren by remember { mutableStateOf<List<RendererMenuItem>?>(null) }
     Column(
         modifier = Modifier
-            // TopAppBar's own container animation is disabled below; the
-            // animated scheme surface is painted here instead, so the bar
-            // shares the theme transition with every other surface.
             .background(MaterialTheme.colorScheme.surface)
-            .onGloballyPositioned {
-                onBounds(it.boundsInWindow())
-            },
+            .fillMaxWidth()
+            .onGloballyPositioned { onBounds(it.boundsInWindow()) },
     ) {
         if (operationProgress != null && !operationHidden) {
             Box(
@@ -153,118 +163,169 @@ internal fun ShellTopBar(
                 )
             }
         }
-        TopAppBar(
-            // Material3 animates this container with its own spring. That
-            // spring would chase the already-animated scheme and lag behind
-            // the rest of the UI, so the bar stays transparent.
-            colors = TopAppBarDefaults.topAppBarColors(
-                containerColor = Color.Transparent,
-                scrolledContainerColor = Color.Transparent,
-            ),
-            title = {
-                val titleSlot = activeRenderer?.titleSlot()
-                if (titleSlot != null) {
-                    titleSlot(Modifier)
-                } else {
-                    // Renderers own their path bar; the page caches
-                    // the last projection so a closed/restored page
-                    // still has a title and address.
-                    val titlePageState = activeTab.currentPage
-                    val rendererPath = titlePageState.pathInfo
-                    val titleDisplay = rendererPath?.title
-                        ?: titlePageState.path
-                        ?: activeTab.path
-                    val titleEditable = rendererPath?.editable ?: true
-                    TitleBlock(
-                        path = activeTab.path,
-                        info = if (rendererPath == null && titlePageState.location) {
-                            tabRenderer?.locationInfo ?: DirectoryStats()
-                        } else {
-                            DirectoryStats()
-                        },
-                        onNavigate = onNavigate,
-                        onBounds = onTitleBounds,
-                        displayPath = titleDisplay,
-                        editText = rendererPath?.editText ?: titleDisplay,
-                        editable = titleEditable,
-                        detail = rendererPath?.caption,
-                        suggestionSource = suggestionSource,
-                        suggestionAnchor = suggestionAnchor,
-                        onSuggestion = onSuggestion,
-                        onEditingChange = onEditingChange,
+        titleAppBar(
+            activeTab = activeTab,
+            activeRenderer = activeRenderer,
+            tabRenderer = tabRenderer,
+            suggestionSource = suggestionSource,
+            suggestionAnchor = suggestionAnchor,
+            suggestionRightInset = suggestionRightInset,
+            onTitleBounds = onTitleBounds,
+            onNavigate = onNavigate,
+            onSuggestion = onSuggestion,
+            onEditingChange = onEditingChange,
+            onOpenDrawer = onOpenDrawer,
+            onSettings = onSettings,
+            onExit = onExit,
+            showMoreMenu = showMoreMenu,
+            onShowMoreMenu = { showMoreMenu = it },
+            menuChildren = menuChildren,
+            onMenuChildren = { menuChildren = it },
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun titleAppBar(
+    activeTab: FileTab,
+    activeRenderer: RendererBase<*>?,
+    tabRenderer: RendererBase<*>?,
+    suggestionSource: PathSuggestionSource,
+    suggestionAnchor: Rect?,
+    suggestionRightInset: Dp,
+    onTitleBounds: (Rect?) -> Unit,
+    onNavigate: (String) -> Unit,
+    onSuggestion: (PathSuggestion) -> Unit,
+    onEditingChange: (Boolean) -> Unit,
+    onOpenDrawer: () -> Unit,
+    onSettings: () -> Unit,
+    onExit: () -> Unit,
+    showMoreMenu: Boolean,
+    onShowMoreMenu: (Boolean) -> Unit,
+    menuChildren: List<RendererMenuItem>?,
+    onMenuChildren: (List<RendererMenuItem>?) -> Unit,
+) {
+    val context = LocalContext.current
+    TopAppBar(
+        windowInsets = if (isLandscape()) WindowInsets(0, 0, 0, 0) else TopAppBarDefaults.windowInsets,
+        // Material3 animates this container with its own spring. That
+        // spring would chase the already-animated scheme and lag behind
+        // the rest of the UI, so the bar stays transparent.
+        colors = TopAppBarDefaults.topAppBarColors(
+            containerColor = Color.Transparent,
+            scrolledContainerColor = Color.Transparent,
+        ),
+        title = {
+            val titleSlot = activeRenderer?.titleSlot()
+            if (titleSlot != null) {
+                titleSlot(Modifier)
+            } else {
+                // Renderers own their path bar; the page caches
+                // the last projection so a closed/restored page
+                // still has a title and address.
+                val titlePageState = activeTab.currentPage
+                val rendererPath = titlePageState.pathInfo
+                val titleDisplay = rendererPath?.title
+                    ?: titlePageState.path
+                    ?: activeTab.path
+                val titleEditable = rendererPath?.editable ?: true
+                TitleBlock(
+                    path = activeTab.path,
+                    info = if (rendererPath == null && titlePageState.location) {
+                        tabRenderer?.locationInfo ?: DirectoryStats()
+                    } else {
+                        DirectoryStats()
+                    },
+                    onNavigate = onNavigate,
+                    onBounds = onTitleBounds,
+                    displayPath = titleDisplay,
+                    editText = rendererPath?.editText ?: titleDisplay,
+                    editable = titleEditable,
+                    detail = rendererPath?.caption,
+                    suggestionSource = suggestionSource,
+                    suggestionAnchor = suggestionAnchor,
+                    suggestionRightInset = suggestionRightInset,
+                    onSuggestion = onSuggestion,
+                    onEditingChange = onEditingChange,
+                )
+            }
+        },
+        navigationIcon = {
+            IconButton(onClick = onOpenDrawer) {
+                Icon(
+                    Icons.Default.Menu,
+                    contentDescription = stringResource(R.string.cd_menu),
+                )
+            }
+        },
+        actions = {
+            val menuItems = activeRenderer?.menuItems(context).orEmpty()
+            Box {
+                IconButton(onClick = {
+                    onMenuChildren(null)
+                    onShowMoreMenu(true)
+                }) {
+                    Icon(
+                        Icons.Default.MoreVert,
+                        contentDescription = stringResource(R.string.cd_more),
                     )
                 }
-            },
-            navigationIcon = {
-                IconButton(onClick = onOpenDrawer) {
-                    Icon(Icons.Default.Menu, contentDescription = stringResource(R.string.cd_menu))
-                }
-            },
-            actions = {
-                val menuItems = activeRenderer?.menuItems(context).orEmpty()
-                Box {
-                    IconButton(onClick = {
-                        menuChildren = null
-                        showMoreMenu = true
-                    }) {
-                        Icon(Icons.Default.MoreVert, contentDescription = stringResource(R.string.cd_more))
+                DropdownMenu(
+                    expanded = showMoreMenu,
+                    onDismissRequest = {
+                        onShowMoreMenu(false)
+                        onMenuChildren(null)
                     }
-                    DropdownMenu(
-                        expanded = showMoreMenu,
-                        onDismissRequest = {
-                            showMoreMenu = false
-                            menuChildren = null
-                        }
-                    ) {
-                        val children = menuChildren
-                        if (children != null) {
-                            children.forEach { child ->
-                                RendererMenuItemRow(
-                                    item = child,
-                                    onAction = { chosen ->
-                                        chosen.onClick()
-                                        showMoreMenu = false
-                                        menuChildren = null
-                                    },
-                                    onSubmenu = { parent ->
-                                        menuChildren = parent.children
-                                    },
-                                )
-                            }
-                        } else {
-                            menuItems.forEach { item ->
-                                RendererMenuItemRow(
-                                    item = item,
-                                    onAction = { chosen ->
-                                        chosen.onClick()
-                                        showMoreMenu = false
-                                        menuChildren = null
-                                    },
-                                    onSubmenu = { parent ->
-                                        menuChildren = parent.children
-                                    },
-                                )
-                            }
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.settings)) },
-                                leadingIcon = { Icon(Icons.Default.Settings, null) },
-                                onClick = {
-                                    onSettings()
-                                    showMoreMenu = false
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.exit)) },
-                                leadingIcon = { Icon(Icons.AutoMirrored.Filled.ExitToApp, null) },
-                                onClick = {
-                                    onExit()
-                                    showMoreMenu = false
-                                }
+                ) {
+                    val children = menuChildren
+                    if (children != null) {
+                        children.forEach { child ->
+                            RendererMenuItemRow(
+                                item = child,
+                                onAction = { chosen ->
+                                    chosen.onClick()
+                                    onShowMoreMenu(false)
+                                    onMenuChildren(null)
+                                },
+                                onSubmenu = { parent ->
+                                    onMenuChildren(parent.children)
+                                },
                             )
                         }
+                    } else {
+                        menuItems.forEach { item ->
+                            RendererMenuItemRow(
+                                item = item,
+                                onAction = { chosen ->
+                                    chosen.onClick()
+                                    onShowMoreMenu(false)
+                                    onMenuChildren(null)
+                                },
+                                onSubmenu = { parent ->
+                                    onMenuChildren(parent.children)
+                                },
+                            )
+                        }
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.settings)) },
+                            leadingIcon = { Icon(Icons.Default.Settings, null) },
+                            onClick = {
+                                onSettings()
+                                onShowMoreMenu(false)
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.exit)) },
+                            leadingIcon = { Icon(Icons.AutoMirrored.Filled.ExitToApp, null) },
+                            onClick = {
+                                onExit()
+                                onShowMoreMenu(false)
+                            }
+                        )
                     }
                 }
             }
-        )
-    }
+        }
+    )
 }

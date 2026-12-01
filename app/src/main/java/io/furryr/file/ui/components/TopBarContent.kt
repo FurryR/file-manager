@@ -12,9 +12,11 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -49,6 +51,7 @@ import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextRange
@@ -58,6 +61,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
@@ -100,6 +104,8 @@ fun TitleBlock(
     suggestionSource: PathSuggestionSource,
     /** The top bar in window coordinates; the overlay spans it and starts below it. */
     suggestionAnchor: Rect? = null,
+    /** Window space at the right edge that belongs to another bar. */
+    suggestionRightInset: Dp = 0.dp,
     /** A row was chosen; the editor has already closed. */
     onSuggestion: (PathSuggestion) -> Unit,
     /** Reports whether the address bar is in edit mode. */
@@ -243,9 +249,22 @@ fun TitleBlock(
     val suggestionBar = suggestionAnchor
     if (typing && rows.isNotEmpty() && suggestionBar != null) {
         val density = LocalDensity.current
-        val popupWidth = with(density) { suggestionBar.width.toDp() }
+        val view = LocalView.current
+        val imeBottom = WindowInsets.ime.getBottom(density).toFloat()
+        // The popup starts under the bar and may use everything down to the
+        // floating keyboard: without this bound it is laid out behind the IME.
+        val availableHeight = (view.height - suggestionBar.bottom - imeBottom).coerceAtLeast(0f)
+        val rightInsetPx = with(density) { suggestionRightInset.toPx() }
+        val popupWidth = with(density) {
+            (view.width - suggestionBar.left - rightInsetPx)
+                .coerceAtLeast(suggestionBar.width).toDp()
+        }
+        val popupMaxHeight = with(density) { availableHeight.toDp() }.coerceAtMost(360.dp)
         Popup(
-            popupPositionProvider = SuggestionPopupPosition(suggestionBar.bottom.toInt()),
+            popupPositionProvider = SuggestionPopupPosition(
+                top = suggestionBar.bottom.toInt(),
+                left = suggestionBar.left.toInt(),
+            ),
             properties = PopupProperties(
                 focusable = false,
                 dismissOnBackPress = false,
@@ -257,7 +276,7 @@ fun TitleBlock(
                 color = MaterialTheme.colorScheme.background,
                 modifier = Modifier.width(popupWidth),
             ) {
-                Box(modifier = Modifier.heightIn(max = 360.dp)) {
+                Box(modifier = Modifier.heightIn(max = popupMaxHeight)) {
                     Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                         rows.forEachIndexed { index, suggestion ->
                             if (index == 0 || rows[index - 1].source != suggestion.source) {
@@ -299,13 +318,17 @@ fun TitleBlock(
  */
 private class SuggestionPopupPosition(
     private val top: Int,
+    private val left: Int = 0,
 ) : PopupPositionProvider {
     override fun calculatePosition(
         anchorBounds: IntRect,
         windowSize: IntSize,
         layoutDirection: LayoutDirection,
         popupContentSize: IntSize,
-    ): IntOffset = IntOffset(0, top)
+    ): IntOffset = IntOffset(
+        left.coerceIn(0, (windowSize.width - popupContentSize.width).coerceAtLeast(0)),
+        top.coerceIn(0, (windowSize.height - popupContentSize.height).coerceAtLeast(0)),
+    )
 }
 
 @Composable

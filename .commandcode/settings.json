@@ -1,0 +1,28 @@
+{
+  "permissions": {
+    "allow": [
+      "Shell(mkdir:*)",
+      "Shell(git:*)",
+      "Shell(mv:*)",
+      "Shell(./gradlew:*)",
+      "Shell(grep:*)",
+      "Shell(cd /home/furryr/Projects/file-manager-backup && for f in app/src/main/java/io/furryr/file/ui/shell/ShellTopBar.kt app/src/main/java/io/furryr/file/ftp/FtpServer.kt app/src/main/java/io/furryr/file/ftp/FtpServerManager.kt app/src/main/java/io/furryr/file/ui/screens/FtpServerActivity.kt app/src/main/java/io/furryr/file/ui/screens/ApkExport.kt app/src/main/java/io/furryr/file/ui/components/DirectoryPasswordDialog.kt; do echo \"== $f\"; grep -oP '^import [a-zA-Z0-9_.]+\\.\\K[a-zA-Z0-9_]+' \"$f\" | while read n; do c=$(grep -c \"\\b$n\\b\" \"$f\"); if [ \"$c\" -le 1 ]; then echo \" UNUSED: $n\"; fi; done; done)",
+      "Shell(jq:*)",
+      "Shell(sed:*)",
+      "Shell(rm:*)",
+      "Shell(for:*)",
+      "Shell(do:*)",
+      "Shell(done:*)",
+      "Shell(cat >> app/src/main/java/io/furryr/file/AGENTS.md <<'EOF' - [ ] `ui/components/FtpServerDialog.kt`: verify the redesigned dialog shows a clickable folder row (opens the picker for a new root), the `ftp://host:port/` row appears only while running and copies the address with the \"Copied\" toast, the help text and error text still render, Start/Restart/Stop work after a folder change and after the picker returns, and restart keeps the running port (the port text field was removed); no build or device check was run. EOF)",
+      "Shell(unzip:*)",
+      "Shell(javap:*)",
+      "Shell(cd /tmp/tvjar && javap -p -c -classpath cls com.termux.view.TerminalView > tv.txt && grep -n \"onScreenUpdated\" -A 120 tv.txt | head -160)",
+      "Shell(cd /tmp/tvjar && unzip -q /home/furryr/.gradle/caches/modules-2/files-2.1/com.termux.termux-app/terminal-view/0.118.0/15cedcc64c0c86dbf2e5637fe2d4df8dfc4aabd4/terminal-view-0.118.0.aar -d aar >/dev/null 2>&1; ls aar; ls ~/.gradle/caches/modules-2/files-2.1/com.termux.termux-app/ 2>/dev/null)",
+      "Shell(cd /tmp/tvjar && javap -p -c -classpath cls com.termux.view.TerminalView > tv.txt; grep -n \"TerminalSessionClient\\|implements\" tv.txt | head; grep -n \"doScroll\" -A 90 tv.txt | sed -n '1,120p')",
+      "Shell(cd /tmp/tvjar && grep -n \"getTopRow\\|setTopRow\" -A 10 tv.txt | head -30; unzip -q cls/com/termux/terminal/../../ 2>/dev/null; javap -p -classpath cls com.termux.terminal.TerminalBuffer | head -40; javap -p -classpath cls com.termux.terminal.TerminalEmulator | grep -i \"screen\\|alternate\\|scroll\\|emulator\")",
+      "Shell(cd /tmp/tvjar && javap -p -c -classpath emucls com.termux.terminal.TerminalEmulator > emu.txt; grep -n \"mScrollCounter\" emu.txt | head -20)"
+    ],
+    "deny": [],
+    "defaultMode": "default"
+  }
+}

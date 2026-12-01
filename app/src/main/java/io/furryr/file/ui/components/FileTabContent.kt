@@ -1,9 +1,13 @@
 package io.furryr.file.ui.components
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -20,6 +24,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -30,6 +35,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.furryr.file.R
 import io.furryr.file.model.FileTab
+import io.furryr.file.model.PageIcon
 import kotlin.math.roundToInt
 
 @Composable
@@ -38,6 +44,7 @@ internal fun FileTabContent(
     tab: FileTab,
     selected: Boolean,
     showClose: Boolean,
+    showIcon: Boolean,
     onClick: () -> Unit,
     onClose: () -> Unit,
 ) {
@@ -49,13 +56,35 @@ internal fun FileTabContent(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Text(
-                    text = tab.title,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(end = if (showClose) 18.dp else 0.dp)
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                    modifier = Modifier.padding(end = if (showClose) 18.dp else 0.dp),
+                ) {
+                    if (showIcon) {
+                        val icon = tab.currentPage.icon
+                        when (icon) {
+                            is PageIcon.Vector -> Icon(
+                                icon.image,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            is PageIcon.Bitmap -> Image(
+                                bitmap = icon.image,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
+                    Text(
+                        text = tab.title,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(start = if (showIcon) 4.dp else 0.dp),
+                    )
+                }
                 if (showClose) {
                     Icon(
                         Icons.Default.Close,
@@ -91,14 +120,17 @@ internal fun DraggableFileTab(
     onClick: () -> Unit,
     onClose: () -> Unit,
     onMove: (tabId: String, direction: Int) -> Boolean,
+    vertical: Boolean = false,
 ) {
     val latestTabId by rememberUpdatedState(tab.id)
     val haptics = LocalHapticFeedback.current
-    var widthPx by remember { mutableFloatStateOf(0f) }
+    var extentPx by remember { mutableFloatStateOf(0f) }
     Box(
         modifier = Modifier
-            .onGloballyPositioned { widthPx = it.size.width.toFloat() }
-            .pointerInput(Unit) {
+            .then(if (vertical) Modifier.fillMaxWidth() else Modifier)
+            .background(if (vertical && selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
+            .onGloballyPositioned { extentPx = (if (vertical) it.size.height else it.size.width).toFloat() }
+            .pointerInput(vertical) {
                 var travelled = 0f
                 var applied = 0
                 var slot = 0f
@@ -113,16 +145,17 @@ internal fun DraggableFileTab(
                     applied = 0
                     // Freeze the slot size: the node may host a different tab
                     // after the first swap, but the gesture keeps its scale.
-                    slot = widthPx
+                    slot = extentPx
                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                    var lastX = down.position.x
+                    var lastPosition = if (vertical) down.position.y else down.position.x
                     while (true) {
                         val event = awaitPointerEvent()
                         val change = event.changes.firstOrNull { it.id == down.id } ?: break
                         if (!change.pressed) break
                         change.consume()
-                        travelled += change.position.x - lastX
-                        lastX = change.position.x
+                        val position = if (vertical) change.position.y else change.position.x
+                        travelled += position - lastPosition
+                        lastPosition = position
                         val unit = slot.takeIf { it > 0f } ?: 72.dp.toPx()
                         while (true) {
                             val target = (travelled / unit).roundToInt()
@@ -145,6 +178,7 @@ internal fun DraggableFileTab(
             tab = tab,
             selected = selected,
             showClose = showClose,
+            showIcon = !vertical,
             onClick = onClick,
             onClose = onClose,
         )

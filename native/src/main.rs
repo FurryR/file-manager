@@ -150,23 +150,20 @@ fn main() -> io::Result<()> {
     // proot backend is already inside the container (launched via proot), so it
     // does no setup.
     if let Some(rootfs) = chroot_rootfs {
-        // Derive the container domain before the chroot: selinuxfs is the host's
-        // here, and the image is loaded once per container daemon. A disabled
-        // or failed injection caches no exec context, so children stay in the
-        // daemon's domain instead of failing to start. Called on this thread,
-        // never through `spawn_blocking`: that would leave a host-rooted pool
-        // thread behind (see the comment on `main`).
-        match sepolicy::install(Path::new(&rootfs)) {
+        // Install shared-memory access before the chroot. Only --isolated
+        // creates a restricted domain and caches its child exec context.
+        // Keep this on the startup thread: no host-rooted pool may survive.
+        match sepolicy::install(Path::new(&rootfs), has_flag("--isolated")) {
             Ok(sepolicy::Apply::Applied) => {
-                eprintln!("[file-daemon] container domain injected")
+                eprintln!("[file-daemon] container policy injected")
             }
             Ok(sepolicy::Apply::Present) => {
-                eprintln!("[file-daemon] container domain present")
+                eprintln!("[file-daemon] container policy present")
             }
             Ok(sepolicy::Apply::Disabled) => {
-                eprintln!("[file-daemon] container domain disabled")
+                eprintln!("[file-daemon] container policy disabled")
             }
-            Err(error) => eprintln!("[file-daemon] container domain failed: {error}"),
+            Err(error) => eprintln!("[file-daemon] container policy failed: {error}"),
         }
         let binds = parse_bind_args();
         container::enter_chroot(&rootfs, &binds)?;

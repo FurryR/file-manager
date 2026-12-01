@@ -17,7 +17,8 @@
     <string name="remote_username">ユーザー名</string>
     <string name="remote_password">パスワード</string>
     <string name="remote_token">AList API トークン（ユーザー名/パスワードを上書き）</string>
-    <string name="remote_directory_password">AList ディレクトリのパスワード（任意）</string>
+    <string name="remote_directory_password_title">ディレクトリのパスワードが必要です</string>
+    <string name="remote_directory_password_message">サーバー上の「%1$s」はパスワードで保護されています。このパスワードは今回のアクセスにのみ使用され、保存されません。</string>
     <string name="remote_host">SSH ホスト名または IP アドレス</string>
     <string name="remote_port">SSH ポート</string>
     <string name="remote_private_key">秘密鍵（PEM/OpenSSH、任意）</string>

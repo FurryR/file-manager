@@ -36,6 +36,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -68,7 +69,7 @@ class HomeRenderer(
 ) : RendererBase<HomePageState>(initialState) {
     val state: HomePageState get() = homeSession.state
     override val pagePath: String = "home://"
-    override val pageIcon: PageIcon get() = PageIcon.Vector(Icons.Default.Folder)
+    override val pageIcon: PageIcon get() = PageIcon.Vector(Icons.Default.Home)
 
     private val homeSession: HomeRendererSession get() = session as HomeRendererSession
 
@@ -97,17 +98,30 @@ internal class HomeSessionView(
         val undoLabel = stringResource(R.string.undo)
         var clearBookmarksPrompt by remember { mutableStateOf(false) }
         var clearRecentPrompt by remember { mutableStateOf(false) }
+        var pendingDeletedCount by remember { mutableIntStateOf(0) }
+        var pendingUndoActions by remember { mutableStateOf<List<() -> Unit>>(emptyList()) }
+        var deletionSnackbarGeneration by remember { mutableIntStateOf(0) }
 
         fun announceDeleted(count: Int, undo: () -> Unit) {
             if (count <= 0) return
+            pendingDeletedCount += count
+            pendingUndoActions = pendingUndoActions + undo
+            val generation = ++deletionSnackbarGeneration
             scope.launch {
                 snackbarHostState.currentSnackbarData?.dismiss()
+                if (generation != deletionSnackbarGeneration) return@launch
                 val result = snackbarHostState.showSnackbar(
-                    message = context.getString(R.string.home_deleted_count, count),
+                    message = context.getString(R.string.home_deleted_count, pendingDeletedCount),
                     actionLabel = undoLabel,
                     duration = SnackbarDuration.Long,
                 )
-                if (result == SnackbarResult.ActionPerformed) undo()
+                if (generation != deletionSnackbarGeneration) return@launch
+                val undoActions = pendingUndoActions
+                pendingDeletedCount = 0
+                pendingUndoActions = emptyList()
+                if (result == SnackbarResult.ActionPerformed) {
+                    undoActions.asReversed().forEach { it() }
+                }
             }
         }
 

@@ -1078,6 +1078,31 @@ fun FileDrawer(
                             }
                         }
                     }
+                    item(key = "_tool_ftp_server") {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    dialogs.showFtpServerDialog = true
+                                }
+                                .padding(horizontal = 20.dp, vertical = 12.dp),
+                        ) {
+                            Icon(Icons.Default.Cloud, contentDescription = null)
+                            Spacer(Modifier.width(16.dp))
+                            Column {
+                                Text(
+                                    stringResource(R.string.drawer_tool_ftp_server),
+                                    style = MaterialTheme.typography.bodyLarge,
+                                )
+                                Text(
+                                    stringResource(R.string.drawer_tool_ftp_server_desc),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
                 }
             }
 

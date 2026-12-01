@@ -199,6 +199,7 @@
 
         <activity
             android:name=".MainActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
             android:exported="true"
             android:launchMode="singleTask"
             android:windowSoftInputMode="adjustNothing"
@@ -250,6 +251,11 @@
 
         <service
             android:name=".render.WebTransferService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse" />
+
+        <service
+            android:name=".ftp.FtpServerService"
             android:exported="false"
             android:foregroundServiceType="specialUse" />
 

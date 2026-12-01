@@ -146,6 +146,7 @@ private fun SettingsMainPage(
     var dockerHubUrl by remember { mutableStateOf(prefs.getString("docker_hub_url", "https://registry-1.docker.io") ?: "https://registry-1.docker.io") }
     var showDockerHubKeyDialog by remember { mutableStateOf(false) }
     var dockerHubKey by remember { mutableStateOf(prefs.getString("docker_hub_key", "") ?: "") }
+    var containerDisableSelinux by remember { mutableStateOf(prefs.getBoolean("container_disable_selinux", false)) }
     var pulseEnabled by remember { mutableStateOf(PulseSettings.isEnabled(context)) }
     var pulseMicEnabled by remember { mutableStateOf(PulseSettings.isMicEnabled(context)) }
     var pulseBufferMs by remember { mutableStateOf(PulseSettings.bufferMs(context)) }
@@ -403,6 +404,16 @@ private fun SettingsMainPage(
                 value = if (dockerHubKey.isNotBlank()) "••••••••"
                 else stringResource(R.string.settings_docker_hub_key_desc),
                 onClick = { showDockerHubKeyDialog = true },
+            )
+            SettingsDivider()
+            SettingsToggleRow(
+                title = stringResource(R.string.settings_container_disable_selinux),
+                description = stringResource(R.string.settings_container_disable_selinux_desc),
+                checked = containerDisableSelinux,
+                onCheckedChange = { disabled ->
+                    containerDisableSelinux = disabled
+                    prefs.edit().putBoolean("container_disable_selinux", disabled).apply()
+                },
             )
             SettingsDivider()
             SettingsSection(stringResource(R.string.settings_remote))

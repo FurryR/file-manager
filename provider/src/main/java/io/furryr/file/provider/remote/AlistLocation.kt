@@ -14,7 +14,6 @@ data class AlistLocation(
     /** Resolved from [identityId] by the location source; never persisted inline. */
     val password: String = "",
     val token: String = "",
-    val directoryPassword: String = "",
     /** App-owned password identity reference. */
     val identityId: String = "",
 ) : RemoteLocation {

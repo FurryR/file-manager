@@ -4,6 +4,7 @@ import android.content.Context
 import io.furryr.file.R
 import io.furryr.file.core.exception.ErrorPresentation
 import io.furryr.file.core.exception.PresentableException
+import io.furryr.file.provider.remote.AlistDirectoryPasswordRequired
 import io.furryr.file.provider.remote.SshHostKeyApprovalRequired
 import io.furryr.file.provider.remote.SshHostKeyChangedException
 
@@ -18,6 +19,8 @@ fun Context.errorText(error: Throwable?, fallbackRes: Int = R.string.toast_faile
         error is SshHostKeyChangedException ->
             getString(R.string.remote_host_changed, error.fingerprint)
         error is SshHostKeyApprovalRequired -> getString(R.string.remote_host_required)
+        error is AlistDirectoryPasswordRequired ->
+            getString(R.string.remote_directory_password_title)
         error is PresentableException -> presentationText(error.presentation, fallbackRes)
         else -> error?.localizedMessage?.takeIf { it.isNotBlank() } ?: getString(fallbackRes)
     }

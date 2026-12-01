@@ -28,6 +28,7 @@ import kotlinx.coroutines.withContext
 internal class DrawerDialogState {
     var showContainerDialog by mutableStateOf(false)
     var showAddLocationDialog by mutableStateOf(false)
+    var showFtpServerDialog by mutableStateOf(false)
     var showDeleteDialog by mutableStateOf(false)
     var dialogTargetName by mutableStateOf<String?>(null)
     var showRenameDialog by mutableStateOf(false)
@@ -93,6 +94,11 @@ internal fun DrawerDialogs(
     onWebDelete: (String) -> Unit,
     onAddLocalPath: (String) -> Unit,
 ) = with(state) {
+    // ── FTP server dialog ──────────────────────────────────────────────────
+    if (showFtpServerDialog) {
+        FtpServerDialog(onDismiss = { showFtpServerDialog = false })
+    }
+
     // ── Container delete confirmation dialog ────────────────────────────────
     if (showDeleteDialog) {
         AlertDialog(

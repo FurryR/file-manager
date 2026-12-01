@@ -22,10 +22,11 @@ object RemoteProviders {
         }
     }
 
-    /** Drop live SSH resources for a connection the app removed or edited. */
+    /** Drop live SSH resources and any cached directory password for a connection the app removed or edited. */
     fun forget(id: String) {
         SshControls.close(id)
         SshWorkers.close(id)
         SshConnections.disconnect(id)
+        AlistDirectoryPasswords.forget(id)
     }
 }

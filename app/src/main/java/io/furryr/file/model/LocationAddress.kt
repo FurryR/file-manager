@@ -12,7 +12,6 @@ data class LocationAddress(
     val password: String = "",
     val path: String = "/",
     val token: String = "",
-    val directoryPassword: String = "",
     val privateKey: String = "",
     val passphrase: String = "",
     val identityId: String = "",

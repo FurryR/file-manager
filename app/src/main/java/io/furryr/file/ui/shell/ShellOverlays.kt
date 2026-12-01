@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AlertDialog
@@ -19,6 +20,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import io.furryr.file.R
 import io.furryr.file.core.VNode
 import io.furryr.file.core.model.FileEntry
@@ -50,6 +52,7 @@ internal fun PageSheetOverlay(
         dragPx = dragPx,
         pages = rows.filterNot { isHomePath(it.page.path) },
         bottomInset = bottomInset,
+        landscape = isLandscape(),
         onSelect = onSelect,
         onDismiss = onDismiss,
     )
@@ -59,6 +62,8 @@ internal fun PageSheetOverlay(
 @Composable
 internal fun TerminalSheetOverlay(
     visible: Boolean,
+    dragPx: Float,
+    topInsetPx: Float,
     terminalFactory: TerminalFactory?,
     onDismiss: () -> Unit,
     onShow: () -> Unit,
@@ -66,6 +71,9 @@ internal fun TerminalSheetOverlay(
 ) {
     TerminalSheet(
         visible = visible,
+        dragPx = dragPx,
+        landscape = isLandscape(),
+        topInsetPx = topInsetPx,
         onDismiss = onDismiss,
         onShow = onShow,
         onDropAccepted = onDropAccepted,
@@ -161,14 +169,18 @@ internal fun ModalStackHost(modals: List<ShellModal>) {
 internal fun PathEditScrim(
     visible: Boolean,
     topBarHeightPx: Float,
+    startInset: Dp = 0.dp,
+    endInset: Dp = 0.dp,
 ) {
     if (!visible) return
     val focusManager = LocalFocusManager.current
-    val scrimTop = with(LocalDensity.current) { topBarHeightPx.toDp() }
+    val density = LocalDensity.current
+    val topDp = with(density) { topBarHeightPx.toDp() }
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .padding(top = scrimTop)
+            .padding(top = topDp, start = startInset, end = endInset)
+            .imePadding()
             .background(Color.Black.copy(alpha = 0.32f))
             .clickable(
                 indication = null,

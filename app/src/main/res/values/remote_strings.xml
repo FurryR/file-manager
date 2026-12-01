@@ -17,7 +17,8 @@
     <string name="remote_username">Username</string>
     <string name="remote_password">Password</string>
     <string name="remote_token">AList API token (overrides username/password)</string>
-    <string name="remote_directory_password">AList directory password (optional)</string>
+    <string name="remote_directory_password_title">Directory password required</string>
+    <string name="remote_directory_password_message">“%1$s” is protected on the server. This password is used for this visit only and is not saved.</string>
     <string name="remote_host">SSH hostname or IP address</string>
     <string name="remote_port">SSH port</string>
     <string name="remote_private_key">Private key (PEM/OpenSSH, optional)</string>

@@ -43,9 +43,12 @@ import io.furryr.file.ui.icons.Icons
 import io.furryr.file.ui.theme.FileManagerTheme
 import io.furryr.file.ui.util.formatSize
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import java.io.File
+import kotlin.coroutines.resume
 
 /** What the clear-data page is about to clear. */
 private enum class SiteDataAction { COOKIES, SITE, CACHE, ALL }
@@ -83,8 +86,11 @@ private fun ClearSiteDataPage(onBack: () -> Unit) {
     var busy by remember { mutableStateOf(false) }
 
     fun clear(action: SiteDataAction) {
+        if (busy) return
+        // Set the guard before the coroutine starts: the dialog closes first, so
+        // the rows are briefly tappable again and could enqueue a second clear.
+        busy = true
         scope.launch {
-            busy = true
             try {
                 when (action) {
                     SiteDataAction.COOKIES -> clearCookies()
@@ -96,6 +102,11 @@ private fun ClearSiteDataPage(onBack: () -> Unit) {
                         clearWebCache(context)
                     }
                 }
+                // The Chromium cookie/store/network threads finish their deletes
+                // after these calls return. Measuring immediately reported the
+                // pre-delete footprint, which looked like a no-op and forced a
+                // second tap. Let the writes settle, then measure.
+                delay(500)
                 size = withContext(Dispatchers.IO) { webViewDataSize(context) }
             } finally {
                 busy = false
@@ -198,8 +209,15 @@ private fun ClearSiteDataPage(onBack: () -> Unit) {
     }
 }
 
-private fun clearCookies() {
-    CookieManager.getInstance().removeAllCookies(null)
+private suspend fun clearCookies() {
+    // removeAllCookies is asynchronous: the null callback discarded the only
+    // completion signal, so the caller measured before the delete landed.
+    // Wait for the callback (bounded) and then flush to disk.
+    suspendCancellableCoroutine { continuation ->
+        CookieManager.getInstance().removeAllCookies {
+            if (continuation.isActive) continuation.resume(Unit)
+        }
+    }
     CookieManager.getInstance().flush()
 }
 
@@ -212,7 +230,15 @@ private fun clearSiteData(context: Context) {
 }
 
 private fun clearWebCache(context: Context) {
-    WebView(context).clearCache(true)
+    // The cache lives in the process-wide Chromium profile, so the instance's
+    // clearCache is the documented path (the static call was removed in API 30).
+    // A short-lived instance must be destroyed; otherwise its profile keeps
+    // writing files under app_webview and the size never drops.
+    @Suppress("DEPRECATION")
+    WebView(context).apply {
+        clearCache(true)
+        destroy()
+    }
 }
 
 private fun webViewDataSize(context: Context): Long =

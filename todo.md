@@ -1,74 +1,44 @@
-# TODO — 浏览器数据管理与导出
+# TODO — 本次已完成
 
-状态：未实现，等待确认。
+状态：五项需求均已实现，等待手动验证（见 `AGENTS.md` 的 `## TODO - Bug checks`）。
 
-需求：在设置中管理站点数据（Cookie 等）；将历史、书签、Cookie、用户脚本、订阅规则及开关（含默认规则）加入导出/导入；导入/导出时要求生物验证（如果有）。
+## 1. 清除浏览数据需要点击两次
 
-## 1. 站点数据管理
+- [x] `ui/screens/ClearSiteDataActivity.kt`
+  - `removeAllCookies` 改为挂起等待回调完成，再 `flush()`，不再丢弃完成信号。
+  - 清除后等待 500ms 让 Chromium 的 cookie/store/network 线程落盘，再统计占用。
+  - 缓存 WebView 用完即 `destroy()`，避免它重建 `app_webview` 下的文件。
+  - `busy` 在启动协程前同步置位，`clear()` 顶部短路，消除重复点击。
 
-- [ ] 新文件 `app/src/main/java/io/furryr/file/ui/screens/SiteDataActivity.kt`
-  - 新类 `SiteDataActivity` + 私有 `SiteDataPage`、`webViewDataSize`。
-  - 显示 WebView 数据占用（`dataDir/app_webview` + `cacheDir/WebView`）。
-  - 四个操作，均带确认框：
-    - 清除 Cookie（`CookieManager.removeAllCookies` + `flush`）
-    - 清除站点数据（`WebStorage` / IndexedDB / 表单 / HTTP 认证）
-    - 清除缓存（`WebView.clearCache(true)`）
-    - 全部清除
-  - 清除后重新计算占用。
+## 2. FTP 服务器
 
-- [ ] 新文件 `app/src/main/java/io/furryr/file/settings/BiometricGate.kt`
-  - 新 object `BiometricGate` + `require`、`isAvailable`、`findActivity`。
-  - API 29+ 用 `BiometricManager`，API 28 用 `FingerprintManager`；API 26–27 无平台 API，直接放行。
-  - 有生物识别才弹 `BiometricPrompt`；取消不执行操作；无生物识别直接执行。
+- [x] `file/ftp/FtpServer.kt`：匿名只读写在任意 VFS 位置上的 FTP 实现（USER/PASS、PWD/CWD/CDUP、PASV、LIST/NLST、SIZE/MDTM、RETR/STOR/APPE/REST、DELE、MKD/RMD、RNFR/RNTO、TYPE、NOOP、QUIT）。路径解析以共享根为界，`..` 不会爬出根。
+- [x] `file/ftp/FtpServerManager.kt`：进程内单一实例、端口/地址状态、监听者通知、编辑后清理。
+- [x] `file/ftp/FtpServerService.kt`：前台服务 + 通知（带停止操作），服务器停止即自行结束。
+- [x] `ui/screens/FtpServerActivity.kt`：路径输入 + 应用内文件夹选择器（`ACTION_OPEN_DOCUMENT_TREE`）、端口、启停/重启、运行地址与状态。
+- [x] `ui/components/FileDrawer.kt`：工具分组新增 “FTP 服务器” entry。
+- [x] `AndroidManifest.xml`：注册 activity + service；四语言字符串。
 
-- [ ] `app/src/main/AndroidManifest.xml`
-  - 注册 `SiteDataActivity`（`exported=false`，`Theme.FileManager`）。
-  - 新增 `USE_BIOMETRIC`、`USE_FINGERPRINT`（`maxSdkVersion=28`）。
+## 3. APK 提取 .apks / .xapk
 
-## 2. 导出/导入扩展
+- [x] `ui/screens/ApkExport.kt`：读取 base + 全部 split，`.apks` 平铺存储、`.xapk` 附带 `manifest.json` 与 `icon.png`。
+- [x] `ui/screens/InstalledAppsActivity.kt`：提取改为选择格式、经创建文档选择器写出；待导出状态可跨 activity 重建恢复。
+- [x] `ui/components/ApkDialog.kt`：Extract 变为 `.apks` / `.xapk` 下拉。
 
-- [ ] `app/src/main/java/io/furryr/file/settings/SettingsBackup.kt`
-  - `PREF_FILES` 增加 `home`、`userscript_settings`。
-  - 导出前调用 `AdBlockSettings.lists(context)`，保证默认规则（EasyList / EasyList China / EasyPrivacy）及其开关写入 `adblock_settings`；`adblock_settings` 本就在备份列表里。
-  - 新增 `cookies` 段：
-    - 从历史、书签、固定网页中提取 http(s) 地址。
-    - 用 `CookieManager.getCookie(url)` 导出。
-    - 导入时按 `;` 拆分并 `setCookie`，最后 `flush()`。
-    - 限制：Android 无枚举全部 Cookie 的公开 API，只能覆盖应用已知 URL 的 Cookie。
-  - 新增 `files` 段：
-    - 把 `filesDir/userscripts` 和 `filesDir/adblock/lists` 整棵树以相对路径 → Base64 导出。
-    - 覆盖用户脚本正文、`@require` / `@resource`、GM 值，以及导入/自定义过滤规则正文。
-    - 导入时校验路径不越界后写回。
-  - 导入后删除广告引擎缓存并 `AdBlockEngine.rebuildNow`，使规则和开关立即生效；失败保留旧引擎。
+## 4. AList 目录密码
 
-- [ ] `app/src/main/java/io/furryr/file/home/HomeStore.kt`
-  - 新增 `reload()`，导入后 bump revision，让已打开的 Home 立即刷新。
+- [x] `provider/.../remote/AlistDirectoryPasswords.kt`：按连接 + 目录缓存在进程内存，重启即失效；`AlistDirectoryPasswordRequired` 类型化异常。
+- [x] `AlistBackend.kt`：`/api/fs/list` 与 `/api/fs/get` 使用按目录缓存的密码（含最近受保护祖先），403 / 密码提示映射为类型化异常，且不再误清登录 token；移除持久化字段。
+- [x] `AlistLocation.kt` / `RemoteLocationStore.kt` / `SettingsBackup.kt` / `LocationAddress.kt` / 各对话框：删除 `directoryPassword` 字段及所有写入。
+- [x] `RemoteProviders.forget` ⇒ 编辑/删除连接时清理缓存密码。
+- [x] `ui/components/DirectoryPasswordDialog.kt` + `render/FolderRenderer.kt` + `Opener.kt` + `FileManagerApp.kt`：目录列表或文件打开遇到密码错误时弹窗输入，记住后重试，取消则显示错误。
+- [x] 四语言字符串（去掉“可选密码”字段，新增提示文案）。
 
-- [ ] 历史含义
-  - 现有“最近访问”（`HomeStore.recent`，含网页/文件/文件夹）作为历史导出。
-  - 应用没有独立持久化浏览器历史。
-  - 若需要新建浏览历史日志，先确认。
+## 5. 横屏布局
 
-## 3. 设置入口与生物验证
-
-- [ ] `app/src/main/java/io/furryr/file/ui/screens/SettingsActivity.kt`
-  - Browse 分区新增 “Site data” 行，打开 `SiteDataActivity`。
-  - 导入/导出行改为经 `BiometricGate.require` 后再启动文件选择器；标题/说明用新增字符串。
-
-- [ ] 字符串资源
-  - `app/src/main/res/values/strings.xml`
-  - `app/src/main/res/values-zh/strings.xml`
-  - `app/src/main/res/values-zh-rTW/strings.xml`
-  - `app/src/main/res/values-ja/strings.xml`
-  - 新增站点数据、生物验证相关文本。
-  - 更新导入/导出描述，说明包含历史、书签、Cookie、用户脚本和过滤规则。
-
-## 4. 记录
-
-- [ ] 在 `app/src/main/java/io/furryr/file/AGENTS.md` 的 `## TODO - Bug checks` 追加未验证项：
-  - `ui/screens/SiteDataActivity.kt`：验证占用统计、四种清除、确认框与清除后刷新。
-  - `settings/BiometricGate.kt`：验证有/无生物识别、取消、API 26–28 分支。
-  - `ui/screens/SettingsActivity.kt`：验证 Site data 入口、导入/导出生物验证、取消不启动选择器。
-  - `settings/SettingsBackup.kt`：验证历史/书签/Cookie/用户脚本/过滤规则及开关往返，旧备份兼容，路径越界被拒绝。
-  - `home/HomeStore.kt`：验证导入后 Home 立即刷新。
-  - `res/values*/strings.xml`：验证四个语言资源链接与文案。
+- [x] `ui/shell/ShellTopBar.kt`：横屏把地址栏 + 标签栏 + 溢出菜单缩成左侧固定宽度竖栏；竖屏不变。
+- [x] `ui/components/BottomToolbar.kt` + `ui/shell/ShellBottomBar.kt`：新增 `VerticalToolbar`/`ShellVerticalBar` 作为右侧竖栏。
+- [x] `FileManagerApp.kt`：横屏时 `Scaffold` 的 top/bottom 槽留空，内容行改为 `左栏 | 内容 | 右栏`，内容仍正向渲染。
+- [x] `ui/shell/ShellOverlays.kt`：`PathEditScrim` 横屏改为在竖栏右侧遮罩。
+- [x] `AndroidManifest.xml`：`MainActivity` 增加 `configChanges`，旋转不重建、标签/渲染器不丢。
+- [x] 四语言字符串。

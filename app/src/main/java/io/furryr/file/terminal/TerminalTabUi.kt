@@ -28,6 +28,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -44,11 +46,13 @@ internal fun TerminalDrawerOverlay(
     onSwitchTab: (TerminalTab) -> Unit,
     onCloseTab: (TerminalTab) -> Unit,
     onNewTab: () -> Unit,
+    startInset: Dp,
 ) {
+    val startInsetPx = with(LocalDensity.current) { startInset.roundToPx() }
     AnimatedVisibility(
         visible = visible,
-        enter = slideInHorizontally { -it },
-        exit = slideOutHorizontally { -it },
+        enter = slideInHorizontally { -it - startInsetPx },
+        exit = slideOutHorizontally { -it - startInsetPx },
     ) {
         Box(
             modifier = Modifier

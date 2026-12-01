@@ -238,6 +238,7 @@ fun FileManagerApp(
     var nodeOpenJob by remember { mutableStateOf<Job?>(null) }
     var nodeOpenGeneration by remember { mutableIntStateOf(0) }
     var showTerminalSheet by remember { mutableStateOf(false) }
+    var terminalSheetDragPx by remember { mutableFloatStateOf(0f) }
     // Existing terminals stay reachable from a tab that cannot create a new
     // one (web pages, editors, archives); only the create action is disabled.
     var hasTerminalSessions by remember { mutableStateOf(SessionManager.getAllSessions().isNotEmpty()) }
@@ -245,6 +246,9 @@ fun FileManagerApp(
     var terminalDragGeneration by remember { mutableIntStateOf(0) }
     var showSessionManager by remember { mutableStateOf(false) }
     var showPages by remember { mutableStateOf(false) }
+    // Landscape rail: expanded shows the title panel stretched over the
+    // content. The shell collapses it on any press beyond the panel.
+    var tabRailExpanded by remember { mutableStateOf(false) }
     // A `here` request that arrived while an editor held unsaved changes waits
     // for the exit dialog instead of silently discarding the buffer.
     var pendingHereRequest by remember { mutableStateOf<HereNavigation.Request?>(null) }
@@ -252,8 +256,12 @@ fun FileManagerApp(
     var pagesDragPx by remember { mutableFloatStateOf(0f) }
     // How far the bar must be pulled before the page panel stays open.
     val pagesRevealThresholdPx = with(LocalDensity.current) { 96.dp.toPx() }
+    val tabRailPanelWidthPx = with(LocalDensity.current) {
+        (LandscapeTabRailWidth + LandscapeTabPanelWidth).toPx()
+    }
     // Measured so the page panel can dock above the toolbar.
     var bottomBarHeightPx by remember { mutableIntStateOf(0) }
+    var sideBarWidthPx by remember { mutableIntStateOf(0) }
     // Pages own their renderers. The shell only looks them up by page id;
     // there is no separate live-session map.
     // Assigned once rendererContextFor() exists below; rendererOf() uses it to mint
@@ -926,7 +934,11 @@ fun FileManagerApp(
         // No body is read here.
         val routedMime = mimeHint ?: if (optimistic) "text/html" else null
         val renderer = withContext(Dispatchers.IO) {
-            host.opener.route(file, routedMime)
+            host.opener.routeWithPassword(file, routedMime) { required ->
+                host.popup<String?> { resolve ->
+                    DirectoryPasswordDialog(required.directory) { resolve(it) }
+                }
+            }
         }
         // Only a plain provider path becomes a home row; a view address is
         // rebuilt from its own text when it is reopened. A live resource is a
@@ -2254,6 +2266,11 @@ fun FileManagerApp(
         }
     }
 
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+        // Measure the shell window here: the locale-wrapped base context keeps
+        // its own configuration snapshot, so Configuration.orientation can stay
+        // "portrait" after the window has been rotated.
+        CompositionLocalProvider(LocalShellLandscape provides (maxWidth > maxHeight)) {
     ModalNavigationDrawer(
         drawerState = drawerState,
         // A WebView consumes horizontal scrolling itself, and the editor uses
@@ -2339,6 +2356,7 @@ fun FileManagerApp(
                     }
                 },
             topBar = {
+                if (!isLandscape()) {
                 ShellTopBar(
                     activeTab = currentTab(),
                     activeRenderer = activeRenderer,
@@ -2350,6 +2368,7 @@ fun FileManagerApp(
                     loadProgress = progressPages[currentTab().currentPage.id],
                     suggestionSource = pathSuggestionSource,
                     suggestionAnchor = topBarBounds,
+                    suggestionRightInset = 0.dp,
                     onBounds = { topBarBounds = it },
                     onTitleBounds = { titleBounds = it },
                     onNavigate = ::jumpTo,
@@ -2368,81 +2387,213 @@ fun FileManagerApp(
                         if (!guardRenderer(currentTab().id, finish)) finish()
                     },
                 )
+                }
             },
             bottomBar = {
-                val barTab = currentTab()
-                val barRenderer = rendererOf(barTab.id)
-                val barState = activeTabState(barTab.id) ?: barTab
-                ShellBottomBar(
-                    tab = barTab,
-                    renderer = barRenderer,
-                    clipboard = if (modalStack.isEmpty()) {
+                // Landscape turns the bottom bar into a right-hand rail placed by
+                // the content row below; the Scaffold slot stays empty so it does
+                // not reserve a strip across the whole bottom edge.
+                if (!isLandscape()) {
+                    val barTab = currentTab()
+                    val barRenderer = rendererOf(barTab.id)
+                    val barState = activeTabState(barTab.id) ?: barTab
+                    val barClipboard = if (modalStack.isEmpty()) {
                         ClipboardStore.state
                     } else {
                         stableBottomClipboard
-                    },
-                    canGoBack = barState.canGoBack || !barState.currentPage.location,
-                    canGoForward = barState.canGoForward,
-                    canGoParent = currentCanGoParent(),
-                    canOpenTerminal = barRenderer?.capabilities?.terminal != null ||
-                        hasTerminalSessions,
-                    pagesVisible = showPages,
-                    onHeight = { bottomBarHeightPx = it },
-                    onBack = ::goBack,
-                    onForward = ::goForward,
-                    onParent = ::goParent,
-                    onTerminal = { showTerminalSheet = true },
-                    onPagesDrag = { if (!showPages) pagesDragPx = it },
-                    onPagesDragEnd = { revealed ->
-                        pagesDragPx = 0f
-                        if (!showPages && revealed >= pagesRevealThresholdPx) {
-                            showPages = true
-                        }
-                    },
-                    onSelectionMenu = ::showSelectionMenu,
-                    onCopyMoveConfirm = ::performPaste,
-                    onCopyMoveCancel = ::clearClipboard,
-                )
+                    }
+                    val barCanBack = barState.canGoBack || !barState.currentPage.location
+                    val barCanTerminal = barRenderer?.capabilities?.terminal != null ||
+                        hasTerminalSessions
+                    ShellBottomBar(
+                        tab = barTab,
+                        renderer = barRenderer,
+                        clipboard = barClipboard,
+                        canGoBack = barCanBack,
+                        canGoForward = barState.canGoForward,
+                        canGoParent = currentCanGoParent(),
+                        canOpenTerminal = barCanTerminal,
+                        pagesVisible = showPages,
+                        onHeight = { bottomBarHeightPx = it },
+                        onBack = ::goBack,
+                        onForward = ::goForward,
+                        onParent = ::goParent,
+                        onTerminal = { showTerminalSheet = true },
+                        onPagesDrag = { if (!showPages) pagesDragPx = it },
+                        onPagesDragEnd = { revealed ->
+                            pagesDragPx = 0f
+                            if (!showPages && revealed >= pagesRevealThresholdPx) {
+                                showPages = true
+                            }
+                        },
+                        onSelectionMenu = ::showSelectionMenu,
+                        onCopyMoveConfirm = ::performPaste,
+                        onCopyMoveCancel = ::clearClipboard,
+                    )
+                }
             }
         ) { padding ->
-            Box(modifier = Modifier.padding(padding)) {
-                Column(modifier = Modifier.fillMaxSize()) {
-                FileTabStrip(
-                    tabs = tabs,
-                    selectedIndex = selectedTabIndex,
-                    onSelect = ::selectTab,
-                    onClose = ::closeTab,
-                    onMove = ::moveTabBy,
-                    onNewTab = {
-                        tabs.add(newHomeTab())
-                        pendingTabIndex = tabs.lastIndex
+            Box(
+                modifier = Modifier
+                    .padding(padding)
+                    .fillMaxSize()
+                    .pointerInput(Unit) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                val event = awaitPointerEvent(PointerEventPass.Initial)
+                                if (event.type != PointerEventType.Press) continue
+                                if (!tabRailExpanded) continue
+                                val x = event.changes.firstOrNull()?.position?.x ?: continue
+                                if (x > tabRailPanelWidthPx) tabRailExpanded = false
+                            }
+                        }
                     },
-                    onShowSessions = { showSessionManager = true },
-                )
-
-                val tab = currentTab()
-                ShellContentHost(
-                    tab = tab,
-                    activeRenderer = activeRenderer,
-                    pageContents = pageContents,
-                    pending = pendingOf(tab.id),
-                    pendingSpinner = pendingSpinner,
-                    darkTheme = darkTheme,
-                    contextFor = contextFor,
-                    onCancel = {
-                        if (nodeOpeningTab == tab.id) cancelOpeningFn()
-                        cancelPending(tab.id)
-                        highlightPath = null
-                        highlightDirectory = null
-                        pendingScrollPath = null
-                    },
-                )
-            }
+            ) {
+                if (isLandscape()) {
+                    Row(modifier = Modifier.fillMaxSize()) {
+                        Spacer(Modifier.width(LandscapeTabRailWidth))
+                    Column(Modifier.weight(1f)) {
+                    ShellTopBar(
+                        activeTab = currentTab(),
+                        activeRenderer = activeRenderer,
+                        tabRenderer = rendererOf(currentTab().id),
+                        operationProgress = operationProgress,
+                        operationHidden = operationHidden,
+                        copyMode = ClipboardStore.state.inTransfer,
+                        remoteTransfers = remoteTransfers,
+                        loadProgress = progressPages[currentTab().currentPage.id],
+                        suggestionSource = pathSuggestionSource,
+                        suggestionAnchor = titleBounds ?: topBarBounds,
+                        suggestionRightInset = with(LocalDensity.current) { sideBarWidthPx.toDp() },
+                        onBounds = { topBarBounds = it },
+                        onTitleBounds = { titleBounds = it },
+                        onNavigate = ::jumpTo,
+                        onSuggestion = ::chooseTitleSuggestion,
+                        onEditingChange = { titleEditing = it },
+                        onOpenDrawer = {
+                            focusManager.clearFocus()
+                            scope.launch { drawerState.open() }
+                        },
+                        onSettings = {
+                            context.startActivity(Intent(context, SettingsActivity::class.java))
+                        },
+                        onExit = {
+                            val activity = context as? Activity
+                            val finish: () -> Unit = { activity?.finish() }
+                            if (!guardRenderer(currentTab().id, finish)) finish()
+                        },
+                    )
+                        Box(Modifier.weight(1f)) {
+                        ShellContentHost(
+                            tab = currentTab(),
+                            activeRenderer = activeRenderer,
+                            pageContents = pageContents,
+                            pending = pendingOf(currentTab().id),
+                            pendingSpinner = pendingSpinner,
+                            darkTheme = darkTheme,
+                            contextFor = contextFor,
+                            onCancel = {
+                                val tab = currentTab()
+                                if (nodeOpeningTab == tab.id) cancelOpeningFn()
+                                cancelPending(tab.id)
+                                highlightPath = null
+                                highlightDirectory = null
+                                pendingScrollPath = null
+                            },
+                        )
+                        }
+                    }
+                    val barTab = currentTab()
+                    val barRenderer = rendererOf(barTab.id)
+                    val barState = activeTabState(barTab.id) ?: barTab
+                    ShellVerticalBar(
+                        renderer = barRenderer,
+                        clipboard = if (modalStack.isEmpty()) ClipboardStore.state else stableBottomClipboard,
+                        canGoBack = barState.canGoBack || !barState.currentPage.location,
+                        canGoForward = barState.canGoForward,
+                        canGoParent = currentCanGoParent(),
+                        canOpenTerminal = barRenderer?.capabilities?.terminal != null ||
+                            hasTerminalSessions,
+                        onWidth = { sideBarWidthPx = it },
+                        onBack = ::goBack,
+                        onForward = ::goForward,
+                        onParent = ::goParent,
+                        onTerminal = { showTerminalSheet = true },
+                        onTerminalDrag = { if (!showTerminalSheet) terminalSheetDragPx = it },
+                        onTerminalDragEnd = { revealed ->
+                            terminalSheetDragPx = 0f
+                            if (revealed >= pagesRevealThresholdPx) showTerminalSheet = true
+                        },
+                        onPagesDrag = { if (!showPages) pagesDragPx = it },
+                        onPagesDragEnd = { revealed ->
+                            pagesDragPx = 0f
+                            if (revealed >= pagesRevealThresholdPx) showPages = true
+                        },
+                        onSelectionMenu = ::showSelectionMenu,
+                        onCopyMoveConfirm = ::performPaste,
+                        onCopyMoveCancel = ::clearClipboard,
+                    )
+                }
+                    FileTabStrip(
+                        tabs = tabs,
+                        selectedIndex = selectedTabIndex,
+                        onSelect = ::selectTab,
+                        onClose = ::closeTab,
+                        onMove = ::moveTabBy,
+                        onNewTab = {
+                            tabs.add(newHomeTab())
+                            pendingTabIndex = tabs.lastIndex
+                        },
+                        onShowSessions = { showSessionManager = true },
+                        expanded = tabRailExpanded,
+                        onExpandedChange = { tabRailExpanded = it },
+                    )
+                } else {
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        FileTabStrip(
+                            tabs = tabs,
+                            selectedIndex = selectedTabIndex,
+                            onSelect = ::selectTab,
+                            onClose = ::closeTab,
+                            onMove = ::moveTabBy,
+                            onNewTab = {
+                                tabs.add(newHomeTab())
+                                pendingTabIndex = tabs.lastIndex
+                            },
+                            onShowSessions = { showSessionManager = true },
+                            expanded = false,
+                            onExpandedChange = {},
+                        )
+                        val tab = currentTab()
+                        ShellContentHost(
+                            tab = tab,
+                            activeRenderer = activeRenderer,
+                            pageContents = pageContents,
+                            pending = pendingOf(tab.id),
+                            pendingSpinner = pendingSpinner,
+                            darkTheme = darkTheme,
+                            contextFor = contextFor,
+                            onCancel = {
+                                if (nodeOpeningTab == tab.id) cancelOpeningFn()
+                                cancelPending(tab.id)
+                                highlightPath = null
+                                highlightDirectory = null
+                                pendingScrollPath = null
+                            },
+                        )
+                    }
+                }
             }
         }
         PathEditScrim(
             visible = titleEditing,
             topBarHeightPx = topBarBounds?.height ?: 0f,
+            startInset = if (isLandscape()) LandscapeTabRailWidth else 0.dp,
+            endInset = if (isLandscape()) {
+                with(LocalDensity.current) { sideBarWidthPx.toDp() }
+            } else {
+                0.dp
+            },
         )
         }
     }
@@ -2502,7 +2653,9 @@ fun FileManagerApp(
         visible = showPages,
         dragPx = pagesDragPx,
         rows = pageRows(),
-        bottomInset = with(LocalDensity.current) { bottomBarHeightPx.toDp() },
+        bottomInset = with(LocalDensity.current) {
+            (if (isLandscape()) sideBarWidthPx else bottomBarHeightPx).toDp()
+        },
         onSelect = { row ->
             jumpToPage(row.page.id)
             showPages = false
@@ -2512,6 +2665,8 @@ fun FileManagerApp(
 
     TerminalSheetOverlay(
         visible = showTerminalSheet,
+        dragPx = terminalSheetDragPx,
+        topInsetPx = topBarBounds?.height ?: 0f,
         terminalFactory = rendererOf(currentTab().id)?.capabilities?.terminal,
         onDismiss = { showTerminalSheet = false },
         onShow = { showTerminalSheet = true },
@@ -2521,5 +2676,7 @@ fun FileManagerApp(
     // LIFO modal stack. File menu, renderer popups and unload prompts all
     // compose here; only the top entry is visible and interactive.
     ModalStackHost(modalStack)
+        }
+        }
 }
 

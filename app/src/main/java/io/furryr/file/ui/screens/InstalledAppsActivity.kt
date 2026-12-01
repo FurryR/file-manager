@@ -86,10 +86,14 @@ private fun InstalledAppsPage(onBack: () -> Unit) {
     var sort by rememberSaveable { mutableStateOf(AppSort.Name) }
     var sortMenu by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf<ApkDetails?>(null) }
-    var exportPath by rememberSaveable { mutableStateOf<String?>(null) }
     var loading by remember { mutableStateOf(true) }
     var exporting by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    // The pending export must survive the picker round trip, which can recreate
+    // the activity. Only the package name is saveable; the archive type and
+    // details are re-read from the package manager when the destination comes
+    // back.
+    var pendingPackage by rememberSaveable { mutableStateOf<String?>(null) }
     val searchFocus = remember { FocusRequester() }
     LaunchedEffect(searching) {
         if (searching) searchFocus.requestFocus()
@@ -160,25 +164,20 @@ private fun InstalledAppsPage(onBack: () -> Unit) {
     }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        val source = exportPath
-        exportPath = null
+        val packageName = pendingPackage
+        pendingPackage = null
         val uri = result.data?.data?.takeIf { result.resultCode == android.app.Activity.RESULT_OK }
-        if (source != null && uri != null) {
+        if (packageName != null && uri != null) {
             exporting = true
             scope.launch {
                 try {
                     withContext(Dispatchers.IO) {
-                        File(source).inputStream().use { input ->
-                            context.contentResolver.openOutputStream(uri, "wt")?.use { output ->
-                                val buffer = ByteArray(256 * 1024)
-                                while (true) {
-                                    currentCoroutineContext().ensureActive()
-                                    val count = input.read(buffer)
-                                    if (count < 0) break
-                                    output.write(buffer, 0, count)
-                                }
-                            } ?: error("Cannot write APK")
+                        val details = context.packageManager.getPackageInfo(packageName, 0).let { info ->
+                            loadApkDetails(context, File(requireNotNull(info.applicationInfo).sourceDir), info)
                         }
+                        context.contentResolver.openOutputStream(uri, "wt")?.use { output ->
+                            ApkExport.write(context, details, ApkExport.format(details.info), output)
+                        } ?: error("Cannot write package")
                     }
                     Toast.makeText(context, R.string.apk_exported, Toast.LENGTH_SHORT).show()
                 } catch (cancelled: CancellationException) {
@@ -188,6 +187,22 @@ private fun InstalledAppsPage(onBack: () -> Unit) {
                 } finally { exporting = false }
             }
         }
+    }
+
+    /**
+     * Start an export. The package decides the archive type (a base-only package
+     * is a plain `.apk`, one with splits is an `.apks`), so the picker is
+     * launched with that extension and MIME already filled in.
+     */
+    fun startExport(apk: ApkDetails) {
+        val format = ApkExport.format(apk.info)
+        pendingPackage = apk.info.packageName
+        picker.launch(Intent(context, FilePickerActivity::class.java).apply {
+            this.action = Intent.ACTION_CREATE_DOCUMENT
+            type = format.mime
+            addCategory(Intent.CATEGORY_OPENABLE)
+            putExtra(Intent.EXTRA_TITLE, "${ApkExport.baseName(apk.info)}.${format.extension}")
+        })
     }
 
     val visible by produceState(emptyList<ApkDetails>(), apps, system, query, sort) {
@@ -318,16 +333,7 @@ private fun InstalledAppsPage(onBack: () -> Unit) {
                         val intent = Intent(Intent.ACTION_UNINSTALL_PACKAGE, packageUri)
                         context.startActivity(intent)
                     }
-                    ApkAction.Extract -> {
-                        exportPath = requireNotNull(apk.info.applicationInfo).sourceDir
-                        val filename = "${apk.info.packageName}_${apk.info.versionName.orEmpty()}".replace('/', '_').replace('\\', '_') + ".apk"
-                        picker.launch(Intent(context, FilePickerActivity::class.java).apply {
-                            this.action = Intent.ACTION_CREATE_DOCUMENT
-                            type = "application/vnd.android.package-archive"
-                            addCategory(Intent.CATEGORY_OPENABLE)
-                            putExtra(Intent.EXTRA_TITLE, filename)
-                        })
-                    }
+                    ApkAction.Export -> startExport(apk)
                     else -> Unit
                 }
                 selected = null

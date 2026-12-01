@@ -52,6 +52,11 @@ object ContainerDaemonLauncher {
             "--id", shellQuote(request.id),
             "--chroot", shellQuote(container.rootfsPath),
         )
+        if (!context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+                .getBoolean("container_disable_selinux", false)
+        ) {
+            tokens.add("--isolated")
+        }
         for ((source, target) in ProotRunner.chrootBinds(context, container)) {
             tokens.add("--bind")
             tokens.add(shellQuote("$source:$target"))

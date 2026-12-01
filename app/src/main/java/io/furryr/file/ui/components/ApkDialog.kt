@@ -52,7 +52,9 @@ internal fun loadApkDetails(context: Context, apk: File, installedPackage: Packa
     )
 }
 
-internal enum class ApkAction { OpenWith, Browse, Install, Launch, Details, Uninstall, Extract }
+internal enum class ApkAction {
+    OpenWith, Browse, Install, Launch, Details, Uninstall, Export,
+}
 
 private fun sdkLabel(api: Int): String {
     val release = when (api) {
@@ -146,7 +148,7 @@ internal fun ApkDialog(
                         }
                     }
                     Spacer(Modifier.weight(1f))
-                    TextButton(onClick = { onAction(ApkAction.Extract) }) { Text(stringResource(R.string.apk_extract)) }
+                    TextButton(onClick = { onAction(ApkAction.Export) }) { Text(stringResource(R.string.apk_extract)) }
                 } else {
                     TextButton(onClick = { onAction(ApkAction.OpenWith) }) { Text(stringResource(R.string.open_with_title)) }
                     Spacer(Modifier.weight(1f))

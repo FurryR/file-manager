@@ -4,11 +4,10 @@
 //! cross-compiled once by `native/build-libsepol.sh` and linked statically into
 //! libfiledaemon.so (see `build.rs`); the daemon never loads a device library.
 //!
-//! `install` reads `/sys/fs/selinux/policy`, ensures the `file_container`
-//! domain and the rules this daemon, rootfs and app need, and writes the
-//! same-version image back only when that changed a rule. The cached exec
-//! context is then applied in every forked child before `execve`; if injection
-//! was disabled or failed, no context is cached and children stay unconfined.
+//! `install` reads `/sys/fs/selinux/policy`, ensures shared-memory access for
+//! the app, and writes the same-version image back only when rules change.
+//! With `--isolated`, it also derives the restricted `file_container` domain
+//! and caches the context applied in every forked child before `execve`.
 
 use std::ffi::{CStr, CString};
 use std::os::raw::{c_char, c_int};
@@ -36,6 +35,7 @@ extern "C" {
     fn file_container_ensure(
         root_context: *const c_char,
         app_context: *const c_char,
+        isolated: c_int,
         err: *mut *mut c_char,
     ) -> c_int;
     fn file_container_context(buf: *mut c_char, len: usize) -> c_int;
@@ -81,7 +81,7 @@ fn app_context() -> Option<String> {
     }
 }
 
-/// Ensure `file_container` carries the rules this caller needs.
+/// Ensure app shared-memory access and, when isolated, the restricted domain.
 ///
 /// `root_context` is the container root's full SELinux context: its type is the
 /// entry point label and its level is what the container context adopts.
@@ -92,6 +92,7 @@ fn app_context() -> Option<String> {
 pub fn ensure(
     root_context: Option<&str>,
     app_context: Option<&str>,
+    isolated: bool,
 ) -> Result<Apply, String> {
     let root = root_context
         .map(|value| {
@@ -108,6 +109,7 @@ pub fn ensure(
         file_container_ensure(
             root.as_ref().map_or(std::ptr::null(), |value| value.as_ptr()),
             app.as_ref().map_or(std::ptr::null(), |value| value.as_ptr()),
+            c_int::from(isolated),
             &mut err,
         )
     };
@@ -134,12 +136,12 @@ pub fn ensure(
     }
 }
 
-/// Inject the domain for `rootfs` and cache the exec context on success.
-pub fn install(rootfs: &Path) -> Result<Apply, String> {
+/// Inject shared-memory rules and optionally cache a restricted exec context.
+pub fn install(rootfs: &Path, isolated: bool) -> Result<Apply, String> {
     let root = selinux_context(rootfs);
     let app = app_context();
-    let status = ensure(root.as_deref(), app.as_deref())?;
-    if matches!(status, Apply::Applied | Apply::Present) {
+    let status = ensure(root.as_deref(), app.as_deref(), isolated)?;
+    if isolated && matches!(status, Apply::Applied | Apply::Present) {
         if let Some(context) = context() {
             let _ = EXEC_CONTEXT.set(context);
         }

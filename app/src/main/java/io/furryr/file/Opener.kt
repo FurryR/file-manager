@@ -15,6 +15,8 @@ import io.furryr.file.render.ErrorRenderer
 import io.furryr.file.render.HomeRenderer
 import io.furryr.file.render.RendererBase
 import io.furryr.file.isHomePath
+import io.furryr.file.provider.remote.AlistDirectoryPasswordRequired
+import io.furryr.file.ui.components.askAlistDirectoryPassword
 import java.util.Collections
 import kotlin.coroutines.cancellation.CancellationException
 
@@ -128,6 +130,27 @@ class Opener(private val files: FileWorld) {
         is VFile -> routeFile(node, mimeHint)
         is VFolder -> FolderRenderer(files.vfs, initialState = FolderPageState(node))
         else -> error("unsupported node: ${node.path}")
+    }
+
+    /**
+     * Route a file, asking for the AList directory password when the server
+     * protects its directory. [capture] shows the prompt and returns the typed
+     * password; the answer is remembered for this process only, so the retry
+     * reaches the file without it ever being written to the connection record.
+     */
+    suspend fun routeWithPassword(
+        node: VFile,
+        mimeHint: MimeType? = null,
+        capture: (suspend (AlistDirectoryPasswordRequired) -> String?)?,
+    ): Renderer {
+        val first = routeFile(node, mimeHint)
+        val failure = (first as? ErrorRenderer)?.shownFailure
+        if (failure is AlistDirectoryPasswordRequired) {
+            if (askAlistDirectoryPassword(failure, capture) != null) {
+                return routeFile(node, mimeHint)
+            }
+        }
+        return first
     }
 
     private suspend fun routeFile(file: VFile, mimeHint: MimeType?): Renderer {

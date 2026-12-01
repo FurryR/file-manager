@@ -15,7 +15,6 @@ import java.util.concurrent.ConcurrentHashMap
 internal class AlistBackend(private val location: AlistLocation) {
     private val base = location.endpoint.trimEnd('/')
     private val authId = listOf(location.id, location.endpoint, location.username, location.password)
-
     fun list(path: String): List<FileEntry> {
         val entries = linkedMapOf<String, FileEntry>()
         var page = 1
@@ -40,8 +39,24 @@ internal class AlistBackend(private val location: AlistLocation) {
     }
     fun canWrite(path: String): Boolean = listPage(path, 1, 1).optBoolean("write", false)
     private fun listPage(path: String, page: Int, count: Int): JSONObject = api("/api/fs/list",
-        JSONObject().put("path", path).put("password", location.directoryPassword)
-            .put("page", page).put("per_page", count).put("refresh", page == 1)).getJSONObject("data")
+        JSONObject().put("path", path).put("password", directoryPassword(path))
+            .put("page", page).put("per_page", count).put("refresh", page == 1),
+        protectedDirectory = normalizeRemotePath(path)).getJSONObject("data")
+
+    /**
+     * The password entered for this exact directory, or for the nearest
+     * protected ancestor. Nothing is read from the stored connection: a
+     * directory password is a per-visit secret, so it lives only in
+     * [AlistDirectoryPasswords] for the rest of the process.
+     */
+    private fun directoryPassword(path: String): String {
+        var probe = normalizeRemotePath(path)
+        while (true) {
+            AlistDirectoryPasswords.get(location.id, probe)?.let { return it }
+            if (probe == "/") return ""
+            probe = parentPath(probe)
+        }
+    }
 
     fun stat(path: String): FileEntry? {
         if (path == "/") { listPage(path, 1, 1); return FileEntry("/", "/", true, 0) }
@@ -50,7 +65,8 @@ internal class AlistBackend(private val location: AlistLocation) {
         return list(parentPath(path)).firstOrNull { it.name == path.substringAfterLast('/') }
     }
     fun download(path: String, sink: (ByteArray, Int) -> Unit) {
-        val data = api("/api/fs/get", JSONObject().put("path", path).put("password", location.directoryPassword)).getJSONObject("data")
+        val data = api("/api/fs/get", JSONObject().put("path", path).put("password", directoryPassword(path)),
+            protectedDirectory = normalizeRemotePath(path)).getJSONObject("data")
         require(!data.getBoolean("is_dir")) { "Cannot download a directory" }
         var url = URL(data.getString("raw_url"))
         var redirects = 0
@@ -115,6 +131,8 @@ internal class AlistBackend(private val location: AlistLocation) {
             connection.doOutput = true
             connection.setFixedLengthStreamingMode(length)
             connection.outputStream.use { output -> source?.copyTo(output) }
+            // Mutations are authorized by the login token, not a directory
+            // password, so they carry no `protectedDirectory`.
             val response = response(connection)
             // As-Task=false is synchronous in AList's FsStream/PutDirectly.
             // Never mistake an unexpected queued task for a completed save.
@@ -123,7 +141,11 @@ internal class AlistBackend(private val location: AlistLocation) {
             }
         } finally { connection.disconnect() }
     }
-    private fun api(path: String, body: JSONObject): JSONObject {
+    private fun api(
+        path: String,
+        body: JSONObject,
+        protectedDirectory: String? = null,
+    ): JSONObject {
         val connection = authenticated(path, "POST")
         try {
             val bytes = body.toString().toByteArray(Charsets.UTF_8)
@@ -131,7 +153,7 @@ internal class AlistBackend(private val location: AlistLocation) {
             connection.doOutput = true
             connection.setFixedLengthStreamingMode(bytes.size)
             connection.outputStream.use { it.write(bytes) }
-            return response(connection)
+            return response(connection, protectedDirectory)
         } finally { connection.disconnect() }
     }
     private fun authenticated(path: String, method: String): HttpURLConnection {
@@ -160,9 +182,14 @@ internal class AlistBackend(private val location: AlistLocation) {
             } finally { connection.disconnect() }
         }
     }
-    private fun response(connection: HttpURLConnection): JSONObject {
+    private fun response(connection: HttpURLConnection, protectedDirectory: String? = null): JSONObject {
         val status = connection.responseCode
         if (status !in 200..299) {
+            // A directory password failure is a 403, not a login failure: do not
+            // evict the auth token or the next request would re-login needlessly.
+            if (protectedDirectory != null && status == 403) {
+                throw AlistDirectoryPasswordRequired(location.id, protectedDirectory)
+            }
             if (status == 401) tokens.remove(authId)
             throw IOException("AList returned HTTP $status")
         }
@@ -171,8 +198,13 @@ internal class AlistBackend(private val location: AlistLocation) {
         if (code != 200) {
             if (code == 401) tokens.remove(authId)
             var message = json.optString("message").take(512).filter { !it.isISOControl() }
-            listOf(location.password, location.token, location.directoryPassword).filter { it.isNotEmpty() }
+            listOf(location.password, location.token).filter { it.isNotEmpty() }
                 .forEach { message = message.replace(it, "[redacted]") }
+            if (protectedDirectory != null &&
+                (code == 403 || message.contains("password", ignoreCase = true))
+            ) {
+                throw AlistDirectoryPasswordRequired(location.id, protectedDirectory)
+            }
             throw IOException("AList $code: $message")
         }
         return json

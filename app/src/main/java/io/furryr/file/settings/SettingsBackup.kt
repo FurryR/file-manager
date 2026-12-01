@@ -364,7 +364,6 @@ object SettingsBackup {
                 put("endpoint", item.endpoint)
                 put("username", item.username)
                 put("token", item.token)
-                put("directory_password", item.directoryPassword)
                 put("identity_id", item.identityId)
             }
             is SshLocation -> {
@@ -386,7 +385,6 @@ object SettingsBackup {
                 id = id, name = name, basePath = basePath, sortOrder = sortOrder,
                 endpoint = row.optString("endpoint"), username = row.optString("username"),
                 password = row.optString("password"), token = row.optString("token"),
-                directoryPassword = row.optString("directory_password"),
                 identityId = row.optString("identity_id"),
             )
             RemoteSchemes.SSH -> SshLocation(

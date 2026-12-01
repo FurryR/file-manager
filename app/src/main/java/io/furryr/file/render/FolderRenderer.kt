@@ -34,7 +34,10 @@ import io.furryr.file.terminal.TermuxTerminalTab
 import io.furryr.file.ui.components.BatchRenameDialog
 import io.furryr.file.ui.components.CreateDialog
 import io.furryr.file.ui.components.DeleteConfirmDialog
+import io.furryr.file.ui.components.DirectoryPasswordDialog
 import io.furryr.file.ui.components.RenameDialog
+import io.furryr.file.ui.components.askAlistDirectoryPassword
+import io.furryr.file.provider.remote.AlistDirectoryPasswordRequired
 import io.furryr.file.ui.util.errorText
 import io.furryr.file.ui.util.localFolderTitle
 import kotlinx.coroutines.CoroutineScope
@@ -126,13 +129,36 @@ internal class FolderRendererSession(
         onSelectionChanged = { paths, index, entries ->
             host?.onSelectionChanged(paths, index, entries)
         },
-        onError = onError@ { error ->
-            val currentHost = host ?: return@onError
-            val address = state.path.toString()
-            if (address.isBlank()) return@onError
-            currentHost.replace(ErrorRenderer(address, error, locationPage = true))
-        },
+        onError = onError@ { error -> handleListingError(error) },
     )
+
+    /**
+     * A password-protected AList directory fails the listing with a typed error.
+     * Ask for the password, remember it for this process only, and re-list the
+     * same folder instead of replacing the page with an error. Referencing
+     * [listing] from a method (not the initializer) avoids a self-reference.
+     */
+    private fun handleListingError(error: Throwable) {
+        val currentHost = host ?: return
+        val address = state.path.toString()
+        if (address.isBlank()) return
+        if (error is AlistDirectoryPasswordRequired) {
+            scope.launch {
+                val entered = askAlistDirectoryPassword(error) { required ->
+                    currentHost.popup<String?> { resolve ->
+                        DirectoryPasswordDialog(required.directory) { resolve(it) }
+                    }
+                }
+                if (entered != null) {
+                    listing.refresh(animate = false)
+                } else if (listing.error === error) {
+                    currentHost.replace(ErrorRenderer(address, error, locationPage = true))
+                }
+            }
+            return
+        }
+        currentHost.replace(ErrorRenderer(address, error, locationPage = true))
+    }
 
     init {
         listing.seedSelection(initialSelection, initialSelectedIndex)

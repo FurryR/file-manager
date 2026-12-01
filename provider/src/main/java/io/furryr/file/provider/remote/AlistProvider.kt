@@ -112,6 +112,9 @@ internal class AlistProvider(
                 file,
                 mode,
                 display,
+                // The preload runs inside the constructor, so a directory password
+                // failure surfaces from open() as the typed error the caller
+                // prompts for, before any handle is handed out.
                 preload = { cache ->
                     var offset = 0L
                     client.download(remote) { bytes, length ->

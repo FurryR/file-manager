@@ -120,9 +120,6 @@ private fun AlistLocationDialog(
                 RemoteField(form.token, R.string.remote_token, secret = true) {
                     form = form.copy(token = it)
                 }
-                RemoteField(form.directoryPassword, R.string.remote_directory_password, secret = true) {
-                    form = form.copy(directoryPassword = it)
-                }
                 RemoteField(form.basePath, R.string.remote_base_path) { form = form.copy(basePath = it) }
                 inputError?.let {
                     Spacer(Modifier.height(4.dp))

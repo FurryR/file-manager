@@ -285,6 +285,14 @@ val verifyModuleDependencies = tasks.register("verifyModuleDependencies") {
 
 
 subprojects {
+    pluginManager.withPlugin("com.android.library") {
+        dependencies.constraints.add("implementation", "org.jetbrains:annotations:23.0.0") {
+            // compileOnly(:core) brings coroutines' annotations to compile, not runtime.
+            // AGP aligns compile to runtime, so stdlib's 13.0 must not pin it lower.
+            because("Keep annotations compatible with compile-only coroutines on both classpaths")
+        }
+    }
+
     tasks.matching { it.name == "check" }.configureEach {
         dependsOn(rootProject.tasks.named("verifyModuleDependencies"), rootProject.tasks.named("verifyNoUiInCore"))
     }

@@ -39,6 +39,10 @@ class Vfs(
     fun provider(scheme: String): FileProvider? =
         providers[scheme.lowercase(Locale.ROOT)]
 
+    /** Every registered provider, one entry per provider even with several schemes. */
+    @Synchronized
+    fun providers(): List<FileProvider> = providers.values.distinct()
+
     @Synchronized
     fun unregister(scheme: String) {
         val removed = providers.remove(scheme.lowercase(Locale.ROOT))

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="addon_name">ローカル</string>
+    <string name="addon_description">ファイルシステムのバックエンドを通じて、端末内のファイルやストレージにアクセスします。</string>
+    <string name="drawer_group_local">ローカル</string>
+    <string name="nav_home">内部ストレージ</string>
+    <string name="nav_root">ルート /</string>
+    <string name="local_wizard_title">ローカルパス</string>
+    <string name="local_wizard_desc">このデバイス上のフォルダです。</string>
+    <string name="local_wizard_name">名前</string>
+    <string name="local_wizard_path">パス</string>
+    <string name="local_wizard_path_required">絶対パスが必要です</string>
+    <string name="storage_access_title">権限がありません</string>
+    <string name="storage_access_hint">ローカルファイルを閲覧するには、ストレージへのアクセスを許可してください。</string>
+    <string name="storage_access_authorize">ストレージへのアクセスを許可</string>
+    <string name="storage_access_settings_failed">ストレージの設定を開けません。このアプリのシステム設定でストレージへのアクセスを許可してください。</string>
+</resources>

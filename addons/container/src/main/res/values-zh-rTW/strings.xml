@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="container_settings_category">容器</string>
+    <string name="container_settings_docker_url">Docker Hub 位址</string>
+    <string name="container_settings_docker_url_desc">預設：https://registry-1.docker.io</string>
+    <string name="container_settings_docker_key">Docker Hub 金鑰</string>
+    <string name="container_settings_docker_key_desc">用於 Docker Hub 映像倉庫驗證的選用權杖</string>
+    <string name="container_settings_disable_selinux">關閉 SELinux 保護</string>
+    <string name="container_settings_disable_selinux_desc">關閉容器建議的 SELinux 隔離保護</string>
+    <string name="addon_name">容器</string>
+    <string name="addon_description">建立和執行 Linux 容器，支援檔案存取和終端機工作階段。</string>
+    <string name="wizard_create">建立容器</string>
+    <string name="wizard_pull_desc">輸入 Docker 映像參照以建立容器。</string>
+    <string name="wizard_name_label">容器名稱</string>
+    <string name="wizard_image_label">Docker 映像</string>
+    <string name="wizard_backend_label">容器後端</string>
+    <string name="wizard_backend_chroot">chroot（root）</string>
+    <string name="wizard_backend_chroot_desc">以 root 執行，需要 root 權限。</string>
+    <string name="wizard_backend_proot">proot（應用程式使用者）</string>
+    <string name="wizard_backend_proot_desc">以應用程式使用者身分執行，無需 root。</string>
+    <string name="wizard_backend_no_root">未偵測到 root 權限。</string>
+    <string name="wizard_create_button">建立</string>
+    <string name="wizard_creating">建立中</string>
+    <string name="cancel">取消</string>
+    <string name="confirm">確定</string>
+    <string name="drawer_group_container">容器</string>
+    <string name="drawer_new_container">新容器</string>
+    <string name="container_state_running">執行中</string>
+    <string name="container_state_stopped">已停止</string>
+    <string name="container_state_creating">建立中</string>
+    <string name="container_state_failed">失敗</string>
+    <string name="container_state_deleted">已刪除</string>
+    <string name="container_backend_chroot">chroot</string>
+    <string name="container_backend_proot">proot</string>
+</resources>

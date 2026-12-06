@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="create_title">Create</string>
+    <string name="file_button">File</string>
+    <string name="folder_button">Folder</string>
+    <string name="copy">Copy</string>
+    <string name="move_">Move</string>
+    <string name="rename">Rename</string>
+    <string name="rename_title">Rename</string>
+    <string name="delete_confirm">Are you sure you want to delete?</string>
+    <string name="properties">Properties</string>
+    <string name="copy_to_here">Copy to here</string>
+    <string name="move_to_here">Move to here</string>
+    <string name="new_name_label">New name</string>
+    <string name="computing_size">Calculating size…</string>
+    <string name="hide">Hide</string>
+    <string name="from_label">From</string>
+    <string name="to_label">To</string>
+    <string name="remaining_label">Remaining</string>
+    <string name="speed_label">Speed</string>
+    <string name="select_here">Select here</string>
+    <string name="sort_title">Sort by</string>
+    <string name="sort_subtitle">Sort files by</string>
+    <string name="sort_name">Name</string>
+    <string name="sort_date">Date</string>
+    <string name="sort_size">Size</string>
+    <string name="sort_type">Type</string>
+    <string name="reverse_order">Reverse order</string>
+    <string name="empty_folder">Empty folder</string>
+    <string name="toast_created">Created %1$s</string>
+    <string name="toast_deleted">Deleted %1$s</string>
+    <string name="toast_deleted_count">Deleted %1$d items</string>
+    <string name="toast_renamed">Renamed to %1$s</string>
+    <string name="batch_rename_title">Rename %1$d items</string>
+    <string name="regex_label">Regex</string>
+    <string name="replacement_label">Replacement</string>
+    <string name="path_label">Path</string>
+    <string name="info_title">Info</string>
+    <string name="info_symlink">symlink</string>
+</resources>

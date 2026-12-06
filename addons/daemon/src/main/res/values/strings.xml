@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="addon_name">Daemon</string>
+    <string name="addon_description">Run the native backend for filesystem operations and command execution, with root and Shizuku support.</string>
+    <string name="startup">Startup</string>
+    <string name="root_enabled">Request root access</string>
+    <string name="root_enabled_desc">Run daemon as root</string>
+    <string name="shell_enabled">Request shell permission</string>
+    <string name="shell_enabled_desc">Request Shizuku permission when no root access</string>
+    <string name="custom_su">Custom su path</string>
+    <string name="custom_su_desc">Auto-detected paths are not saved</string>
+    <string name="su_path">su path</string>
+    <string name="confirm">Confirm</string>
+    <string name="cancel">Cancel</string>
+    <string name="permission_change_close_terminals">Applying this change will close all terminals and stop their running commands. Continue?</string>
+    <string name="daemon_runtime_summary">%1$d container(s)</string>
+</resources>

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="addon_name">本機</string>
+    <string name="addon_description">透過檔案系統後端存取裝置本機檔案和儲存空間。</string>
+    <string name="drawer_group_local">本機</string>
+    <string name="nav_home">內部儲存空間</string>
+    <string name="nav_root">根目錄 /</string>
+    <string name="local_wizard_title">本機路徑</string>
+    <string name="local_wizard_desc">此裝置上的資料夾。</string>
+    <string name="local_wizard_name">名稱</string>
+    <string name="local_wizard_path">路徑</string>
+    <string name="local_wizard_path_required">需要絕對路徑</string>
+    <string name="storage_access_title">無權限</string>
+    <string name="storage_access_hint">請授予儲存空間存取權限以瀏覽本機檔案。</string>
+    <string name="storage_access_authorize">允許</string>
+    <string name="storage_access_settings_failed">無法開啟儲存空間權限設定。請在此應用程式的系統設定中允許儲存空間存取權限。</string>
+</resources>

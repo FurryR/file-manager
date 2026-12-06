@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="addon_name">Shell utilities</string>
+    <string name="addon_description">Supply run0, here and agent command-line tools for shell access, revealing files and AI chat.</string>
+</resources>

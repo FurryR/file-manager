@@ -20,6 +20,9 @@ import io.furryr.file.core.source.StreamFileSource
 import java.io.File
 import java.util.Locale
 
+/** One directory reveal, including an optional listing selection. */
+data class RevealRequest(val directory: String, val selectedPath: String?)
+
 /**
  * One system-delivered open: the addresses a tapped file or link asked for.
  *
@@ -31,6 +34,7 @@ data class OpenRequest(
     val id: Int,
     val addresses: List<String>,
     val newTab: Boolean = false,
+    val reveal: RevealRequest? = null,
 )
 
 /**

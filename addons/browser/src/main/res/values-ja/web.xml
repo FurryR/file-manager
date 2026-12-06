@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="drawer_group_network">ネットワーク</string>
+    <string name="web_wizard_title">Web ページ</string>
+    <string name="web_wizard_desc">http(s) アドレスをページとして開きます。</string>
+    <string name="web_wizard_name">名前</string>
+    <string name="web_wizard_url">URL</string>
+    <string name="web_wizard_url_required">Web の場所には対応する URL スキームとホストが必要です</string>
+</resources>

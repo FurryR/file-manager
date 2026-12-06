@@ -8,7 +8,7 @@
 #
 # Output: native/wayland/third_party/libxkbcommon/builddir-<arch>/libxkbcommon.a
 # (gitignored). The keymap *data* (xkeyboard-config) is not built here:
-# scripts/fetch-xkbdata.sh installs it to app/src/main/assets/xkb, XkbData.kt
+# scripts/fetch-xkbdata.sh installs it under native/build/owners/wayland/xkb, XkbData.kt
 # extracts it, and the compositor gets that path as XKB_CONFIG_ROOT.
 set -euo pipefail
 

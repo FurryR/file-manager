@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application
+        android:label="@string/addon_name"
+        android:icon="@drawable/addon_icon"
+        android:description="@string/addon_description">
+        <meta-data android:name="io.furryr.file.addon.author" android:value="FurryR" />
+        <meta-data android:name="io.furryr.file.addon.maintenance" android:value="https://github.com/FurryR/file-manager" />
+        <meta-data android:name="io.furryr.file.addon.license" android:value="GPL-3.0-only" />
+        <meta-data android:name="io.furryr.file.addon.format" android:value="1" />
+        <meta-data android:name="io.furryr.file.addon.sdk" android:value="1" />
+        <meta-data android:name="io.furryr.file.addon.entry" android:value="io.furryr.addon.hub.HubAddon" />
+        <meta-data android:name="io.furryr.file.addon.schema" android:value="1" />
+        <meta-data android:name="io.furryr.file.addon.apiExport" android:value="io.furryr.addon.hub.api.HubApi" />
+        <meta-data android:name="io.furryr.file.addon.api" android:value="io.furryr.addon.daemon.api.DaemonApi,io.furryr.file.agent.AgentRuntime" />
+    </application>
+</manifest>

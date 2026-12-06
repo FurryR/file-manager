@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="addon_name">终端工具</string>
+    <string name="addon_description">提供 run0、here 和 agent 命令行工具，用于访问 shell、定位文件和 AI 对话。</string>
+</resources>

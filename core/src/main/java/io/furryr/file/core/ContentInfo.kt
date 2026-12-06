@@ -145,7 +145,7 @@ object ContentTypes {
     )
 
     /**
-     * Extensions contributed at runtime (built-in modules and plugins). Kept
+     * Extensions contributed at runtime (built-in modules and addons). Kept
      * apart from the baked-in table so an extension can be replaced without
      * rebuilding the map.
      */

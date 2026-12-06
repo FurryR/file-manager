@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="create_title">作成</string>
+    <string name="file_button">ファイル</string>
+    <string name="folder_button">フォルダー</string>
+    <string name="copy">コピー</string>
+    <string name="move_">移動</string>
+    <string name="rename">名前を変更</string>
+    <string name="rename_title">名前を変更</string>
+    <string name="delete_confirm">本当に削除しますか?</string>
+    <string name="properties">プロパティ</string>
+    <string name="copy_to_here">ここにコピー</string>
+    <string name="move_to_here">ここに移動</string>
+    <string name="new_name_label">新しい名前</string>
+    <string name="computing_size">サイズを計算中…</string>
+    <string name="hide">非表示</string>
+    <string name="from_label">コピー元</string>
+    <string name="to_label">コピー先</string>
+    <string name="remaining_label">残り</string>
+    <string name="speed_label">速度</string>
+    <string name="select_here">ここを選択</string>
+    <string name="sort_title">並べ替え</string>
+    <string name="sort_subtitle">ファイルの並べ替え基準</string>
+    <string name="sort_name">名前</string>
+    <string name="sort_date">日付</string>
+    <string name="sort_size">サイズ</string>
+    <string name="sort_type">種類</string>
+    <string name="reverse_order">逆順</string>
+    <string name="empty_folder">空のフォルダー</string>
+    <string name="toast_created">%1$s を作成しました</string>
+    <string name="toast_deleted">%1$s を削除しました</string>
+    <string name="toast_deleted_count">%1$d 件を削除しました</string>
+    <string name="toast_renamed">%1$s に名前を変更しました</string>
+    <string name="batch_rename_title">%1$d 項目の名前を変更</string>
+    <string name="regex_label">正規表現</string>
+    <string name="replacement_label">置換後</string>
+    <string name="path_label">パス</string>
+    <string name="info_title">情報</string>
+    <string name="info_symlink">シンボリックリンク</string>
+</resources>

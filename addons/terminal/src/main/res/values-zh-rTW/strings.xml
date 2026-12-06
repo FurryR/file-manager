@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="terminal_settings_category">終端機</string>
+    <string name="terminal_settings_font_size">預設字型大小</string>
+    <string name="terminal_settings_font_size_desc">預設終端機文字大小</string>
+    <string name="terminal_settings_font">字型</string>
+    <string name="terminal_settings_font_desc">字型檔案路徑（TTF/OTF）</string>
+    <string name="terminal_settings_color_scheme">終端機配色方案</string>
+    <string name="addon_name">終端機</string>
+    <string name="addon_description">開啟互動式終端機工作階段，支援觸控操作和鍵盤輸入。</string>
+    <string name="copy_text">複製</string>
+    <string name="paste_text">貼上</string>
+    <string name="select_all_text">全選</string>
+    <string name="share_text">分享</string>
+    <string name="web_search_text">網頁搜尋</string>
+    <string name="terminal_runtime_summary">%1$d 個終端機</string>
+</resources>

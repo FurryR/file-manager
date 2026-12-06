@@ -1,12 +1,15 @@
 package io.furryr.file
+import io.furryr.file.AddonHost
 import io.furryr.file.model.*
 import io.furryr.file.open.IncomingOpen
 import io.furryr.file.open.OpenRequest
+import io.furryr.file.open.RevealRequest
 import io.furryr.file.home.Bookmarks
 import io.furryr.file.home.HomeEntry
 import io.furryr.file.home.HomeEntryKind
 import io.furryr.file.home.HomeStore
 import io.furryr.file.ui.components.*
+import io.furryr.file.addon.api.ContextMenu
 import io.furryr.file.ui.screens.*
 import io.furryr.file.ui.util.*
 import io.furryr.file.shell.*
@@ -15,18 +18,7 @@ import io.furryr.file.ui.state.rememberLocationCollections
 import io.furryr.file.core.ContentTypes
 import io.furryr.file.core.MimeType
 import io.furryr.file.core.Path
-import io.furryr.file.daemon.DaemonManager
-import io.furryr.file.daemon.DaemonStatus
-import io.furryr.file.container.ContainerManager
-import io.furryr.file.container.ContainerBackend
-import io.furryr.file.container.ContainerUris
 import io.furryr.file.core.DirectoryCapabilities
-import io.furryr.file.terminal.SessionManager
-import io.furryr.file.terminal.TerminalSheet
-import io.furryr.file.provider.model.LocalLocation
-import io.furryr.file.provider.model.SafLocation
-import io.furryr.file.provider.model.FtpServer
-import io.furryr.file.provider.model.SftpServer
 import io.furryr.file.store.LocationsRepository
 import io.furryr.file.core.Folder
 import io.furryr.file.core.VFolder
@@ -36,41 +28,33 @@ import io.furryr.file.core.NodeOps
 import io.furryr.file.core.Vfs
 import io.furryr.file.core.model.ProviderStat
 import io.furryr.file.render.ErrorRenderer
-import io.furryr.file.render.FolderRendererState
 import io.furryr.file.render.HomeRenderer
-import io.furryr.file.render.SelectCapabilities
-import io.furryr.file.render.NodeAddress
-import io.furryr.file.render.OpenMode
-import io.furryr.file.render.RendererContext
-import io.furryr.file.render.RendererMenuItem
+import io.furryr.file.addon.api.AppWorld
+import io.furryr.file.addon.api.PageIcon
+import io.furryr.file.addon.api.PageHandle
+import io.furryr.file.addon.api.PageHost
+import io.furryr.file.addon.api.SelectCapabilities
+import io.furryr.file.addon.api.OpenMode
+import io.furryr.file.addon.api.RendererContext
+import io.furryr.file.addon.api.RendererMenuItem
 import io.furryr.file.render.RendererMenuItemRow
-import io.furryr.file.render.RendererPath
-import io.furryr.file.render.RendererBase
-import io.furryr.file.render.RendererContent
-import io.furryr.file.render.RendererSession
-import io.furryr.file.provider.web.WebTransfers
-import io.furryr.file.provider.remote.RemoteLocation
+import io.furryr.file.addon.api.RendererPath
+import io.furryr.file.addon.api.RendererBase
+import io.furryr.file.addon.api.RendererContent
+import io.furryr.file.addon.api.RendererSession
+import io.furryr.file.addon.api.TransferAccess
+import io.furryr.file.addon.api.TerminalAccess
 import android.app.Activity
-import android.Manifest
 import android.content.Context
 import android.content.Intent
-import android.content.SharedPreferences
-import android.content.pm.PackageManager
-import android.net.Uri
-import android.os.Build
-import android.os.Environment
-import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -120,6 +104,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.SnapshotStateList
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.snapshots.SnapshotStateMap
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -138,13 +123,11 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
-import androidx.lifecycle.repeatOnLifecycle
 
-import io.furryr.file.clipboard.ClipboardEntry
-import io.furryr.file.clipboard.ClipboardAction
+import io.furryr.file.addon.api.ClipboardEntry
+import io.furryr.file.addon.api.ClipboardAction
 import io.furryr.file.clipboard.ClipboardStore
 import io.furryr.file.clipboard.ClipboardTransfer
 import io.furryr.file.core.DirectoryStats
@@ -154,7 +137,6 @@ import io.furryr.file.model.OperationProgress
 import io.furryr.file.ui.components.BottomToolbar
 import io.furryr.file.ui.components.FileDrawer
 import io.furryr.file.ui.util.OperationNotification
-import io.furryr.file.ui.util.ContainerNotification
 import io.furryr.file.ui.util.formatSize
 
 import kotlinx.coroutines.CancellationException
@@ -165,6 +147,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -182,7 +166,6 @@ fun FileManagerApp(
     darkTheme: Boolean = true,
     onToggleTheme: () -> Unit = {},
     terminalOpenRequest: Int = 0,
-    containerErrorRequest: String? = null,
     openRequest: OpenRequest? = null,
 ) {
     val context = LocalContext.current
@@ -192,6 +175,7 @@ fun FileManagerApp(
         path = HomePath,
         location = true,
         title = context.getString(R.string.home_title),
+        icon = PageIcon.Vector(Icons.Default.Home),
         pathInfo = RendererPath(
             title = context.getString(R.string.home_title),
             editText = "",
@@ -217,7 +201,6 @@ fun FileManagerApp(
     fun selectTab(index: Int) {
         activeTabId.value = tabs.getOrNull(index)?.id
     }
-    var containerError by remember(containerErrorRequest) { mutableStateOf(containerErrorRequest) }
     var pendingTabIndex by remember { mutableIntStateOf(-1) }
     var titleEditing by remember { mutableStateOf(false) }
 
@@ -232,8 +215,8 @@ fun FileManagerApp(
     var highlightPath by remember { mutableStateOf<String?>(null) }
     var highlightDirectory by remember { mutableStateOf<String?>(null) }
     var pendingScrollPath by remember { mutableStateOf<String?>(null) }
-    // A file open can spend hundreds of milliseconds reading a zip index or a
-    // remote probe. The list shows its existing spinner overlay after 300 ms.
+    // Address resolution can outlive a frame; the shell keeps its delayed
+    // opening cover visible through the hand-off to the pending renderer.
     var nodeOpeningTab by remember { mutableStateOf<String?>(null) }
     var nodeOpenJob by remember { mutableStateOf<Job?>(null) }
     var nodeOpenGeneration by remember { mutableIntStateOf(0) }
@@ -241,7 +224,7 @@ fun FileManagerApp(
     var terminalSheetDragPx by remember { mutableFloatStateOf(0f) }
     // Existing terminals stay reachable from a tab that cannot create a new
     // one (web pages, editors, archives); only the create action is disabled.
-    var hasTerminalSessions by remember { mutableStateOf(SessionManager.getAllSessions().isNotEmpty()) }
+    var hasTerminalSessions by remember { mutableStateOf(TerminalAccess.api?.hasSessions() == true) }
     var terminalDropAccepted by remember { mutableStateOf(false) }
     var terminalDragGeneration by remember { mutableIntStateOf(0) }
     var showSessionManager by remember { mutableStateOf(false) }
@@ -249,9 +232,6 @@ fun FileManagerApp(
     // Landscape rail: expanded shows the title panel stretched over the
     // content. The shell collapses it on any press beyond the panel.
     var tabRailExpanded by remember { mutableStateOf(false) }
-    // A `here` request that arrived while an editor held unsaved changes waits
-    // for the exit dialog instead of silently discarding the buffer.
-    var pendingHereRequest by remember { mutableStateOf<HereNavigation.Request?>(null) }
     // Pixels of the page panel revealed by an in-flight drag from the toolbar.
     var pagesDragPx by remember { mutableFloatStateOf(0f) }
     // How far the bar must be pulled before the page panel stays open.
@@ -283,36 +263,15 @@ fun FileManagerApp(
     }
     DisposableEffect(Unit) {
         val listener: () -> Unit = {
-            hasTerminalSessions = SessionManager.getAllSessions().isNotEmpty()
+            hasTerminalSessions = TerminalAccess.api?.hasSessions() == true
         }
-        SessionManager.addSessionChangeListener(listener)
-        onDispose { SessionManager.removeSessionChangeListener(listener) }
+        TerminalAccess.api?.addSessionChangeListener(listener)
+        onDispose { TerminalAccess.api?.removeSessionChangeListener(listener) }
     }
-    var containerRefreshKey by remember { mutableIntStateOf(0) }
     var drawerSortMode by remember { mutableStateOf(false) }
-    var containerNameOrder by remember { mutableStateOf<List<String>>(emptyList()) }
 
-    // Tracks the last daemon connection generation we've reacted to.
-    // When DaemonLauncher establishes a fresh connection (after start or
-    // recovery) this counter increments, triggering file list + drawer refresh.
-    var lastRefreshDaemonGen by remember { mutableIntStateOf(DaemonManager.generation) }
 
     val locations = rememberLocationCollections()
-
-    val safFolderLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        val uri = result.data?.data
-        if (uri != null) {
-            context.contentResolver.takePersistableUriPermission(
-                uri,
-                android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or
-                    android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
-            )
-            LocationsRepository.insertSaf(uri.toString())
-            locations.refreshSaf()
-        }
-    }
 
 
     LaunchedEffect(operationHidden, operationJob) {
@@ -351,11 +310,7 @@ fun FileManagerApp(
     LaunchedEffect(drawerState.targetValue) {
         if (drawerState.targetValue == DrawerValue.Open) focusManager.clearFocus()
     }
-    val prefs = remember { context.getSharedPreferences("settings", Context.MODE_PRIVATE) }
 
-    val permissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestMultiplePermissions()
-    ) { }
 
     // Resolve the active tab from the live id, never from the index captured
     // by an earlier composition: an effect that adds/selects a tab and then
@@ -664,9 +619,6 @@ fun FileManagerApp(
 
     fun pendingForCurrent(): FileTab? = pendingNavigations[currentTab().id]
 
-    fun recordHome(kind: HomeEntryKind, location: String, title: String, detail: String = "") {
-        HomeStore.record(kind, location, title, detail)
-    }
 
     fun replaceTab(tab: FileTab) {
         val index = tabs.indexOfFirst { it.id == tab.id }
@@ -689,9 +641,7 @@ fun FileManagerApp(
 
     /**
      * Promote [pending] into the tab's real page list.
-     *
      * The outgoing view is deactivated and (when this open replaced it) closed.
-     * One frame is allowed to dispose it before the caller continues.
      */
     fun commitPending(
         tabId: String,
@@ -871,7 +821,10 @@ fun FileManagerApp(
                 if (!isActiveSession(tabId, session) || session.address != expected) {
                     return@launch
                 }
-                if (WebPagePolicy.verdict(declared, live.name) != WebPagePolicy.Verdict.NOT_PAGE) {
+                val isPage = declared.isNullOrBlank() ||
+                    declared.startsWith("text/html", ignoreCase = true) ||
+                    declared.contains("xhtml", ignoreCase = true)
+                if (isPage) {
                     // A page, or an address whose type nobody named: the browser
                     // keeps it, exactly where the eager path would have put it.
                     return@launch
@@ -925,8 +878,8 @@ fun FileManagerApp(
         pushPage: Boolean = true,
     ) {
         val live = file.liveAddress != null
-        val optimistic = mimeHint == null && live &&
-            WebPagePolicy.likelyPage(address)
+        val scheme = runCatching { Path.parse(address).scheme }.getOrNull()
+        val optimistic = mimeHint == null && live && (scheme == "http" || scheme == "https")
         // A live address that already looks like a page keeps its facts
         // unknown: the route table hands it to the browser with a page hint, so
         // the server's first byte is not delayed by a HEAD. Every other open
@@ -934,30 +887,21 @@ fun FileManagerApp(
         // No body is read here.
         val routedMime = mimeHint ?: if (optimistic) "text/html" else null
         val renderer = withContext(Dispatchers.IO) {
-            host.opener.routeWithPassword(file, routedMime) { required ->
-                host.popup<String?> { resolve ->
-                    DirectoryPasswordDialog(required.directory) { resolve(it) }
-                }
-            }
-        }
-        // Only a plain provider path becomes a home row; a view address is
-        // rebuilt from its own text when it is reopened. A live resource is a
-        // page row, every other node a file row — the node itself decides.
-        if (recordHome && !file.path.isViewed) {
-            val kind = if (file.liveAddress != null) HomeEntryKind.WEB else HomeEntryKind.FILE
-            recordHome(kind, address, name, address)
+            host.opener.route(file, routedMime)
         }
         if (pushPage) host.open(renderer) else host.replace(renderer)
+        // Restoration and temporary document grants never become persistent
+        // visits. The pending page carries this policy through a chooser's
+        // eventual renderer replacement; no visit is written during routing.
+        if (!recordHome) pendingOf(tabId)?.currentPage?.recordVisit = false
         if (optimistic) {
             // The renderer that took the tab is the one whose address is a
             // page; the optimistic open made it the current stop already.
             val page = pendingOf(tabId)?.currentPage?.renderer ?: activeSession(tabId)
             if (page?.webAddress != null) confirmPage(tabId, file, page, host) { facts ->
                 // The reopen carries the MIME, so the table cannot guess a
-                // second time. It pushes no page and records no home row:
-                // the optimistic open already made this address the current
-                // stop and its own Home row. A fresh host belongs to the
-                // replacement session.
+                // second time. It pushes no page; the successful replacement
+                // renderer, not this provisional guess, supplies the Home entry.
                 routeVFile(
                     tabId = tabId,
                     file = file,
@@ -965,7 +909,7 @@ fun FileManagerApp(
                     name = name,
                     mimeHint = facts,
                     host = contextFor(tabId, null),
-                    recordHome = false,
+                    recordHome = recordHome,
                     pushPage = false,
                 )
             }
@@ -989,18 +933,16 @@ fun FileManagerApp(
         tabId: String = currentTab().id,
         /** Replace an overlay stop with this folder instead of appending. */
         replaceCurrent: Boolean = false,
+        selectedPath: String? = null,
     ) {
-        if (guardRenderer(tabId) { navigateToFolder(folder, tabId, replaceCurrent) }) return
+        if (guardRenderer(tabId) { navigateToFolder(folder, tabId, replaceCurrent, selectedPath) }) return
         val tab = tabs.firstOrNull { it.id == tabId } ?: return
         if (pendingNavigations[tab.id] != null) return
-        if (folder.addressable) {
-            recordHome(HomeEntryKind.FOLDER, folder.path.toString(), folder.name, folder.path.toString())
-        }
         val page = Page(path = folder.path.toString(), location = true)
         if (tabId == currentTab().id) {
-            highlightPath = null
-            highlightDirectory = null
-            pendingScrollPath = null
+            highlightPath = selectedPath
+            highlightDirectory = folder.path.toString().takeIf { selectedPath != null }
+            pendingScrollPath = selectedPath
         }
         // A rejected page guess is one page, not a page plus an archive above
         // it: replace it in place and let the directory renderer take over.
@@ -1121,6 +1063,13 @@ fun FileManagerApp(
             override val vfs = world.vfs
             override val worldId: String = world.id
             override val opener = world.opener
+            override val bookmarks: io.furryr.file.addon.api.BookmarkAccess get() = Bookmarks
+            override val listingHighlightPath: String?
+                get() = highlightPath.takeIf { id == currentTab().id && boundCommitted() != null }
+            override val listingHighlightDirectory: String?
+                get() = highlightDirectory.takeIf { id == currentTab().id && boundCommitted() != null }
+            override val listingScrollToPath: String?
+                get() = pendingScrollPath.takeIf { id == currentTab().id && boundCommitted() != null }
 
             /** The uncommitted renderer this host is rendering, if any. */
             fun boundPending(): FileTab? {
@@ -1142,6 +1091,7 @@ fun FileManagerApp(
 
             override fun bindPage(pageId: String?) {
                 boundPageId = pageId
+                pageId?.let { pageOf(it)?.context = this }
             }
 
             override fun focus() {
@@ -1194,6 +1144,7 @@ fun FileManagerApp(
                 // renderer.
                 val pendingTab = boundPending()
                 if (pendingTab != null) {
+                    page.recordVisit = pendingTab.currentPage.recordVisit
                     pendingTab.currentPage.close()
                     pendingNavigations[tab.id] = pendingTab.replacedCurrent(page)
                     return
@@ -1294,15 +1245,14 @@ fun FileManagerApp(
             }
 
             override fun openFile(file: VFile, stat: ProviderStat?) {
-                // The node already carries its address, view levels included.
-                // A link is a navigation inside the tab, not a document the
-                // user opened, so it does not become a home entry.
+                // A followed link is an ordinary open; its renderer records a
+                // visit only after it has committed and successfully loaded.
                 openVFileFn(
                     file,
                     file.path.toString(),
                     file.name,
                     stat?.mime,
-                    false,
+                    true,
                     true,
                     false,
                 )
@@ -1364,8 +1314,15 @@ fun FileManagerApp(
                 }
             }
 
-            override fun showFileMenu(onDismiss: () -> Unit) {
-                openFileMenu(id, boundPageId, onDismiss)
+            override val clipboardInTransfer: Boolean get() = ClipboardStore.state.inTransfer
+
+            override fun showFileMenu(entries: List<ClipboardEntry>, onDismiss: () -> Unit) {
+                ClipboardStore.withMenuTargets(entries) { clearTemporary ->
+                    openFileMenu(id, boundPageId) {
+                        clearTemporary()
+                        onDismiss()
+                    }
+                }
             }
 
             override fun putOnClipboard(entries: List<ClipboardEntry>, action: ClipboardAction) {
@@ -1403,10 +1360,12 @@ fun FileManagerApp(
             }
 
             override fun onScrollConsumed() {
+                if (id != currentTab().id || boundCommitted() == null) return
                 pendingScrollPath = null
             }
 
             override fun onHighlightConsumed() {
+                if (id != currentTab().id || boundCommitted() == null) return
                 highlightPath = null
                 highlightDirectory = null
             }
@@ -1431,32 +1390,13 @@ fun FileManagerApp(
 
             override fun cancelOpening() = cancelOpeningFn()
 
-            override fun folderView(): FolderRendererState? {
-                val pending = boundPending()
-                if (pending != null) {
-                    val page = pending.currentPage
-                    return FolderRendererState(
-                        path = page.path,
-                        committedPath = page.path,
-                        scrollToPath = pendingScrollPath,
-                        highlightPath = highlightPath,
-                        highlightDirectory = highlightDirectory,
-                        opening = false,
-                    )
-                }
-                val tab = boundCommitted() ?: return null
-                return FolderRendererState(
-                    path = tab.path,
-                    committedPath = tab.path,
-                    scrollToPath = pendingScrollPath,
-                    highlightPath = highlightPath,
-                    highlightDirectory = highlightDirectory,
-                    opening = nodeOpeningTab == id,
-                )
-            }
-
             override fun reportError(error: Throwable) {
                 Toast.makeText(context, context.errorText(error), Toast.LENGTH_SHORT).show()
+            }
+
+            @Composable
+            override fun ErrorContent(error: Throwable, retry: () -> Unit) {
+                io.furryr.file.render.DefaultRendererErrorView.Content(error, this, retry)
             }
 
             override fun setProgress(progress: Int?) {
@@ -1499,6 +1439,9 @@ fun FileManagerApp(
 
             override fun commit(content: RendererContent) {
                 val pageId = boundPageId ?: return
+                pageOf(pageId)?.let { page ->
+                    page.renderer?.let { page.icon = it.pageIcon }
+                }
                 pageContents[pageId] = content
                 val pending = pendingNavigations[id]?.takeIf {
                     it.currentPage.id == pageId && it.currentPage.id == pendingPageId
@@ -1562,7 +1505,7 @@ fun FileManagerApp(
     /** The resolve-and-route half of [openAddress], usable under an opening indicator. */
     suspend fun openAddressNow(address: String, tabId: String, recordHome: Boolean = true) {
         if (tabs.none { it.id == tabId }) return
-        val parsed = NodeAddress.parse(address)
+        val parsed = Path.parse(address)
         val result = resolveNode(parsed)
         when (val node = result.getOrNull()) {
             // A view level already resolved to a node: keep it, so an
@@ -1607,41 +1550,6 @@ fun FileManagerApp(
         trackNodeOpen(tabId) { openAddressNow(address, tabId, recordHome) }
     }
 
-    /**
-     * Open what another app handed over: a tapped file, a picked document or a
-     * link. The first address lands in the current tab unless the request asks
-     * for a tab of its own (an in-app shortcut such as "edit this user
-     * script"), every additional one gets its own tab; an address the system
-     * delivered is not a home row, so it never outlives the grant that came
-     * with the intent.
-     */
-    LaunchedEffect(openRequest?.id) {
-        val request = openRequest ?: return@LaunchedEffect
-        // An editor opened from Settings (or another app's open request) can
-        // arrive while this shell still has its drawer open; the target page
-        // must be visible, never covered by the drawer.
-        if (!drawerState.isClosed) drawerState.snapTo(DrawerValue.Closed)
-        request.addresses.forEachIndexed { index, address ->
-            if (index > 0 || request.newTab) {
-                tabs.add(newHomeTab())
-                selectTab(tabs.lastIndex)
-            }
-            // The tab that will receive this address, captured after the add:
-            // the open runs in a coroutine and must not follow a later switch.
-            val tabId = currentTab().id
-            val document = withContext(Dispatchers.IO) { IncomingOpen.document(context, address) }
-            if (document != null) {
-                openVFileFn(
-                    document, address, document.name, null,
-                    // One delivered document may hold the whole screen; does not
-                    // record a home row. A single address may cancel the last one.
-                    false, true, index == 0 && request.addresses.size == 1,
-                )
-            } else {
-                openAddress(address, tabId = tabId, recordHome = false)
-            }
-        }
-    }
 
     /** Show the home page, even when a page opened from home is still active. */
     fun goHome() {
@@ -1675,10 +1583,7 @@ fun FileManagerApp(
             pendingScrollPath = address
             return
         }
-        openAddress(parent.path.toString())
-        highlightPath = address
-        highlightDirectory = parent.path.toString()
-        pendingScrollPath = address
+        navigateToFolder(parent, tabId, selectedPath = address)
     }
 
     /**
@@ -1701,7 +1606,7 @@ fun FileManagerApp(
         // Every `!` level is explicit, so one resolve reaches any depth: the
         // provider says what the address is and the opener registry how a file
         // is entered, so no boundary is found by probing the filesystem.
-        val address = NodeAddress.parse(input)
+        val address = Path.parse(input)
         scope.launch {
             val result = resolveNode(address)
             when (val node = result.getOrNull()) {
@@ -1720,13 +1625,23 @@ fun FileManagerApp(
                 null -> when {
                     // A missing absolute path or scheme URI is still an
                     // address: show its error state instead of searching.
-                    NodeAddress.isAddress(input) -> openErrorPage(
+                    input.startsWith("/") ||
+                        runCatching { Path.parse(input).scheme }.getOrNull() != null -> openErrorPage(
                         input,
                         result.exceptionOrNull() ?: IllegalStateException("Cannot open $input"),
                         tabId,
                     )
-                    else -> BrowseAddress.normalize(input)?.let { url -> openAddress(url) }
-                        ?: openAddress(SearchSettings.searchUrl(context, input))
+                    else -> {
+                        val target = BrowseAddress.normalize(input)
+                            ?: AddonHost.runtime.registry.searchProviders()
+                                .firstNotNullOfOrNull { it.resolve(input)?.target }
+                        if (target != null) openAddress(target)
+                        else openErrorPage(
+                            input,
+                            result.exceptionOrNull() ?: IllegalStateException("Cannot open $input"),
+                            tabId,
+                        )
+                    }
                 }
             }
         }
@@ -1741,7 +1656,7 @@ fun FileManagerApp(
         stop.restoring = true
         scope.launch {
             try {
-                val result = resolveNode(NodeAddress.parse(stop.path))
+                val result = resolveNode(Path.parse(stop.path))
                 // The tab may have moved on while the address was resolving.
                 val current = tabs.firstOrNull { it.id == tabId }
                 if (current?.currentPage?.id != stop.id ||
@@ -1906,12 +1821,13 @@ fun FileManagerApp(
         return Path.parse(tab.path).parent() != null
     }
 
-    val handleHereRequest by rememberUpdatedState(newValue = { request: HereNavigation.Request ->
+    val handleHereRequest by rememberUpdatedState(newValue = { request: RevealRequest ->
         val tab = currentTab()
         clearModals(tab.id)
         // A here request supersedes an in-flight navigation in the current tab.
         cancelPending(tab.id)
         showTerminalSheet = false
+        rendererOf(tab.id)?.capabilities?.select?.clearSelection()
         highlightPath = request.selectedPath
         highlightDirectory = request.directory
         pendingScrollPath = request.selectedPath
@@ -1932,7 +1848,7 @@ fun FileManagerApp(
             scope.launch {
                 val result = resolveNode(Path.parse(request.directory))
                 when (val node = result.getOrNull()) {
-                    is VFolder -> navigateToFolder(node, tab.id)
+                    is VFolder -> navigateToFolder(node, tab.id, selectedPath = request.selectedPath)
                     null -> openErrorPage(
                         request.directory,
                         result.exceptionOrNull()
@@ -1944,26 +1860,78 @@ fun FileManagerApp(
             }
         }
     })
-    fun dispatchHere(request: HereNavigation.Request) {
+    fun dispatchHere(request: RevealRequest) {
         val id = currentTab().id
-        if (guardRenderer(id) { pendingHereRequest = request }) return
+        if (guardRenderer(id) { handleHereRequest(request) }) return
         handleHereRequest(request)
     }
-    LaunchedEffect(pendingHereRequest) {
-        pendingHereRequest?.let {
-            pendingHereRequest = null
-            handleHereRequest(it)
+
+    /** Consume each Activity delivery once, after the target shell is visible. */
+    LaunchedEffect(openRequest?.id) {
+        val request = openRequest ?: return@LaunchedEffect
+        (context as? LifecycleOwner)?.lifecycle?.currentStateFlow?.first {
+            it.isAtLeast(Lifecycle.State.RESUMED)
+        }
+        if (!drawerState.isClosed) drawerState.snapTo(DrawerValue.Closed)
+        showTerminalSheet = false
+        request.reveal?.let {
+            dispatchHere(it)
+            return@LaunchedEffect
+        }
+        // Preserve current-tab opens; only explicit new-tab requests and
+        // additional shared addresses allocate a tab. Never record URI grants.
+        request.addresses.forEachIndexed { index, address ->
+            if (index > 0 || request.newTab) {
+                tabs.add(newHomeTab())
+                selectTab(tabs.lastIndex)
+            }
+            val tabId = currentTab().id
+            val document = withContext(Dispatchers.IO) { IncomingOpen.document(context, address) }
+            if (document != null) {
+                openVFileFn(
+                    document, address, document.name, null,
+                    false, true, index == 0 && request.addresses.size == 1,
+                )
+            } else {
+                openAddress(address, tabId = tabId, recordHome = false)
+            }
         }
     }
-    val activityLifecycle = (context as? LifecycleOwner)?.lifecycle
-    LaunchedEffect(activityLifecycle) {
-        if (activityLifecycle != null) {
-            activityLifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-                HereNavigation.requests.collect { dispatchHere(it) }
-            }
-        } else {
-            HereNavigation.requests.collect { dispatchHere(it) }
+    fun pageHandle(tab: FileTab, page: Page): PageHandle = object : PageHandle {
+        override val id: String = page.id
+        override val tabId: String = tab.id
+        override val worldId: String get() = world.id
+        override val address: String get() = page.path
+        override val isCurrent: Boolean
+            get() = activeTabId.value == tab.id && tab.currentPage.id == page.id
+        override val context: RendererContext? get() = page.context
+
+        override fun focus() {
+            val live = tabs.firstOrNull { it.id == tab.id } ?: return
+            if (pendingNavigations[live.id] != null) return
+            activeTabId.value = live.id
+            val index = live.pages.indexOfFirst { it.id == page.id }
+            if (index < 0 || live.pageIndex == index) return
+            blurPage(live.currentPage.id)
+            replaceTab(live.movedTo(index))
         }
+    }
+
+    val pageHost = remember(world) {
+        object : PageHost {
+            override fun pages(): List<PageHandle> =
+                tabs.flatMap { tab -> tab.pages.map { page -> pageHandle(tab, page) } }
+
+            override fun current(): PageHandle? {
+                val tab = currentTab()
+                return pageHandle(tab, tab.currentPage)
+            }
+
+        }
+    }
+    DisposableEffect(world, pageHost) {
+        world.pageHost = pageHost
+        onDispose { if (world.pageHost === pageHost) world.pageHost = null }
     }
 
     // Pages own their renderers. An Activity recreate resets every session's
@@ -1974,18 +1942,31 @@ fun FileManagerApp(
         }
     }
 
+    // Observe renderer-owned metadata only after promotion into the real tab.
+    // Deferred folder/web loads expose null until successful; errors, Home and
+    // popup-only renderers never contribute entries. A Page consumes its visit
+    // once, so activation, refresh and Back/Forward cannot reorder recents.
+    tabs.forEach { tab ->
+        val page = tab.currentPage
+        val renderer = page.renderer
+        LaunchedEffect(page.id, page.path, renderer) {
+            if (renderer == null || !page.recordVisit) return@LaunchedEffect
+            val entry = snapshotFlow { renderer.visitEntry }.filterNotNull().first()
+            if (page.recordVisit && page.renderer === renderer &&
+                tabs.any { it.currentPage === page }
+            ) {
+                page.recordVisit = false
+                Bookmarks.record(entry)
+            }
+        }
+    }
+
     val activeRenderer = rendererOf(currentTab().id)
     val activePending = pendingOf(currentTab().id)
     // A renderer that already opened a popup must never trigger the page cover.
     val activePendingOverlay = activePending?.currentPage?.id?.let { popupPages[it] } == true
-    var pendingSpinner by remember { mutableStateOf(false) }
-    LaunchedEffect(activePending?.currentPage?.id, activePendingOverlay) {
-        pendingSpinner = false
-        if (activePending != null && !activePendingOverlay) {
-            delay(300)
-            pendingSpinner = true
-        }
-    }
+    val navigationOpening = !activePendingOverlay &&
+        (nodeOpeningTab == currentTab().id || activePending != null)
     // An activity recreate keeps the page and its renderer but drops views.
     // Rebuild a page/file page when its renderer is gone; a directory mints
     // its renderer on demand from rendererOf().
@@ -1999,7 +1980,7 @@ fun FileManagerApp(
     }
     // Block reads of remote HTTP(S) handles (archive index, proxy descriptor)
     // publish their progress here; the top strip below mirrors page loading.
-    val remoteTransfers by WebTransfers.progress.collectAsState()
+    val remoteTransfers by TransferAccess.progress.collectAsState()
     // HomeStore owns its revision; reading it here keeps suggestions in step
     // with visits, title refreshes and renderer-made bookmark edits.
     val homeRevision = HomeStore.revision()
@@ -2011,18 +1992,14 @@ fun FileManagerApp(
                 PathSuggestions.local(query, homeBookmarks, homeRecent)
 
             override suspend fun remote(query: String): List<PathSuggestion> =
-                PathSuggestions.remote(context, query)
+                PathSuggestions.remote(query, AddonHost.runtime.registry.searchProviders())
 
             override suspend fun listing(query: String): List<PathSuggestion> =
                 PathSuggestions.listing(world.files, query)
         }
     }
     fun chooseTitleSuggestion(suggestion: PathSuggestion) {
-        if (suggestion.source == SuggestionSource.INTERNET) {
-            jumpTo(suggestion.target)
-        } else {
-            openAddress(suggestion.target)
-        }
+        openAddress(suggestion.target)
     }
 
     fun closeTabNow(tabId: String) {
@@ -2076,33 +2053,7 @@ fun FileManagerApp(
         return true
     }
 
-    /**
-     * Close every tab pointing into `container://<name>/...`.
-     *
-     * Called when a container is killed: its filesystem disappears, so any
-     * lingering tab would only show errors. When the last tab is closed a
-     * fresh home tab is opened so the app never ends up with zero tabs.
-     */
-    fun closeTabsForContainer(name: String) {
-        val matches = tabs.indices.filter { index ->
-            val tab = tabs[index]
-            val active = pendingNavigations[tab.id]?.path ?: tab.path
-            val parsed = Path.parse(active)
-            parsed.scheme == ContainerUris.SCHEME && parsed.host == name
-        }
-        if (matches.isEmpty()) return
-        matches.sortedDescending().forEach {
-            val removed = tabs.removeAt(it)
-            clearModals(removed.id)
-            releaseStops(removed, pendingNavigations.remove(removed.id))
-        }
-        if (tabs.isEmpty()) {
-            tabs.add(newHomeTab())
-            selectTab(0)
-        } else {
-            selectTab(selectedTabIndex.coerceAtMost(tabs.lastIndex))
-        }
-    }
+
 
     val clipboardController = ClipboardController(
         context = context,
@@ -2159,14 +2110,16 @@ fun FileManagerApp(
     var lastRefreshedTabIndex by remember { mutableIntStateOf(selectedTabIndex) }
     LaunchedEffect(selectedTabIndex) {
         if (lastRefreshedTabIndex != selectedTabIndex) {
+            val previous = tabs.getOrNull(lastRefreshedTabIndex)
+            if (previous != null && previous.id != currentTab().id) {
+                previous.currentPage.renderer?.blur()
+            }
             // A plain selection belongs to one tab: leaving it discards the
             // selection. A copy/move payload is frozen and allowed to cross.
             if (!ClipboardStore.state.inTransfer) {
-                val previous = tabs.getOrNull(lastRefreshedTabIndex)
                 if (previous != null && previous.id != currentTab().id) {
                     val listing = previous.currentPage.renderer?.capabilities?.select
                     if (listing != null) {
-                        previous.currentPage.renderer?.blur()
                         if (listing.selectedPaths.isNotEmpty()) listing.clearSelection()
                     } else {
                         updateTab(previous.id) {
@@ -2188,49 +2141,6 @@ fun FileManagerApp(
         }
     }
 
-    DisposableEffect(prefs) {
-        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-            if (key == "root_enabled" || key == "su_path" || key == "shell_enabled") {
-                refreshFileList(animate = false)
-            }
-        }
-        prefs.registerOnSharedPreferenceChangeListener(listener)
-        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
-    }
-
-    // Refresh listings and stats after initial startup or a fresh on-demand daemon launch.
-    LaunchedEffect(Unit) {
-        DaemonManager.status.collect { state ->
-            if (state is DaemonStatus.Connected) {
-                val currentGen = DaemonManager.generation
-                if (currentGen > lastRefreshDaemonGen) {
-                    lastRefreshDaemonGen = currentGen
-                    refreshFileList(animate = false)
-                    containerRefreshKey++
-                }
-            }
-        }
-    }
-
-    // Container liveness is the named daemon's, so refresh when the daemon set
-    // changes rather than when a terminal opens or closes.
-    DisposableEffect(Unit) {
-        val listener: () -> Unit = { containerRefreshKey++ }
-        DaemonManager.addNamedChangeListener(listener)
-        onDispose { DaemonManager.removeNamedChangeListener(listener) }
-    }
-
-    LaunchedEffect(Unit) {
-        val permissions = storagePermissions().filter {
-            ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED
-        }
-        if (permissions.isNotEmpty()) {
-            permissionLauncher.launch(permissions.toTypedArray())
-        }
-        if (Build.VERSION.SDK_INT >= 30 && !Environment.isExternalStorageManager()) {
-            openAllFilesAccessSettings(context)
-        }
-    }
 
     BackHandler {
         if (currentTab().selectedPaths.isNotEmpty() ||
@@ -2266,11 +2176,8 @@ fun FileManagerApp(
         }
     }
 
-        BoxWithConstraints(Modifier.fillMaxSize()) {
-        // Measure the shell window here: the locale-wrapped base context keeps
-        // its own configuration snapshot, so Configuration.orientation can stay
-        // "portrait" after the window has been rotated.
-        CompositionLocalProvider(LocalShellLandscape provides (maxWidth > maxHeight)) {
+        Box(Modifier.fillMaxSize()) {
+        CompositionLocalProvider(LocalShellLandscape provides windowIsLandscape()) {
     ModalNavigationDrawer(
         drawerState = drawerState,
         // A WebView consumes horizontal scrolling itself, and the editor uses
@@ -2286,43 +2193,13 @@ fun FileManagerApp(
                 darkTheme = darkTheme,
                 onToggleTheme = onToggleTheme,
                 locations = locations,
-                refreshKey = containerRefreshKey,
                 sortMode = drawerSortMode,
-                containerOrder = containerNameOrder,
                 onToggleSortMode = {
                     drawerSortMode = !drawerSortMode
-                    if (drawerSortMode) {
-                        scope.launch {
-                            containerNameOrder = withContext(Dispatchers.IO) {
-                                ContainerManager.listContainers(context)
-                                    .getOrDefault(emptyList()).map { it.name }
-                            }
-                        }
-                    } else {
-                        containerNameOrder = emptyList()
-                    }
-                },
-                onContainerReorder = { from, to ->
-                    val mutable = containerNameOrder.toMutableList()
-                    if (from in mutable.indices && to in mutable.indices) {
-                        val item = mutable.removeAt(from)
-                        mutable.add(to, item)
-                        containerNameOrder = mutable
-                    }
                 },
                 onNavigate = { address ->
                     openAddressTracked(address)
                     scope.launch { drawerState.close() }
-                },
-                onOpenAddress = { url ->
-                    openAddressTracked(url)
-                    scope.launch { drawerState.close() }
-                },
-                onAddSaf = {
-                    safFolderLauncher.launch(
-                        Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
-                            .setPackage("com.android.documentsui")
-                    )
                 },
                 onSettingsClick = {
                     drawerSortMode = false
@@ -2332,8 +2209,6 @@ fun FileManagerApp(
                     scope.launch { drawerState.snapTo(DrawerValue.Closed) }
                     context.startActivity(Intent(context, SettingsActivity::class.java))
                 },
-                onContainersChanged = { containerRefreshKey++ },
-                onKillTabs = { closeTabsForContainer(it) },
             )
         }
     ) {
@@ -2489,7 +2364,7 @@ fun FileManagerApp(
                             activeRenderer = activeRenderer,
                             pageContents = pageContents,
                             pending = pendingOf(currentTab().id),
-                            pendingSpinner = pendingSpinner,
+                            opening = navigationOpening,
                             darkTheme = darkTheme,
                             contextFor = contextFor,
                             onCancel = {
@@ -2570,7 +2445,7 @@ fun FileManagerApp(
                             activeRenderer = activeRenderer,
                             pageContents = pageContents,
                             pending = pendingOf(tab.id),
-                            pendingSpinner = pendingSpinner,
+                            opening = navigationOpening,
                             darkTheme = darkTheme,
                             contextFor = contextFor,
                             onCancel = {
@@ -2631,11 +2506,6 @@ fun FileManagerApp(
         },
     )
 
-    ContainerErrorOverlay(
-        reason = containerError,
-        onDismiss = { containerError = null },
-    )
-
     SessionManagerOverlay(
         visible = showSessionManager,
         tabs = tabs.toList(),
@@ -2664,6 +2534,7 @@ fun FileManagerApp(
     )
 
     TerminalSheetOverlay(
+        terminals = world.terminals,
         visible = showTerminalSheet,
         dragPx = terminalSheetDragPx,
         topInsetPx = topBarBounds?.height ?: 0f,

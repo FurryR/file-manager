@@ -1,39 +1,24 @@
 package io.furryr.file
 
+import io.furryr.file.addon.api.RendererBase
+import io.furryr.file.addon.api.Factory
+import io.furryr.file.addon.api.FactoryCatalog
+
 import io.furryr.file.core.ContentTypes
 import io.furryr.file.core.FileWorld
 import io.furryr.file.core.MimeType
-import io.furryr.file.core.OpenOption
 import io.furryr.file.core.Path
 import io.furryr.file.core.VFile
 import io.furryr.file.core.VFolder
 import io.furryr.file.core.VNode
-import io.furryr.file.render.FolderPageState
-import io.furryr.file.render.FolderRenderer
+import io.furryr.file.addon.api.FolderPages
 import io.furryr.file.render.GenericRenderer
 import io.furryr.file.render.ErrorRenderer
 import io.furryr.file.render.HomeRenderer
-import io.furryr.file.render.RendererBase
 import io.furryr.file.isHomePath
-import io.furryr.file.provider.remote.AlistDirectoryPasswordRequired
-import io.furryr.file.ui.components.askAlistDirectoryPassword
 import java.util.Collections
 import kotlin.coroutines.cancellation.CancellationException
 
-/** What an open method produces. */
-typealias Renderer = RendererBase<*>
-
-/**
- * One open method. It owns the name and icon the chooser shows and builds the
- * page for a file; it is the only place a format knows how it is displayed.
- */
-interface Factory {
-    /** Icon and localized name the generic loader shows for this method. */
-    val option: OpenOption
-
-    /** Build the page for [file]. A failure is shown as an error page. */
-    suspend fun create(file: VFile): Result<Renderer>
-}
 
 /**
  * The open-with table: MIME → registered [Factory] candidates.
@@ -42,14 +27,17 @@ interface Factory {
  * core and are consulted first; this table only chooses a renderer for a file
  * that is not a folder view. A caller's MIME hint wins over [VFile.stat];
  * neither reads the body. A MIME resolves to its highest-priority factory, and
- * a later registration wins a tie, so a plugin or a built-in can replace an
+ * a later registration wins a tie, so a addon or a built-in can replace an
  * earlier entry without a separate rule list.
  *
  * A folder is not a format: it always becomes the one directory renderer. A
  * file whose MIME has no entry goes to the fallback factory, and a factory that
  * fails becomes an error page; only an unclaimed format opens [GenericRenderer].
  */
-class Opener(private val files: FileWorld) {
+class Opener(
+    private val files: FileWorld,
+    private val addonFactories: Boolean = false,
+) : io.furryr.file.addon.api.RendererRouter {
     private data class Entry(
         val factory: Factory,
         val priority: Int,
@@ -66,6 +54,16 @@ class Opener(private val files: FileWorld) {
     private val chooserOnly = mutableListOf<Factory>()
     private var nextOrder = 0
     private var fallback: Factory? = null
+
+    init {
+        if (addonFactories) {
+            for (binding in FactoryCatalog.snapshot()) {
+                val factory = binding.bind(files)
+                if (binding.chooserOnly) registerChooserOnly(factory)
+                else binding.mime?.let { register(it, factory, binding.priority) }
+            }
+        }
+    }
 
     /** Read-only view of the table: each MIME's winning factory. */
     val factories: Map<MimeType, Factory>
@@ -85,7 +83,7 @@ class Opener(private val files: FileWorld) {
      * can offer. Chooser-only methods (the archive view) are therefore visible
      * for an APK without making APK auto-open as an archive.
      */
-    val options: List<Factory>
+    override val options: List<Factory>
         get() = synchronized(this) {
             val registered = byMime.values
                 .flatten()
@@ -126,9 +124,10 @@ class Opener(private val files: FileWorld) {
      * The renderer for a resolved node. Home is not a node and is built by
      * the shell directly.
      */
-    suspend fun route(node: VNode, mimeHint: MimeType? = null): Renderer = when (node) {
+    override suspend fun route(node: VNode, mimeHint: MimeType?): RendererBase<*> = when (node) {
         is VFile -> routeFile(node, mimeHint)
-        is VFolder -> FolderRenderer(files.vfs, initialState = FolderPageState(node))
+        is VFolder -> requireNotNull(FolderPages.create) { "folder renderer is not installed" }
+            .invoke(files.vfs, node)
         else -> error("unsupported node: ${node.path}")
     }
 
@@ -138,22 +137,7 @@ class Opener(private val files: FileWorld) {
      * password; the answer is remembered for this process only, so the retry
      * reaches the file without it ever being written to the connection record.
      */
-    suspend fun routeWithPassword(
-        node: VFile,
-        mimeHint: MimeType? = null,
-        capture: (suspend (AlistDirectoryPasswordRequired) -> String?)?,
-    ): Renderer {
-        val first = routeFile(node, mimeHint)
-        val failure = (first as? ErrorRenderer)?.shownFailure
-        if (failure is AlistDirectoryPasswordRequired) {
-            if (askAlistDirectoryPassword(failure, capture) != null) {
-                return routeFile(node, mimeHint)
-            }
-        }
-        return first
-    }
-
-    private suspend fun routeFile(file: VFile, mimeHint: MimeType?): Renderer {
+    private suspend fun routeFile(file: VFile, mimeHint: MimeType?): RendererBase<*> {
         // Resolve MIME once. The caller's facts win; otherwise the file answers
         // from metadata and its name. Neither path reads the body.
         val mime = try {
@@ -171,7 +155,8 @@ class Opener(private val files: FileWorld) {
         // folder step, so an archive is registered once, not in this table.
         files.proxies.forMime(mime)?.let { proxy ->
             return try {
-                FolderRenderer(files.vfs, initialState = FolderPageState(proxy.open(file).getOrThrow()))
+                requireNotNull(FolderPages.create) { "folder renderer is not installed" }
+                    .invoke(files.vfs, proxy.open(file).getOrThrow())
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Throwable) {
@@ -199,17 +184,17 @@ class Opener(private val files: FileWorld) {
         }
     }
 
-    private fun generic(file: VFile, error: String?): Renderer = GenericRenderer(
+    private fun generic(file: VFile, error: String?): RendererBase<*> = GenericRenderer(
         file = file,
         options = options,
         error = error,
     )
 
     /** The registered archive view, used without routing the file as a folder. */
-    suspend fun archive(file: VFile): Result<VFolder> =
+    override suspend fun archive(file: VFile): Result<VFolder> =
         files.proxies.forMime("application/zip")?.open(file)
             ?: Result.failure(IllegalStateException("No archive view registered"))
 
     /** The open-with chooser for [file], even when a MIME factory claims it. */
-    fun chooser(file: VFile): Renderer = generic(file, null)
+    override fun chooser(file: VFile): RendererBase<*> = generic(file, null)
 }

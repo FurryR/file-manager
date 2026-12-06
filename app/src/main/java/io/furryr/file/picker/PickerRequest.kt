@@ -43,7 +43,14 @@ data class PickerRequest(
             val type = intent.type?.trim()?.takeIf { it.isNotEmpty() } ?: "*/*"
             @Suppress("DEPRECATION")
             val extraTypes = intent.getStringArrayExtra(Intent.EXTRA_MIME_TYPES)
-            val mimeTypes = (listOf(type) + extraTypes.orEmpty())
+            // OpenDocument uses */* as the base type and carries its actual
+            // filters in EXTRA_MIME_TYPES; the base must not erase those filters.
+            val requestedTypes = if (type == "*/*" && !extraTypes.isNullOrEmpty()) {
+                extraTypes.asList()
+            } else {
+                listOf(type) + extraTypes.orEmpty()
+            }
+            val mimeTypes = requestedTypes
                 .map { it.trim() }
                 .filter { it.isNotEmpty() }
                 .distinct()

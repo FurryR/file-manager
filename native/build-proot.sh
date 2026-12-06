@@ -150,8 +150,9 @@ for abi in "${ABIS[@]}"; do
 
   BUILD_DIR="$WORK_ROOT/build-$abi"
   OBJ_DIR="$BUILD_DIR/obj"
-  JNI_DIR="$ROOT_DIR/app/src/main/jniLibs/$abi"
-  mkdir -p "$BUILD_DIR" "$OBJ_DIR" "$JNI_DIR"
+  # The container plugin owns proot; its staging task reads this directory.
+  OWNER_DIR="$ROOT_DIR/native/build/owners/container/$abi"
+  mkdir -p "$BUILD_DIR" "$OBJ_DIR" "$OWNER_DIR"
   echo "==> Building proot for $abi ($CC_TRIPLE)"
 
   (
@@ -301,12 +302,12 @@ EOF
 
     echo "==> Stripping and installing ($abi)"
     "$STRIP" "$OUT_BIN"
-    cp "$OUT_BIN" "$JNI_DIR/libproot.so"
+    cp "$OUT_BIN" "$OWNER_DIR/libproot.so"
   )
 
-  echo "==> Done: $JNI_DIR/libproot.so"
-  file "$JNI_DIR/libproot.so"
-  ls -lh "$JNI_DIR/libproot.so"
+  echo "==> Done: $OWNER_DIR/libproot.so"
+  file "$OWNER_DIR/libproot.so"
+  ls -lh "$OWNER_DIR/libproot.so"
 done
 
 mkdir -p "$ROOT_DIR/app/src/main/assets/native-licenses"

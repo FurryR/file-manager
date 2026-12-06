@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="addon_name">APK 应用包</string>
+    <string name="addon_description">查看 APK 详情、安装应用包，以及浏览或导出已安装的应用。</string>
+    <string name="apk_info">应用安装包</string>
+    <string name="apk_cannot_launch">此应用没有可启动的界面</string>
+    <string name="apk_exported">已导出 APK</string>
+    <string name="apk_first_install">首次安装</string>
+    <string name="apk_invalid">无法读取此 APK</string>
+    <string name="apk_last_update">最后更新</string>
+    <string name="apk_package_name">包名</string>
+    <string name="apk_size">安装包大小</string>
+    <string name="installed_apps">已安装的应用</string>
+    <string name="installed_apps_desc">查看、启动和提取已安装的应用</string>
+    <string name="installed_apps_count">%1$d 个应用</string>
+    <string name="installed_apps_search">搜索应用</string>
+    <string name="installed_apps_sort">排序方式</string>
+    <string name="installed_apps_system">系统</string>
+    <string name="installed_apps_user">用户</string>
+    <string name="name_label">名称</string>
+    <string name="ok">确定</string>
+    <string name="warning">警告</string>
+    <string name="apk_version_code">版本号</string>
+    <string name="apk_target_sdk">目标 SDK</string>
+    <string name="apk_min_sdk">最低 SDK</string>
+    <string name="apk_internal_dir">内部目录</string>
+    <string name="apk_external_dir">外部目录</string>
+    <string name="apk_path">应用路径</string>
+    <string name="apk_actions">操作</string>
+    <string name="apk_launch">启动</string>
+    <string name="apk_details">详情</string>
+    <string name="apk_uninstall">卸载</string>
+    <string name="apk_extract">提取</string>
+    <string name="apk_browse">浏览</string>
+    <string name="apk_install">安装</string>
+    <string name="open_with_title">打开方式</string>
+</resources>

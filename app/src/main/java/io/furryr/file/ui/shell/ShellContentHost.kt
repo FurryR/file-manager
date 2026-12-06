@@ -2,31 +2,24 @@ package io.furryr.file.ui.shell
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
-import androidx.compose.ui.Alignment
+import androidx.compose.runtime.key
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.stringResource
-import io.furryr.file.R
 import io.furryr.file.model.FileTab
-import io.furryr.file.render.RendererBase
-import io.furryr.file.render.RendererContent
-import io.furryr.file.shell.ShellModal
+import io.furryr.file.addon.api.RendererBase
+import io.furryr.file.addon.api.RendererContent
+import io.furryr.file.ui.components.OpeningOverlay
 import io.furryr.file.shell.ShellRendererContext
 
 /**
- * The one tab content slot: the pending renderer loads behind the committed
- * page, the live renderer draws its own document, and the 300 ms cover blocks
- * input until the pending renderer commits.
+ * The pending renderer enters while the committed page stays visible. Address
+ * resolution and pending preparation share the same delayed opening cover,
+ * including the interval before routing has produced a renderer.
  */
 @Composable
 internal fun ShellContentHost(
@@ -34,16 +27,15 @@ internal fun ShellContentHost(
     activeRenderer: RendererBase<*>?,
     pageContents: Map<String, RendererContent>,
     pending: FileTab?,
-    pendingSpinner: Boolean,
+    opening: Boolean,
     darkTheme: Boolean,
     contextFor: (String, String?) -> ShellRendererContext,
     onCancel: () -> Unit,
 ) {
     val context = LocalContext.current
     Box(Modifier.fillMaxSize()) {
-        // Pending renderer: composed behind the committed page at
-        // zero alpha so it can load its own resources while the
-        // old view stays visible and interactive.
+        // Prepare the pending renderer without drawing it; the committed page
+        // stays visible until the new renderer supplies its content.
         val pendingRenderer = pending?.currentPage?.renderer
         if (pending != null && pendingRenderer != null) {
             val pendingHost = contextFor(tab.id, pending.currentPage.id)
@@ -86,27 +78,8 @@ internal fun ShellContentHost(
                     .background(MaterialTheme.colorScheme.background),
             )
         }
-        if (pendingSpinner && pendingRenderer != null) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.32f))
-                    .pointerInput(Unit) {
-                        awaitPointerEventScope {
-                            while (true) {
-                                awaitPointerEvent().changes.forEach { it.consume() }
-                            }
-                        }
-                    },
-                contentAlignment = Alignment.Center,
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    CircularProgressIndicator()
-                    TextButton(onClick = onCancel) {
-                        Text(stringResource(R.string.cancel))
-                    }
-                }
-            }
+        key(tab.id) {
+            OpeningOverlay(opening = opening, onCancel = onCancel)
         }
     }
 }

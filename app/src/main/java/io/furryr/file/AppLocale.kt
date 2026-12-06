@@ -18,13 +18,20 @@ object AppLocale {
 
     fun set(context: Context, language: String) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, language).apply()
+        wrap(context.applicationContext)
     }
 
     fun wrap(context: Context): Context {
         val language = current(context)
-        if (language == SYSTEM) return context
-        val configuration = Configuration(context.resources.configuration)
-        configuration.setLocale(Locale.forLanguageTag(language))
-        return context.createConfigurationContext(configuration)
+        val localized = if (language == SYSTEM) context else {
+            // Only override the locale so window configuration changes still propagate.
+            val configuration = Configuration()
+            configuration.setLocale(Locale.forLanguageTag(language))
+            context.createConfigurationContext(configuration)
+        }
+        if (AddonHost.isInstalled) {
+            AddonHost.runtime.updateConfiguration(localized.resources.configuration)
+        }
+        return localized
     }
 }

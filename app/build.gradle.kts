@@ -1,16 +1,5 @@
-import com.android.build.api.instrumentation.AsmClassVisitorFactory
-import com.android.build.api.instrumentation.ClassContext
-import com.android.build.api.instrumentation.ClassData
-import com.android.build.api.instrumentation.FramesComputationMode
-import com.android.build.api.instrumentation.InstrumentationParameters
-import com.android.build.api.instrumentation.InstrumentationScope
-import com.android.build.api.variant.ApplicationAndroidComponentsExtension
 import org.gradle.api.tasks.Exec
 import org.gradle.api.tasks.PathSensitivity
-import org.objectweb.asm.ClassVisitor
-import org.objectweb.asm.MethodVisitor
-import org.objectweb.asm.Opcodes
-import org.objectweb.asm.Type
 
 plugins {
     id("com.android.application")
@@ -147,6 +136,13 @@ android {
     packaging {
         jniLibs.useLegacyPackaging = true
         jniLibs.excludes.add("**/libtermux.so")
+        // Plugin payloads belong to their plugin APKs; a stale checkout must
+        // never smuggle another owner's binary into the host APK.
+        listOf(
+            "libfiledaemon", "librun0", "libhere", "libagent",
+            "libpulsehost", "libwayland_compositor", "libeglshim", "libproot",
+            "libadblock",
+        ).forEach { jniLibs.excludes.add("**/$it.so") }
         // .proto sources are compile-time inputs only: the lite generated
         // classes never read them. They reach Java resources through the
         // protobuf plugin and the protobuf-javalite artifact's well-known
@@ -158,11 +154,6 @@ android {
         resources.excludes.add("**/*.proto.bin")
     }
 
-    androidResources {
-        // DevTools ships precompressed Brotli streams (`*.br`). Deflating an
-        // already-compressed asset only burns packaging time.
-        noCompress += "br"
-    }
 
     lint {
         // targetSdk 28 is intentional: the app needs unrestricted storage and
@@ -225,7 +216,7 @@ fun registerNativeBuild(name: String, abis: List<String>, descriptionText: Strin
             nativeDir.file("patches/proot/LICENSE"),
             nativeDir.file("build-pulse.sh"),
             nativeDir.file("sepolicy/shim.c"),
-            rootProject.layout.projectDirectory.file("proto/src/main/proto/file_daemon.proto"),
+            rootProject.layout.projectDirectory.file("addons/daemon/api/proto/src/main/proto/file_daemon.proto"),
         ).withPathSensitivity(PathSensitivity.RELATIVE)
         inputs.dir(nativeDir.dir("src"))
         inputs.dir(nativeDir.dir("wayland/src"))
@@ -237,8 +228,9 @@ fun registerNativeBuild(name: String, abis: List<String>, descriptionText: Strin
         inputs.dir(nativeDir.dir("patches"))
         inputs.dir(nativeDir.dir("pulse"))
 
-        outputs.dir(assetsDir.dir("xkb"))
+        outputs.dir(rootProject.layout.projectDirectory.dir("native/build/owners/wayland/xkb"))
         outputs.dir(jniRoot)
+        outputs.dir(rootProject.layout.projectDirectory.dir("native/build/owners"))
         outputs.files(
             assetsDir.file("native-licenses/LICENSE-libsepol"),
             assetsDir.file("native-licenses/LICENSE-PulseAudio"),
@@ -309,333 +301,66 @@ tasks.configureEach {
     }
 }
 
-// ── Chrome DevTools frontend assets ──────────────────────────────────
-// tools/devtools pins the official frontend build; its output is generated
-// into src/main/assets/devtools so the runtime bridge can serve it offline.
-val skipDevToolsBuild = flag("skipDevToolsBuild")
-val devToolsDir = rootProject.layout.projectDirectory.dir("tools/devtools")
-val appResDir = rootProject.layout.projectDirectory.dir("app/src/main/res")
-
-val installDevTools = tasks.register<Exec>("installDevTools") {
+// ── Addon staging ────────────────────────────────────────────────────
+// Addons ship as signed APKs under assets/addons plus a generated index.
+// Every `:addons:*` module is an addon: list it here and it ships with the
+// host, so the index never drifts from the modules that exist.
+val builtinAddons = listOf("agent", "apk", "archive", "browser", "container", "daemon", "editor", "folder", "ftp-server", "hub", "local", "pulse", "remote", "saf", "terminal", "utility", "wayland")
+val addonAssetsDir = layout.buildDirectory.dir("generated/addon-assets")
+val addonPayloadDir = layout.buildDirectory.dir("generated/addon-assets/addons")
+val stageAddons = tasks.register<Sync>("stageAddons") {
     group = "build"
-    description = "Installs the pinned Chrome DevTools frontend npm package."
-    workingDir = devToolsDir.asFile
-    commandLine("npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund")
-
-    inputs.file(devToolsDir.file("package.json"))
-    inputs.file(devToolsDir.file("package-lock.json"))
-    outputs.dir(devToolsDir.dir("node_modules"))
-}
-
-val syncDevTools = tasks.register<Exec>("syncDevTools") {
-    group = "build"
-    description = "Copies the pinned Chrome DevTools frontend into app assets."
-    dependsOn(installDevTools)
-    workingDir = devToolsDir.asFile
-    commandLine("npm", "run", "sync")
-
-    inputs.files(
-        devToolsDir.file("package.json"),
-        devToolsDir.file("package-lock.json"),
-        devToolsDir.file("scripts/sync.mjs"),
-    )
-    // The sync stages one DevTools locale per app translation, so a new
-    // values-* folder must invalidate this task even though no input file
-    // under tools/devtools changed.
-    inputs.property(
-        "appLocaleDirs",
-        providers.provider {
-            appResDir.asFile.listFiles().orEmpty()
-                .map { it.name }
-                .filter { it.startsWith("values-") }
-                .sorted()
-                .joinToString(",")
-        },
-    )
-    outputs.dir(assetsDir.dir("devtools"))
-}
-
-if (!skipDevToolsBuild) {
-    tasks.named("preBuild").configure { dependsOn(syncDevTools) }
-}
-
-androidComponents {
-    onVariants(selector().all()) { variant ->
-        variant.instrumentation.transformClassesWith(
-            JniStripClassVisitorFactory::class.java,
-            InstrumentationScope.ALL
-        ) {}
-        variant.instrumentation.setAsmFramesComputationMode(
-            FramesComputationMode.COMPUTE_FRAMES_FOR_INSTRUMENTED_METHODS
-        )
+    description = "Stages addon payload APKs and the generated addon index."
+    builtinAddons.forEach { dependsOn(":addons:$it:packageAddon") }
+    into(addonPayloadDir)
+    builtinAddons.forEach { name ->
+        from(rootProject.layout.projectDirectory.dir("addons/$name/build/outputs/addon")) {
+            include("addon.apk")
+            rename { "io.furryr.addon.$name.apk" }
+        }
+    }
+    doLast {
+        val names = addonPayloadDir.get().asFile.listFiles().orEmpty()
+            .filter { it.extension == "apk" }
+            .map { it.name }
+            .sorted()
+        addonPayloadDir.get().asFile.resolve("index.json")
+            .writeText(names.joinToString(prefix = "[", postfix = "]", separator = ",") { "\"$it\"" })
     }
 }
+
+android {
+    sourceSets["main"].assets.srcDir(addonAssetsDir)
+}
+
+tasks.named("preBuild").configure { dependsOn(stageAddons) }
+
 
 dependencies {
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.0.4")
-    implementation("io.github.Rosemoe.sora-editor:editor:0.23.5")
-    implementation("io.github.Rosemoe.sora-editor:language-textmate:0.23.5") {
-        // Annotation-only at runtime. Its EPL-2.0 POM has no GPL secondary
-        // license, and shipping it would make the release classpath
-        // GPL-incompatible even though nothing needs it after compilation.
-        exclude(group = "org.eclipse.jdt", module = "org.eclipse.jdt.annotation")
-    }
-    implementation(project(":agent"))
-    implementation(project(":container"))
+    implementation(project(":addon-api"))
+    implementation(project(":proto"))
+    implementation(project(":uds"))
+    implementation(project(":apk-format"))
+    implementation(project(":addon-runtime"))
     implementation(project(":core"))
-    implementation(project(":daemon"))
-    implementation(project(":hub"))
-    implementation(project(":proxy"))
-    implementation(project(":provider"))
-    implementation(project(":pulse"))
-    implementation(project(":wayland"))
     implementation(platform("androidx.compose:compose-bom:2024.10.00"))
     implementation("androidx.activity:activity-compose:1.9.3")
+    implementation("androidx.compose.foundation:foundation")
+    implementation("androidx.compose.runtime:runtime")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-core")
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-tooling-preview")
+    implementation("androidx.core:core-ktx:1.13.1")
+    implementation("androidx.documentfile:documentfile:1.0.1")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.6")
-    // Document-start userscript injection; DOCUMENT_START_SCRIPT exists since
-    // 1.9, so this stays on the version that matches the app's compileSdk.
-    implementation("androidx.webkit:webkit:1.12.1")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.6")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+    implementation("commons-net:commons-net:3.13.0")
+    implementation("com.github.mwiede:jsch:2.28.5")
     implementation("dev.rikka.shizuku:api:13.1.5")
     implementation("dev.rikka.shizuku:provider:13.1.5")
     implementation("org.lsposed.hiddenapibypass:hiddenapibypass:6.1")
-    implementation("com.termux.termux-app:terminal-view:0.118.0")
     debugImplementation("androidx.compose.ui:ui-tooling")
-}
-
-// ── ASM Bytecode Instrumentation ─────────────────────────────────────
-// Strips JNI native methods from com.termux.terminal.JNI and redirects
-// calls to io.furryr.file.util.ProcessHelper (daemon-backed). Also drops
-// Termux's "[Process completed …]" screen append in the session handler:
-// the app owns tab/connection state, so the banner must not overwrite the
-// last transcript line on an SSH disconnect.
-
-abstract class JniStripClassVisitorFactory :
-    AsmClassVisitorFactory<InstrumentationParameters.None> {
-
-    override fun createClassVisitor(
-        classContext: ClassContext,
-        nextClassVisitor: ClassVisitor
-    ): ClassVisitor = when (classContext.currentClassData.className) {
-        "com.termux.terminal.TerminalSession\$MainThreadHandler" ->
-            TerminalExitBannerVisitor(nextClassVisitor)
-        "com.termux.view.textselection.TextSelectionCursorController\$1" ->
-            TextSelectionActionModeVisitor(nextClassVisitor)
-        "com.termux.terminal.TerminalSession\$1",
-        "com.termux.terminal.TerminalSession\$2" ->
-            TerminalStreamFactoryVisitor(nextClassVisitor)
-        else -> JniClassVisitor(nextClassVisitor)
-    }
-
-    override fun isInstrumentable(classData: ClassData): Boolean =
-        classData.className == "com.termux.terminal.JNI" ||
-            classData.className == "com.termux.terminal.TerminalSession\$MainThreadHandler" ||
-            classData.className == "com.termux.terminal.TerminalSession\$1" ||
-            classData.className == "com.termux.terminal.TerminalSession\$2" ||
-            classData.className == "com.termux.view.textselection.TextSelectionCursorController\$1"
-}
-
-/**
- * Replaces Termux's selection ActionMode menu (Copy/Paste/More) with the
- * app's browser-style actions. The injected call runs right before the original
- * `onCreateActionMode` returns true, after the library has built its menu;
- * `populate` clears it and adds the localized items. The same hook runs before
- * `onPrepareActionMode` returns, which Termux invalidates on every selection
- * change, so content-dependent rows (Open link) follow the current selection.
- */
-class TextSelectionActionModeVisitor(next: ClassVisitor) : ClassVisitor(Opcodes.ASM9, next) {
-
-    override fun visitMethod(
-        access: Int, name: String, descriptor: String,
-        signature: String?, exceptions: Array<String>?
-    ): MethodVisitor? {
-        val mv = super.visitMethod(access, name, descriptor, signature, exceptions)
-        val hook = when (name) {
-            "onCreateActionMode" -> "populate"
-            "onPrepareActionMode" -> "refresh"
-            else -> return mv
-        }
-
-        return object : MethodVisitor(Opcodes.ASM9, mv) {
-            override fun visitInsn(opcode: Int) {
-                if (opcode == Opcodes.IRETURN) {
-                    visitVarInsn(Opcodes.ALOAD, 0)
-                    visitFieldInsn(
-                        Opcodes.GETFIELD,
-                        "com/termux/view/textselection/TextSelectionCursorController\$1",
-                        "this\$0",
-                        "Lcom/termux/view/textselection/TextSelectionCursorController;",
-                    )
-                    visitMethodInsn(
-                        Opcodes.INVOKESTATIC,
-                        "com/termux/view/textselection/TextSelectionCursorController",
-                        "access\$000",
-                        "(Lcom/termux/view/textselection/TextSelectionCursorController;)Lcom/termux/view/TerminalView;",
-                        false,
-                    )
-                    visitVarInsn(Opcodes.ALOAD, 2)
-                    visitMethodInsn(
-                        Opcodes.INVOKESTATIC,
-                        "io/furryr/file/terminal/TerminalSelectionMenu",
-                        hook,
-                        "(Lcom/termux/view/TerminalView;Landroid/view/Menu;)V",
-                        false,
-                    )
-                }
-                super.visitInsn(opcode)
-            }
-        }
-    }
-}
-
-/**
- * Removes the `mEmulator.append(banner)` call from the process-exited handler.
- * The banner bytes, the emulator and the length are on the stack before the
- * call; discarding all three leaves `notifyScreenUpdate` and
- * `onSessionFinished` untouched, so the tab still closes/overlays correctly
- * while the previous transcript stays intact.
- */
-class TerminalExitBannerVisitor(next: ClassVisitor) : ClassVisitor(Opcodes.ASM9, next) {
-
-    override fun visitMethod(
-        access: Int, name: String, descriptor: String,
-        signature: String?, exceptions: Array<String>?
-    ): MethodVisitor? {
-        val mv = super.visitMethod(access, name, descriptor, signature, exceptions)
-        if (name != "handleMessage") return mv
-
-        return object : MethodVisitor(Opcodes.ASM9, mv) {
-            private var lastWasArrayLength = false
-
-            override fun visitInsn(opcode: Int) {
-                lastWasArrayLength = opcode == Opcodes.ARRAYLENGTH
-                super.visitInsn(opcode)
-            }
-
-            override fun visitMethodInsn(
-                opcode: Int, owner: String, name: String,
-                descriptor: String, isInterface: Boolean
-            ) {
-                // The banner append is the one whose byte count comes from
-                // `messageBytes.length`; the normal output append passes the
-                // receive-buffer length local. Only drop the former.
-                if (owner == "com/termux/terminal/TerminalEmulator" &&
-                    name == "append" && descriptor == "([BI)V" && lastWasArrayLength
-                ) {
-                    visitInsn(Opcodes.POP) // byte count
-                    visitInsn(Opcodes.POP) // banner bytes
-                    visitInsn(Opcodes.POP) // emulator reference
-                    lastWasArrayLength = false
-                    return
-                }
-                lastWasArrayLength = false
-                super.visitMethodInsn(opcode, owner, name, descriptor, isInterface)
-            }
-        }
-    }
-}
-
-/**
- * Replaces the `new FileInputStream(fd)` / `new FileOutputStream(fd)` in
- * TerminalSession's reader/writer threads with [TerminalBridge] stream
- * adapters. The descriptor only carries the terminal-process token, so the
- * session never touches an OS fd for I/O.
- */
-class TerminalStreamFactoryVisitor(next: ClassVisitor) : ClassVisitor(Opcodes.ASM9, next) {
-
-    override fun visitMethod(
-        access: Int, name: String, descriptor: String,
-        signature: String?, exceptions: Array<String>?
-    ): MethodVisitor? {
-        val mv = super.visitMethod(access, name, descriptor, signature, exceptions)
-        if (name != "run") return mv
-
-        return object : MethodVisitor(Opcodes.ASM9, mv) {
-            private var skipNew: String? = null
-            private var skipDup = false
-
-            override fun visitTypeInsn(opcode: Int, type: String) {
-                if (opcode == Opcodes.NEW &&
-                    (type == "java/io/FileInputStream" || type == "java/io/FileOutputStream")
-                ) {
-                    skipNew = type
-                    skipDup = true
-                    return
-                }
-                super.visitTypeInsn(opcode, type)
-            }
-
-            override fun visitInsn(opcode: Int) {
-                if (skipDup && opcode == Opcodes.DUP) {
-                    skipDup = false
-                    return
-                }
-                super.visitInsn(opcode)
-            }
-
-            override fun visitMethodInsn(
-                opcode: Int, owner: String, name: String,
-                descriptor: String, isInterface: Boolean
-            ) {
-                val skipped = skipNew
-                if (opcode == Opcodes.INVOKESPECIAL &&
-                    (owner == "java/io/FileInputStream" || owner == "java/io/FileOutputStream") &&
-                    name == "<init>" && descriptor == "(Ljava/io/FileDescriptor;)V"
-                ) {
-                    skipNew = null
-                    skipDup = false
-                    val adapter = if (owner == "java/io/FileInputStream") "inputStream" else "outputStream"
-                    mv.visitMethodInsn(
-                        Opcodes.INVOKESTATIC,
-                        "io/furryr/file/terminal/TerminalBridge",
-                        adapter,
-                        "(Ljava/io/FileDescriptor;)Ljava/io/${if (owner == "java/io/FileInputStream") "FileInputStream" else "FileOutputStream"};",
-                        false,
-                    )
-                    return
-                }
-                if (skipped != null) skipNew = null
-                super.visitMethodInsn(opcode, owner, name, descriptor, isInterface)
-            }
-        }
-    }
-}
-
-class JniClassVisitor(next: ClassVisitor) : ClassVisitor(Opcodes.ASM9, next) {
-
-    override fun visitMethod(
-        access: Int, name: String, descriptor: String,
-        signature: String?, exceptions: Array<String>?
-    ): MethodVisitor? {
-        if (name == "<clinit>") return null
-        if (access and Opcodes.ACC_NATIVE == 0) {
-            return super.visitMethod(access, name, descriptor, signature, exceptions)
-        }
-
-        val newAccess = access and Opcodes.ACC_NATIVE.inv()
-        val mv = super.visitMethod(newAccess, name, descriptor, signature, exceptions)
-        mv.visitCode()
-
-        val argTypes = Type.getArgumentTypes(descriptor)
-        var idx = 0
-        for (t in argTypes) {
-            mv.visitVarInsn(t.getOpcode(Opcodes.ILOAD), idx)
-            idx += t.size
-        }
-        mv.visitMethodInsn(
-            Opcodes.INVOKESTATIC,
-            "io/furryr/file/terminal/TerminalBridge",
-            name,
-            descriptor,
-            false
-        )
-        mv.visitInsn(Type.getReturnType(descriptor).getOpcode(Opcodes.IRETURN))
-        mv.visitMaxs(0, 0)
-        mv.visitEnd()
-        return null
-    }
 }

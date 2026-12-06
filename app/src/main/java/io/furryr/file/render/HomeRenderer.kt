@@ -1,5 +1,10 @@
 package io.furryr.file.render
 
+import io.furryr.file.addon.api.PageSession
+import io.furryr.file.addon.api.RendererBase
+import io.furryr.file.addon.api.RendererContext
+import io.furryr.file.addon.api.SessionView
+
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -53,7 +58,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.furryr.file.R
-import io.furryr.file.model.PageIcon
+import io.furryr.file.addon.api.PageIcon
 import io.furryr.file.home.Bookmarks
 import io.furryr.file.home.HomeEntry
 import io.furryr.file.home.HomeEntryKind

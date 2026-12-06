@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="editor_save">儲存</string>
+    <string name="editor_save_as">另存新檔</string>
+    <string name="editor_saved">檔案已儲存</string>
+    <string name="editor_file">檔案</string>
+    <string name="editor_file_type">檔案類型</string>
+    <string name="editor_language_plain_text">純文字</string>
+    <string name="editor_undo">復原</string>
+    <string name="editor_redo">重做</string>
+    <string name="editor_search">搜尋與取代</string>
+    <string name="editor_find">尋找</string>
+    <string name="editor_replace">取代</string>
+    <string name="editor_replace_all">全部取代</string>
+    <string name="editor_unsaved">尚未儲存</string>
+    <string name="editor_unsaved_message">關閉前要儲存變更嗎？</string>
+    <string name="editor_leave">離開</string>
+    <string name="editor_discard">放棄變更</string>
+    <string name="editor_conflict">檔案已被其他程式修改</string>
+    <string name="editor_conflict_message">目前檔案與開啟時的版本不同。可以繼續編輯，或明確選擇以編輯器內容覆寫目前檔案。</string>
+    <string name="editor_overwrite">覆寫</string>
+    <string name="editor_error">編輯器錯誤</string>
+    <string name="editor_wrap">自動換行</string>
+    <string name="editor_goto">跳至行</string>
+    <string name="editor_complete">程式碼補全</string>
+    <string name="editor_diagnostics">診斷（%1$d）</string>
+    <string name="editor_no_diagnostics">目前沒有診斷資訊。</string>
+    <string name="editor_lsp_settings">語言伺服器</string>
+    <string name="editor_lsp_settings_desc">設定語言與工作區覆寫</string>
+    <string name="lsp_languages">語言</string>
+    <string name="lsp_overrides">覆寫項目</string>
+    <string name="lsp_add_language">新增語言</string>
+    <string name="lsp_add_override">新增覆寫項目</string>
+    <string name="lsp_empty_overrides">沒有位置覆寫項目</string>
+    <string name="lsp_language_id">語言 ID</string>
+    <string name="lsp_label">名稱</string>
+    <string name="lsp_extensions">副檔名</string>
+    <string name="lsp_exact_names">精確檔名</string>
+    <string name="lsp_markers">工作區標記</string>
+    <string name="lsp_command">指令</string>
+    <string name="lsp_args">參數（每行一個）</string>
+    <string name="lsp_language_ids">LSP 語言 ID（ext=id，每行一個）</string>
+    <string name="lsp_env">環境變數（KEY=VALUE，每行一個）</string>
+    <string name="lsp_initialization_options">初始化選項（JSON 物件）</string>
+    <string name="lsp_settings">設定（JSON 物件）</string>
+    <string name="lsp_invalid_json">JSON 物件無效</string>
+    <string name="lsp_workspace">工作區模式</string>
+    <string name="lsp_root_mode">根目錄模式</string>
+    <string name="lsp_prefix">VFS 前綴</string>
+    <string name="lsp_language">語言（選填）</string>
+    <string name="lsp_enabled">啟用</string>
+    <string name="lsp_inherit">繼承</string>
+    <string name="lsp_reset">重設</string>
+    <string name="editor_saving_wait">請等待目前的儲存完成。</string>
+    <string name="editor_read_only">唯讀</string>
+    <string name="settings_editor">編輯</string>
+    <string name="settings_editor_font">字型</string>
+    <string name="settings_editor_font_desc">預設使用等寬字型（TTF/OTF）</string>
+    <string name="settings_editor_font_size">預設字型大小</string>
+    <string name="settings_editor_font_size_desc">編輯器預設文字大小</string>
+    <string name="editor_completion_desc">輸入時提供補全項目</string>
+    <string name="open_with_editor">文字編輯</string>
+    <string name="addon_name">編輯器</string>
+    <string name="addon_description">編輯文字和原始碼檔案，支援語法醒目提示和語言伺服器。</string>
+    <string name="agent_provider_edit">編輯</string>
+</resources>

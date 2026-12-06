@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="addon_name">アーカイブ表示</string>
+    <string name="addon_description">入れ子のアーカイブを含む ZIP 内のファイルを閲覧できます。</string>
+</resources>

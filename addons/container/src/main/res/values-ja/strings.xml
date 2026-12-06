@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="container_settings_category">コンテナ</string>
+    <string name="container_settings_docker_url">Docker Hub アドレス</string>
+    <string name="container_settings_docker_url_desc">既定: https://registry-1.docker.io</string>
+    <string name="container_settings_docker_key">Docker Hub キー</string>
+    <string name="container_settings_docker_key_desc">Docker Hub レジストリ認証用の任意トークン</string>
+    <string name="container_settings_disable_selinux">SELinux 保護を無効にする</string>
+    <string name="container_settings_disable_selinux_desc">コンテナに推奨される SELinux 分離保護を無効にします</string>
+    <string name="addon_name">コンテナ</string>
+    <string name="addon_description">Linux コンテナの作成と実行、コンテナ内のファイル操作とターミナルの利用ができます。</string>
+    <string name="wizard_create">コンテナを作成</string>
+    <string name="wizard_pull_desc">Docker イメージ参照を入力してコンテナを作成します。</string>
+    <string name="wizard_name_label">コンテナ名</string>
+    <string name="wizard_image_label">Docker イメージ</string>
+    <string name="wizard_backend_label">コンテナバックエンド</string>
+    <string name="wizard_backend_chroot">chroot (root)</string>
+    <string name="wizard_backend_chroot_desc">root として実行します。root アクセスが必要です。</string>
+    <string name="wizard_backend_proot">proot (アプリユーザー)</string>
+    <string name="wizard_backend_proot_desc">root なしでアプリユーザーとして実行します。</string>
+    <string name="wizard_backend_no_root">root アクセスが検出されません。</string>
+    <string name="wizard_create_button">作成</string>
+    <string name="wizard_creating">作成中</string>
+    <string name="cancel">キャンセル</string>
+    <string name="confirm">確定</string>
+    <string name="drawer_group_container">コンテナ</string>
+    <string name="drawer_new_container">コンテナを作成</string>
+    <string name="container_state_running">実行中</string>
+    <string name="container_state_stopped">停止</string>
+    <string name="container_state_creating">作成中</string>
+    <string name="container_state_failed">失敗</string>
+    <string name="container_state_deleted">削除済み</string>
+    <string name="container_backend_chroot">chroot</string>
+    <string name="container_backend_proot">proot</string>
+</resources>

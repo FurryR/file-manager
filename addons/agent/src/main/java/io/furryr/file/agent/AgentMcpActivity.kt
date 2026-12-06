@@ -1,0 +1,273 @@
+package io.furryr.file.agent
+
+import android.os.Bundle
+import io.furryr.file.addon.AddonActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import io.furryr.addon.agent.R
+
+class AgentMcpActivity : AddonActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContent {
+            AgentTheme {
+                Surface(modifier = Modifier.fillMaxSize()) {
+                    McpPage(onBack = { finish() })
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun McpPage(onBack: () -> Unit) {
+    val context = LocalContext.current
+    var servers by remember { mutableStateOf(AgentSettings.mcpServers(context)) }
+    var workspace by remember { mutableStateOf(AgentSettings.workspaceMcpEnabled(context)) }
+    var editing by remember { mutableStateOf<AgentSettings.McpServer?>(null) }
+    var adding by remember { mutableStateOf(false) }
+
+    fun reload() {
+        servers = AgentSettings.mcpServers(context)
+        workspace = AgentSettings.workspaceMcpEnabled(context)
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text(stringResource(R.string.agent_mcp)) },
+                navigationIcon = { AgentBackButton(onBack) },
+                actions = {
+                    IconButton(onClick = { adding = true }) {
+                        Icon(
+                            Icons.Filled.Add,
+                            contentDescription = stringResource(R.string.agent_mcp_add),
+                        )
+                    }
+                },
+            )
+        },
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .verticalScroll(rememberScrollState()),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        stringResource(R.string.agent_mcp_workspace),
+                        style = MaterialTheme.typography.bodyLarge,
+                    )
+                    Text(
+                        stringResource(R.string.agent_mcp_workspace_desc),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(
+                    checked = workspace,
+                    onCheckedChange = {
+                        AgentSettings.setWorkspaceMcpEnabled(context, it)
+                        reload()
+                    },
+                )
+            }
+            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+            if (servers.isEmpty()) {
+                Text(
+                    stringResource(R.string.agent_mcp_empty),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(16.dp),
+                )
+            }
+            for (server in servers) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { editing = server }
+                        .padding(start = 8.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(start = 4.dp)) {
+                        Text(server.name, style = MaterialTheme.typography.bodyLarge)
+                        Text(
+                            server.url,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = server.enabled,
+                        onCheckedChange = {
+                            AgentSettings.setMcpServerEnabled(context, server.id, it)
+                            reload()
+                        },
+                    )
+                    TextButton(onClick = { editing = server }) {
+                        Text(stringResource(R.string.agent_mcp_edit))
+                    }
+                    TextButton(
+                        onClick = {
+                            AgentSettings.deleteMcpServer(context, server.id)
+                            reload()
+                        },
+                    ) {
+                        Text(stringResource(R.string.agent_mcp_delete))
+                    }
+                }
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+            }
+        }
+    }
+
+    val initial = if (adding) null else editing
+    if (adding || editing != null) {
+        McpDialog(
+            initial = initial,
+            onDismiss = {
+                adding = false
+                editing = null
+            },
+            onSave = { server ->
+                AgentSettings.saveMcpServer(context, server)
+                adding = false
+                editing = null
+                reload()
+            },
+        )
+    }
+}
+
+@Composable
+private fun McpDialog(
+    initial: AgentSettings.McpServer?,
+    onDismiss: () -> Unit,
+    onSave: (AgentSettings.McpServer) -> Unit,
+) {
+    var name by remember { mutableStateOf(initial?.name.orEmpty()) }
+    var url by remember { mutableStateOf(initial?.url.orEmpty()) }
+    var headers by remember {
+        mutableStateOf(initial?.headers?.entries?.joinToString("\n") { "${it.key}: ${it.value}" }.orEmpty())
+    }
+    var enabled by remember { mutableStateOf(initial?.enabled ?: true) }
+    val valid = name.isNotBlank() &&
+        (url.startsWith("http://") || url.startsWith("https://"))
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                stringResource(
+                    if (initial == null) R.string.agent_mcp_add else R.string.agent_mcp_edit,
+                ),
+            )
+        },
+        text = {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    singleLine = true,
+                    label = { Text(stringResource(R.string.agent_mcp_name)) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = url,
+                    onValueChange = { url = it },
+                    singleLine = true,
+                    label = { Text(stringResource(R.string.agent_mcp_url)) },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = headers,
+                    onValueChange = { headers = it },
+                    label = { Text(stringResource(R.string.agent_mcp_headers)) },
+                    supportingText = { Text(stringResource(R.string.agent_mcp_headers_hint)) },
+                    modifier = Modifier.fillMaxWidth(),
+                    minLines = 2,
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        stringResource(R.string.agent_mcp_enabled),
+                        modifier = Modifier.weight(1f),
+                    )
+                    Switch(checked = enabled, onCheckedChange = { enabled = it })
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = valid,
+                onClick = {
+                    val headerMap = headers.lineSequence()
+                        .map { it.trim() }
+                        .filter { it.isNotEmpty() }
+                        .mapNotNull { line ->
+                            val index = line.indexOf(':').takeIf { it > 0 }
+                                ?: line.indexOf('=').takeIf { it > 0 }
+                                ?: return@mapNotNull null
+                            line.substring(0, index).trim() to line.substring(index + 1).trim()
+                        }
+                        .toMap()
+                    onSave(
+                        AgentSettings.McpServer(
+                            id = initial?.id.orEmpty(),
+                            name = name.trim(),
+                            url = url.trim(),
+                            headers = headerMap,
+                            enabled = enabled,
+                        ),
+                    )
+                },
+            ) { Text(stringResource(R.string.confirm)) }
+        },
+    )
+}

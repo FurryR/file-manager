@@ -1,29 +1,34 @@
 package io.furryr.file
 
+import io.furryr.file.addon.api.Factory
+
 import io.furryr.file.core.FileWorld
-import io.furryr.file.core.OpenIcon
-import io.furryr.file.core.OpenOption
+import io.furryr.file.addon.api.PageIcon
+import io.furryr.file.addon.api.RendererBase
+import io.furryr.file.ui.icons.Icons
+import io.furryr.file.addon.api.FactoryMetadata
 import io.furryr.file.core.VFile
-import io.furryr.file.proxy.ArchiveProxy
-import io.furryr.file.render.FolderPageState
-import io.furryr.file.render.FolderRenderer
 
 /**
- * The archive opener: one generic-chooser method that asks [ArchiveProxy] for
- * the structural view and hands the resulting folder renderer back to the
- * opener. It is not part of [Opener]'s MIME routing and has no dependency on
- * the proxy registry's auto-open rules.
+ * The archive opener: one generic-chooser method that explicitly requests the
+ * world's ZIP-compatible view and hands the resulting folder renderer back to
+ * the opener. Unlike automatic MIME routing, this also lets the user browse
+ * an APK without changing its default renderer.
  */
 internal class ArchiveOpener(
     private val files: FileWorld,
-    private val archive: ArchiveProxy,
     label: String,
 ) : Factory {
-    override val option: OpenOption =
-        OpenOption(id = "archive", label = label, icon = OpenIcon.ARCHIVE)
+    override val option: FactoryMetadata =
+        FactoryMetadata(id = "archive", label = label, icon = PageIcon.Vector(Icons.Default.Archive))
 
-    override suspend fun create(file: VFile): Result<Renderer> =
-        archive.open(file).map { folder ->
-            FolderRenderer(files.vfs, initialState = FolderPageState(folder))
+    override suspend fun create(file: VFile): Result<RendererBase<*>> {
+        val archive = files.proxies.forMime("application/zip")
+            ?: return Result.failure(IllegalStateException("No archive view registered"))
+        return archive.open(file).map { folder ->
+            requireNotNull(io.furryr.file.addon.api.FolderPages.create) {
+                "folder renderer is not installed"
+            }.invoke(files.vfs, folder)
         }
+    }
 }

@@ -1,14 +1,17 @@
 package io.furryr.file.render
 
+import io.furryr.file.addon.api.RendererBase
+import io.furryr.file.addon.api.PageSession
+import io.furryr.file.addon.api.PageState
+import io.furryr.file.addon.api.RendererContext
+
 import androidx.compose.ui.res.stringResource
-import io.furryr.file.Factory
+import io.furryr.file.addon.api.Factory
 import io.furryr.file.R
-import io.furryr.file.Renderer
-import io.furryr.file.core.OpenIcon
-import io.furryr.file.core.OpenOption
+import io.furryr.file.addon.api.FactoryMetadata
 import io.furryr.file.core.VFile
 import io.furryr.file.core.model.FileEntry
-import io.furryr.file.model.PageIcon
+import io.furryr.file.addon.api.PageIcon
 import io.furryr.file.ui.icons.Icons
 import io.furryr.file.ui.shell.GenericLoaderDialog
 import io.furryr.file.ui.util.openFile
@@ -29,10 +32,10 @@ private sealed interface GenericPick {
 internal class GenericFactory(
     private val options: () -> List<Factory>,
 ) : Factory {
-    override val option: OpenOption =
-        OpenOption(id = "generic", label = "", icon = OpenIcon.GENERIC)
+    override val option: FactoryMetadata =
+        FactoryMetadata(id = "generic", label = "", icon = PageIcon.Vector(Icons.AutoMirrored.Filled.InsertDriveFile))
 
-    override suspend fun create(file: VFile): Result<Renderer> =
+    override suspend fun create(file: VFile): Result<RendererBase<*>> =
         Result.success(GenericRenderer(file, options()))
 }
 
@@ -117,6 +120,5 @@ internal class GenericRendererSession(
 ) : PageSession<GenericPageState>(initialState) {
     internal val state: GenericPageState = seedState ?: GenericPageState()
     override val title: String get() = file.name
-    override val suppressBookmark: Boolean get() = true
     override fun dispose() = Unit
 }

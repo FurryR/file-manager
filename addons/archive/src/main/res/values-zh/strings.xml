@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="addon_name">压缩包查看</string>
+    <string name="addon_description">浏览和读取 ZIP 压缩包中的文件，支持嵌套压缩包。</string>
+</resources>

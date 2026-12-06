@@ -6,6 +6,16 @@
 # turning debuggable off later cannot silently rename reflected members.
 -dontobfuscate
 
+# Addons compile against the host's shared libraries (they are compileOnly in
+# every addon). R8 must not remove members the host itself never calls.
+-keep class kotlin.** { *; }
+-keep class kotlinx.coroutines.** { *; }
+-keep class androidx.compose.** { *; }
+-keep class androidx.activity.** { *; }
+-keep class androidx.lifecycle.** { *; }
+-keep class androidx.core.** { *; }
+-keep class androidx.documentfile.** { *; }
+
 # Called through Class.forName("rikka.shizuku.Shizuku") in DaemonManager.
 -keep class rikka.shizuku.** { *; }
 

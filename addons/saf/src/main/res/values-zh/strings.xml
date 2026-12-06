@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="addon_name">存储访问框架</string>
+    <string name="addon_description">使用已授予的权限访问通过 Android 系统文件选择器选定的文件夹。</string>
+    <string name="saf_location_title">SAF 目录</string>
+    <string name="saf_location_desc">通过系统文件选择器授权的文件夹。</string>
+    <string name="saf_location_name">名称</string>
+    <string name="saf_use_system_location">使用系统位置</string>
+</resources>

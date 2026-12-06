@@ -1,18 +1,36 @@
 package io.furryr.file.home
 
+import io.furryr.file.home.HomeEntry
+import io.furryr.file.addon.api.BookmarkAccess
+
 /**
  * Renderer-facing bookmark manager.
  *
- * Bookmark reads and writes belong to the location, so the renderer that owns
- * the location builds its [HomeEntry] and calls this object directly. The
- * shell's RendererContext only supplies Home navigation, never bookmark data.
+ * The renderer owns the menu and entry metadata; this adapter owns persistence.
+ * Reads subscribe the caller to HomeStore changes without exposing the store to
+ * addon implementations.
  */
-object Bookmarks {
-    fun isBookmarked(entry: HomeEntry): Boolean =
-        HomeStore.isBookmarked(entry.kind, entry.location)
+object Bookmarks : BookmarkAccess {
+    override fun recent(): List<HomeEntry> {
+        HomeStore.revision()
+        return HomeStore.recent()
+    }
 
-    /** Add or remove [entry]; returns true when it is now bookmarked. */
-    fun toggle(entry: HomeEntry): Boolean = HomeStore.toggleBookmark(entry)
+    override fun bookmarks(): List<HomeEntry> {
+        HomeStore.revision()
+        return HomeStore.bookmarks()
+    }
+
+    override fun isBookmarked(entry: HomeEntry): Boolean {
+        HomeStore.revision()
+        return HomeStore.isBookmarked(entry.kind, entry.location)
+    }
+
+    override fun toggle(entry: HomeEntry): Boolean = HomeStore.toggleBookmark(entry)
+
+    override fun record(entry: HomeEntry) {
+        HomeStore.record(entry.kind, entry.location, entry.title, entry.detail)
+    }
 
     fun remove(entry: HomeEntry) {
         HomeStore.removeBookmark(entry.key)

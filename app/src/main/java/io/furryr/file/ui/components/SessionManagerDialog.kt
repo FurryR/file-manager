@@ -42,7 +42,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import io.furryr.file.R
 import io.furryr.file.model.FileTab
-import io.furryr.file.model.PageIcon
+import io.furryr.file.addon.api.PageIcon
 
 /** Assumed two-line row pitch, used to give the list a bounded height. */
 private val RowHeight = 54.dp

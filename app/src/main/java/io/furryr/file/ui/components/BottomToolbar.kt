@@ -6,6 +6,8 @@ import io.furryr.file.ui.util.*
 import io.furryr.file.model.*
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -70,14 +72,25 @@ fun VerticalToolbar(
     canConfirmCopyMove: Boolean = true,
     onCopyMoveConfirm: () -> Unit = {},
     onCopyMoveCancel: () -> Unit = {},
+    /** Explicit slots shared with picker-style bottom toolbars. */
+    actions: List<BottomToolbarAction>? = null,
 ) {
     Row(modifier = modifier.background(MaterialTheme.colorScheme.surface)) {
         VerticalDivider()
         Column(
-            modifier = Modifier.fillMaxHeight().padding(horizontal = 6.dp),
+            modifier = Modifier.fillMaxHeight().padding(horizontal = 6.dp)
+                .then(if (actions != null) Modifier.verticalScroll(rememberScrollState()) else Modifier),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceEvenly,
         ) {
+        if (actions != null) {
+            actions.forEach { action ->
+                IconButton(enabled = action.enabled, onClick = action.onClick) {
+                    Icon(action.icon, contentDescription = action.contentDescription)
+                }
+            }
+            return@Column
+        }
         if (selectionMode && !copyActive) {
             IconButton(onClick = onSelectAll) {
                 Icon(Icons.Default.SelectAll, contentDescription = stringResource(R.string.menu_select_all))

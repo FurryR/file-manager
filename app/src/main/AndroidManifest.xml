@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
-    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
@@ -20,6 +21,8 @@
 
     <application
         android:name=".FileManagerApplication"
+        android:appComponentFactory="io.furryr.file.addon.runtime.AddonComponentFactory"
+        tools:replace="android:appComponentFactory"
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
@@ -60,91 +63,19 @@
             android:multiprocess="false" />
 
         <activity
-            android:name=".ui.screens.AgentProvidersActivity"
-            android:enableOnBackInvokedCallback="true"
-            android:exported="false"
-            android:theme="@style/Theme.FileManager" />
-
-        <activity
-            android:name=".ui.screens.AgentMcpActivity"
-            android:enableOnBackInvokedCallback="true"
-            android:exported="false"
-            android:theme="@style/Theme.FileManager" />
-
-        <activity
-            android:name=".ui.screens.AgentSessionsActivity"
-            android:enableOnBackInvokedCallback="true"
-            android:exported="false"
-            android:theme="@style/Theme.FileManager" />
-
-        <activity
-            android:name=".ui.screens.SshKeysActivity"
-            android:enableOnBackInvokedCallback="true"
-            android:exported="false"
-            android:theme="@style/Theme.FileManager" />
-
-        <activity
-            android:name=".ui.screens.SshTrustedHostsActivity"
-            android:enableOnBackInvokedCallback="true"
-            android:exported="false"
-            android:theme="@style/Theme.FileManager" />
-
-        <activity
-            android:name=".ui.screens.InstalledAppsActivity"
-            android:enableOnBackInvokedCallback="true"
-            android:exported="false"
-            android:theme="@style/Theme.FileManager" />
-
-        <activity
             android:name=".ui.screens.SettingsActivity"
             android:enableOnBackInvokedCallback="true"
             android:exported="false"
             android:theme="@style/Theme.FileManager" />
 
         <activity
-            android:name=".ui.screens.LspSettingsActivity"
-            android:enableOnBackInvokedCallback="true"
-            android:exported="false"
-            android:theme="@style/Theme.FileManager" />
-
-        <activity
-            android:name=".ui.screens.SearchEngineSettingsActivity"
-            android:enableOnBackInvokedCallback="true"
-            android:exported="false"
-            android:theme="@style/Theme.FileManager" />
-
-        <activity
-            android:name=".ui.screens.AdBlockSettingsActivity"
-            android:enableOnBackInvokedCallback="true"
-            android:exported="false"
-            android:theme="@style/Theme.FileManager" />
-
-        <activity
-            android:name=".ui.screens.UserScriptSettingsActivity"
-            android:enableOnBackInvokedCallback="true"
-            android:exported="false"
-            android:theme="@style/Theme.FileManager" />
-
-        <activity
-            android:name=".ui.screens.SiteDataActivity"
-            android:enableOnBackInvokedCallback="true"
-            android:exported="false"
-            android:theme="@style/Theme.FileManager" />
-
-        <activity
-            android:name=".ui.screens.ClearSiteDataActivity"
+            android:name=".ui.screens.AddonsActivity"
             android:enableOnBackInvokedCallback="true"
             android:exported="false"
             android:theme="@style/Theme.FileManager" />
 
         <activity
             android:name=".ui.screens.LicensesActivity"
-            android:enableOnBackInvokedCallback="true"
-            android:exported="false"
-            android:theme="@style/Theme.FileManager" />
-
-        <activity
-            android:name=".ui.screens.WaylandActivity"
             android:enableOnBackInvokedCallback="true"
             android:exported="false"
             android:theme="@style/Theme.FileManager" />
@@ -249,20 +180,72 @@
             android:exported="false"
             android:foregroundServiceType="specialUse" />
 
+        <!--
+          One activity stub per launch mode. Activities are created per launch in
+          the client, but the *task* placement is decided by system_server from
+          the component's static launchMode, before the process runs; so the stub
+          has to declare the mode the addon asked for. The real class is swapped
+          in afterwards. Task affinity is not representable and is rejected at
+          import.
+        -->
+        <!--
+          The stub is the activity system_server sees, so its static theme and
+          predictive-back flag are the ones addon screens actually get. Both
+          were lost when the screens moved out of the host: a stub default theme
+          dropped the app palette and its missing enableOnBackInvokedCallback
+          disabled the back gesture animation.
+        -->
+        <activity
+            android:name="io.furryr.file.addon.runtime.AddonStandardActivityStub"
+            android:enableOnBackInvokedCallback="true"
+            android:exported="false"
+            android:theme="@style/Theme.FileManager" />
+        <activity
+            android:name="io.furryr.file.addon.runtime.AddonSingleTopActivityStub"
+            android:enableOnBackInvokedCallback="true"
+            android:launchMode="singleTop"
+            android:exported="false"
+            android:theme="@style/Theme.FileManager" />
+        <activity
+            android:name="io.furryr.file.addon.runtime.AddonSingleTaskActivityStub"
+            android:enableOnBackInvokedCallback="true"
+            android:launchMode="singleTask"
+            android:exported="false"
+            android:theme="@style/Theme.FileManager" />
+        <activity
+            android:name="io.furryr.file.addon.runtime.AddonSingleInstanceActivityStub"
+            android:enableOnBackInvokedCallback="true"
+            android:launchMode="singleInstance"
+            android:exported="false"
+            android:theme="@style/Theme.FileManager" />
+        <!--
+          One service component per capability. Activities are created per launch,
+          so one activity stub serves any number of addon activities; services
+          are keyed by ComponentName, and a capability is an exclusive resource
+          anyway, so the component *is* the capability and its declared
+          foregroundServiceType is exactly what the addon service requests.
+        -->
         <service
-            android:name=".render.WebTransferService"
+            android:name="io.furryr.file.addon.runtime.AddonSpecialUseServiceStub"
             android:exported="false"
             android:foregroundServiceType="specialUse" />
-
         <service
-            android:name=".ftp.FtpServerService"
+            android:name="io.furryr.file.addon.runtime.AddonMicrophoneServiceStub"
             android:exported="false"
-            android:foregroundServiceType="specialUse" />
-
+            android:foregroundServiceType="microphone" />
+        <!-- Services that own native/audio state run in their own process. -->
         <service
-            android:name=".pulse.PulseService"
+            android:name="io.furryr.file.addon.runtime.AddonPrivateProcessServiceStub"
             android:exported="false"
-            android:foregroundServiceType="microphone"
-            android:process=":pulse" />
+            android:foregroundServiceType="specialUse|microphone"
+            android:process=":addon_service" />
+        <!-- Unavailable/gone addon component: show why instead of loading a different build. -->
+        <activity
+            android:name="io.furryr.file.addon.runtime.AddonRecoveryActivity"
+            android:exported="false" />
+        <!-- The one exported entry point; external callers only ever name the host. -->
+        <activity
+            android:name="io.furryr.file.addon.runtime.AddonEntryActivity"
+            android:exported="true" />
     </application>
 </manifest>

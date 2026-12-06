@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="addon_name">Wayland display</string>
+    <string name="addon_description">Display Linux graphical applications with a Wayland compositor and forwarded touch and keyboard input.</string>
+    <string name="wayland_viewer">Wayland viewer</string>
+    <string name="wayland_viewer_desc">Embedded Wayland desktop for containers</string>
+</resources>

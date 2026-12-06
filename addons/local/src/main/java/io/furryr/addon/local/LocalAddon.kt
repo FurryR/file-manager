@@ -1,0 +1,19 @@
+package io.furryr.addon.local
+
+import io.furryr.addon.daemon.api.DaemonApi
+import io.furryr.file.addon.Addon
+import io.furryr.file.addon.App
+import io.furryr.file.addon.api.location.LocationStore
+
+class LocalAddon : Addon {
+    override fun register(app: App) {
+        val daemon = app.require(DaemonApi::class.java)
+        val store = app.require(LocationStore::class.java)
+        app.drawerSection("local", { app.text("drawer_group_local") }, order = 10)
+        app.world { files ->
+            val local = LocalAddonProvider(app.context, daemon, store) { key -> app.text(key) }
+            files.vfs.register("file", local)
+            files.vfs.setDefault(local)
+        }
+    }
+}

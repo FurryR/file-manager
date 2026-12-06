@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="addon_name">Archive view</string>
+    <string name="addon_description">Browse and read files inside ZIP archives, including nested archives.</string>
+</resources>

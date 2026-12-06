@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="terminal_settings_category">ターミナル</string>
+    <string name="terminal_settings_font_size">既定のフォントサイズ</string>
+    <string name="terminal_settings_font_size_desc">ターミナルの既定の文字サイズ</string>
+    <string name="terminal_settings_font">フォント</string>
+    <string name="terminal_settings_font_desc">フォントファイルのパス (TTF/OTF)</string>
+    <string name="terminal_settings_color_scheme">ターミナルの配色</string>
+    <string name="addon_name">ターミナル</string>
+    <string name="addon_description">タッチ操作とキーボード入力に対応した、対話型ターミナルを開きます。</string>
+    <string name="copy_text">コピー</string>
+    <string name="paste_text">貼り付け</string>
+    <string name="select_all_text">すべて選択</string>
+    <string name="share_text">共有</string>
+    <string name="web_search_text">ウェブ検索</string>
+    <string name="terminal_runtime_summary">%1$d 個のターミナル</string>
+</resources>

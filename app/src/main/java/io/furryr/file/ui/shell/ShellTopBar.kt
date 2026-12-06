@@ -1,5 +1,7 @@
 package io.furryr.file.ui.shell
 
+import android.content.res.Configuration
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,6 +31,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -36,24 +39,23 @@ import io.furryr.file.R
 import io.furryr.file.core.DirectoryStats
 import io.furryr.file.model.FileTab
 import io.furryr.file.model.OperationProgress
-import io.furryr.file.provider.web.WebTransfers
-import io.furryr.file.render.RendererBase
-import io.furryr.file.render.RendererMenuItem
+import io.furryr.file.addon.api.TransferProgress
+import io.furryr.file.addon.api.TransferAccess
+import io.furryr.file.addon.api.RendererBase
+import io.furryr.file.addon.api.RendererMenuItem
 import io.furryr.file.render.RendererMenuItemRow
 import io.furryr.file.ui.components.TitleBlock
 import io.furryr.file.ui.util.PathSuggestion
 import io.furryr.file.ui.util.PathSuggestionSource
 import kotlinx.coroutines.delay
 
-/**
- * True when the shell window is laid out wider than tall, i.e. the rail shell.
- *
- * Measured from the composition constraints at the shell root, not from
- * `Configuration.orientation`: the locale-wrapped base context
- * (`AppLocale.wrap`) keeps its own configuration snapshot, so the orientation
- * flag can keep reporting portrait after the window has been rotated.
- */
+/** Current shell orientation, shared by its bars and overlays. */
 internal val LocalShellLandscape = androidx.compose.runtime.staticCompositionLocalOf { false }
+
+/** AppLocale overrides only the locale, so the current configuration follows rotation. */
+@Composable
+internal fun windowIsLandscape(): Boolean =
+    LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
 
 @Composable
 internal fun isLandscape(): Boolean = LocalShellLandscape.current
@@ -72,7 +74,7 @@ internal fun ShellTopBar(
     operationProgress: OperationProgress?,
     operationHidden: Boolean,
     copyMode: Boolean,
-    remoteTransfers: List<WebTransfers.Progress>,
+    remoteTransfers: List<TransferProgress>,
     loadProgress: Int?,
     suggestionSource: PathSuggestionSource,
     suggestionAnchor: Rect?,
@@ -108,8 +110,8 @@ internal fun ShellTopBar(
     } else {
         0f
     }
-    var showMoreMenu by remember { mutableStateOf(false) }
-    var menuChildren by remember { mutableStateOf<List<RendererMenuItem>?>(null) }
+    var showMoreMenu by remember(activeTab.currentPage.id) { mutableStateOf(false) }
+    var menuChildren by remember(activeTab.currentPage.id) { mutableStateOf<List<RendererMenuItem>?>(null) }
     Column(
         modifier = Modifier
             .background(MaterialTheme.colorScheme.surface)
@@ -232,7 +234,12 @@ private fun titleAppBar(
                 val titleEditable = rendererPath?.editable ?: true
                 TitleBlock(
                     path = activeTab.path,
-                    info = if (rendererPath == null && titlePageState.location) {
+                    // A location page reports the volume summary through its
+                    // renderer; that must not depend on whether the renderer
+                    // has submitted a path projection yet. Every directory
+                    // renderer submits one, so gating on a null projection
+                    // dropped the free-space line one frame after the switch.
+                    info = if (titlePageState.location) {
                         tabRenderer?.locationInfo ?: DirectoryStats()
                     } else {
                         DirectoryStats()
@@ -260,7 +267,6 @@ private fun titleAppBar(
             }
         },
         actions = {
-            val menuItems = activeRenderer?.menuItems(context).orEmpty()
             Box {
                 IconButton(onClick = {
                     onMenuChildren(null)
@@ -289,11 +295,12 @@ private fun titleAppBar(
                                     onMenuChildren(null)
                                 },
                                 onSubmenu = { parent ->
-                                    onMenuChildren(parent.children)
+                                    onMenuChildren(parent.children?.sortedByMenuPriority())
                                 },
                             )
                         }
                     } else {
+                        val menuItems = activeRenderer?.menuItems(context).orEmpty().sortedByMenuPriority()
                         menuItems.forEach { item ->
                             RendererMenuItemRow(
                                 item = item,
@@ -303,7 +310,7 @@ private fun titleAppBar(
                                     onMenuChildren(null)
                                 },
                                 onSubmenu = { parent ->
-                                    onMenuChildren(parent.children)
+                                    onMenuChildren(parent.children?.sortedByMenuPriority())
                                 },
                             )
                         }
@@ -328,4 +335,14 @@ private fun titleAppBar(
             }
         }
     )
+}
+
+/** Sort only the visible level, retaining the source list when already ordered. */
+private fun List<RendererMenuItem>.sortedByMenuPriority(): List<RendererMenuItem> {
+    for (index in 1 until size) {
+        if (this[index - 1].priority < this[index].priority) {
+            return sortedByDescending { it.priority }
+        }
+    }
+    return this
 }

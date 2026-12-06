@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="terminal_settings_category">Terminal</string>
+    <string name="terminal_settings_font_size">Default font size</string>
+    <string name="terminal_settings_font_size_desc">Default terminal text size</string>
+    <string name="terminal_settings_font">Font</string>
+    <string name="terminal_settings_font_desc">Font file path (TTF/OTF)</string>
+    <string name="terminal_settings_color_scheme">Terminal color scheme</string>
+    <string name="addon_name">Terminal</string>
+    <string name="addon_description">Open interactive terminal sessions with touch controls and keyboard support.</string>
+    <string name="copy_text">Copy</string>
+    <string name="paste_text">Paste</string>
+    <string name="select_all_text">Select all</string>
+    <string name="share_text">Share</string>
+    <string name="web_search_text">Web search</string>
+    <string name="terminal_runtime_summary">%1$d terminal(s)</string>
+</resources>

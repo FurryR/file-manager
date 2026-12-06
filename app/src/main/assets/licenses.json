@@ -24,9 +24,9 @@
     {
       "group": "Android / JVM",
       "name": "androidx.annotation:annotation",
-      "version": "1.8.2",
+      "version": "1.8.1",
       "license": "Apache-2.0",
-      "url": "https://developer.android.com/jetpack/androidx/releases/annotation#1.8.2"
+      "url": "https://developer.android.com/jetpack/androidx/releases/annotation#1.8.1"
     },
     {
       "group": "Android / JVM",
@@ -38,9 +38,9 @@
     {
       "group": "Android / JVM",
       "name": "androidx.annotation:annotation-jvm",
-      "version": "1.8.2",
+      "version": "1.8.1",
       "license": "Apache-2.0",
-      "url": "https://developer.android.com/jetpack/androidx/releases/annotation#1.8.2"
+      "url": "https://developer.android.com/jetpack/androidx/releases/annotation#1.8.1"
     },
     {
       "group": "Android / JVM",
@@ -74,8 +74,8 @@
       "group": "Android / JVM",
       "name": "androidx.collection:collection-jvm",
       "version": "1.4.4",
-      "license": "Apache-2.0",
-      "url": "https://developer.android.com/jetpack/androidx/releases/collection#1.4.4"
+      "license": "Unknown",
+      "url": null
     },
     {
       "group": "Android / JVM",
@@ -520,10 +520,10 @@
     },
     {
       "group": "Android / JVM",
-      "name": "androidx.webkit:webkit",
-      "version": "1.12.1",
+      "name": "com.android.tools.build:apksig",
+      "version": "8.6.1",
       "license": "Apache-2.0",
-      "url": "https://developer.android.com/jetpack/androidx/releases/webkit#1.12.1"
+      "url": "http://tools.android.com/"
     },
     {
       "group": "Android / JVM",
@@ -531,20 +531,6 @@
       "version": "2.28.5",
       "license": "BSD-3-Clause / ISC",
       "url": "https://github.com/mwiede/jsch"
-    },
-    {
-      "group": "Android / JVM",
-      "name": "com.google.code.gson:gson",
-      "version": "2.11.0",
-      "license": "Apache-2.0",
-      "url": "https://github.com/google/gson"
-    },
-    {
-      "group": "Android / JVM",
-      "name": "com.google.errorprone:error_prone_annotations",
-      "version": "2.27.0",
-      "license": "Apache-2.0",
-      "url": "https://errorprone.info/error_prone_annotations"
     },
     {
       "group": "Android / JVM",
@@ -559,20 +545,6 @@
       "version": "4.28.2",
       "license": "BSD-3-Clause",
       "url": "https://developers.google.com/protocol-buffers/"
-    },
-    {
-      "group": "Android / JVM",
-      "name": "com.termux.termux-app:terminal-emulator",
-      "version": "0.118.0",
-      "license": "GPL-3.0-only",
-      "url": "https://github.com/termux/termux-app"
-    },
-    {
-      "group": "Android / JVM",
-      "name": "com.termux.termux-app:terminal-view",
-      "version": "0.118.0",
-      "license": "GPL-3.0-only",
-      "url": "https://github.com/termux/termux-app"
     },
     {
       "group": "Android / JVM",
@@ -618,36 +590,15 @@
     },
     {
       "group": "Android / JVM",
-      "name": "io.github.Rosemoe.sora-editor:editor",
-      "version": "0.23.5",
-      "license": "LGPL-2.1-only",
-      "url": "https://github.com/Rosemoe/sora-editor"
-    },
-    {
-      "group": "Android / JVM",
-      "name": "io.github.Rosemoe.sora-editor:language-textmate",
-      "version": "0.23.5",
-      "license": "LGPL-2.1-only",
-      "url": "https://github.com/Rosemoe/sora-editor"
-    },
-    {
-      "group": "Android / JVM",
-      "name": "net.i2p.crypto:eddsa",
-      "version": "0.3.0",
-      "license": "CC0-1.0",
-      "url": "https://github.com/str4d/ed25519-java"
-    },
-    {
-      "group": "Android / JVM",
       "name": "org.jetbrains.kotlin:kotlin-stdlib",
-      "version": "2.0.21",
+      "version": "2.1.21",
       "license": "Apache-2.0",
       "url": "https://kotlinlang.org/"
     },
     {
       "group": "Android / JVM",
       "name": "org.jetbrains.kotlin:kotlin-stdlib-common",
-      "version": "2.0.21",
+      "version": "2.1.21",
       "license": "Apache-2.0",
       "url": "https://kotlinlang.org/"
     },
@@ -688,31 +639,10 @@
     },
     {
       "group": "Android / JVM",
-      "name": "org.jruby.jcodings:jcodings",
-      "version": "1.0.58",
-      "license": "MIT",
-      "url": "http://www.opensource.org/licenses/mit-license.php"
-    },
-    {
-      "group": "Android / JVM",
-      "name": "org.jruby.joni:joni",
-      "version": "2.2.1",
-      "license": "MIT",
-      "url": "http://www.opensource.org/licenses/mit-license.php"
-    },
-    {
-      "group": "Android / JVM",
       "name": "org.lsposed.hiddenapibypass:hiddenapibypass",
       "version": "6.1",
       "license": "Apache-2.0",
       "url": "https://github.com/LSPosed/AndroidHiddenApiBypass"
-    },
-    {
-      "group": "Android / JVM",
-      "name": "org.snakeyaml:snakeyaml-engine",
-      "version": "2.7",
-      "license": "Apache-2.0",
-      "url": "https://bitbucket.org/snakeyaml/snakeyaml-engine"
     },
     {
       "group": "Rust",

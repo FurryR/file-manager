@@ -13,26 +13,9 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
 import androidx.core.app.NotificationCompat
-import io.furryr.file.terminal.SessionManager
-import io.furryr.file.daemon.DaemonManager
+import io.furryr.file.addon.api.RuntimeWork
 
-/**
- * Foreground service shown while any long-running runtime exists: terminal
- * sessions or live container daemons.
- *
- * Keeps the process in the foreground while the app is backgrounded. Users can
- * opt into a [PowerManager.WakeLock] so commands keep running with the screen
- * off. The notification exposes two actions:
- *
- * - toggle the wake lock ("Hold WakeLock" / "Release WakeLock"; released by default),
- * - exit, which closes every terminal session and container daemon and stops
- *   the service.
- *
- * Lifetime is owned by the service itself: [SessionManager] starts it when the
- * first session is created, a live container daemon starts it via the named
- * daemon change listener, and the service listens for both kinds of changes to
- * refresh the notification counts and stop once nothing is left running.
- */
+/** Keeps plugin-contributed workloads in the foreground without knowing their implementations. */
 class RuntimeForegroundService : Service() {
 
     companion object {
@@ -43,6 +26,27 @@ class RuntimeForegroundService : Service() {
         const val ACTION_START = "io.furryr.file.action.RUNTIME_START"
         const val ACTION_EXIT = "io.furryr.file.action.RUNTIME_EXIT"
         const val ACTION_TOGGLE_WAKE_LOCK = "io.furryr.file.action.RUNTIME_TOGGLE_WAKE_LOCK"
+
+        private var work: List<RuntimeWork> = emptyList()
+        private var instance: RuntimeForegroundService? = null
+        private lateinit var appContext: Context
+        private val main = Handler(Looper.getMainLooper())
+        private val workChanged: () -> Unit = {
+            main.post {
+                val running = instance
+                if (running != null) running.requestRefresh()
+                else if (work.any { it.count > 0 }) start(appContext)
+            }
+            Unit
+        }
+
+        fun install(context: Context, contributions: List<RuntimeWork>) {
+            work.forEach { it.removeChangeListener(workChanged) }
+            appContext = context.applicationContext
+            work = contributions
+            work.forEach { it.addChangeListener(workChanged) }
+            workChanged()
+        }
 
         /** Show (or refresh) the runtime foreground notification. */
         fun start(context: Context) {
@@ -66,21 +70,13 @@ class RuntimeForegroundService : Service() {
     private var wakeLockHeld = false
     private var foregroundStarted = false
 
-    /**
-     * Keeps the notification's counts in sync with [SessionManager] and the
-     * live named daemons, and tears the service down once nothing is running.
-     * The service -- not the Compose UI -- owns session lifetime, so terminals
-     * survive the UI being destroyed while the process stays alive.
-     */
-    private val runtimeChangeListener: () -> Unit = { requestRefresh() }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
         createChannel()
-        SessionManager.addSessionChangeListener(runtimeChangeListener)
-        DaemonManager.addNamedChangeListener(runtimeChangeListener)
+        instance = this
         // Each new service starts without a wake lock. Notification refreshes
         // and additional sessions preserve the user's choice for this lifetime.
         setWakeLockHeld(false)
@@ -89,8 +85,7 @@ class RuntimeForegroundService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_EXIT -> {
-                SessionManager.destroyAll()
-                DaemonManager.closeNamedConnections()
+                work.forEach { it.stop() }
                 stopSelf()
             }
             ACTION_TOGGLE_WAKE_LOCK -> {
@@ -113,15 +108,14 @@ class RuntimeForegroundService : Service() {
     }
 
     override fun onDestroy() {
-        SessionManager.removeSessionChangeListener(runtimeChangeListener)
-        DaemonManager.removeNamedChangeListener(runtimeChangeListener)
+        if (instance === this) instance = null
         setWakeLockHeld(false)
         stopForegroundCompat()
         super.onDestroy()
     }
 
     private fun hasRunningWork(): Boolean =
-        SessionManager.getAllSessions().isNotEmpty() || DaemonManager.connectedNamedCount() > 0
+        work.any { it.count > 0 }
 
     /** Republish the notification (or stop the service) after any runtime change. */
     private fun requestRefresh() {
@@ -133,9 +127,7 @@ class RuntimeForegroundService : Service() {
     }
 
     private fun refreshNotification() {
-        val containerCount = DaemonManager.connectedNamedCount()
-        val terminalCount = SessionManager.getAllSessions().size
-        if (containerCount == 0 && terminalCount == 0) {
+        if (!hasRunningWork()) {
             // The system requires startForeground() shortly after the service is
             // started, so satisfy it before tearing ourselves down.
             if (!foregroundStarted) startForegroundCompat()
@@ -144,7 +136,7 @@ class RuntimeForegroundService : Service() {
         }
         if (foregroundStarted) {
             getSystemService(NotificationManager::class.java)
-                .notify(NOTIFICATION_ID, buildNotification(containerCount, terminalCount))
+                .notify(NOTIFICATION_ID, buildNotification())
         } else {
             startForegroundCompat()
         }
@@ -154,10 +146,7 @@ class RuntimeForegroundService : Service() {
         foregroundStarted = true
         startForeground(
             NOTIFICATION_ID,
-            buildNotification(
-                DaemonManager.connectedNamedCount(),
-                SessionManager.getAllSessions().size,
-            ),
+            buildNotification(),
         )
     }
 
@@ -171,7 +160,7 @@ class RuntimeForegroundService : Service() {
         }
     }
 
-    internal fun buildNotification(containerCount: Int, terminalCount: Int): Notification {
+    private fun buildNotification(): Notification {
         val contentIntent = PendingIntent.getActivity(
             this,
             1002,
@@ -202,9 +191,7 @@ class RuntimeForegroundService : Service() {
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle(getString(R.string.runtime_notification_title))
-            .setContentText(
-                getString(R.string.runtime_notification_text, containerCount, terminalCount)
-            )
+            .setContentText(work.joinToString(" · ") { it.summary(it.count) })
             .setSmallIcon(R.drawable.ic_launcher_foreground)
             .setContentIntent(contentIntent)
             .setOngoing(true)

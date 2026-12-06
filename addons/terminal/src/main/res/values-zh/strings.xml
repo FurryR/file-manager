@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="terminal_settings_category">终端</string>
+    <string name="terminal_settings_font_size">默认字体大小</string>
+    <string name="terminal_settings_font_size_desc">默认终端文字大小</string>
+    <string name="terminal_settings_font">字体</string>
+    <string name="terminal_settings_font_desc">字体文件路径（TTF/OTF）</string>
+    <string name="terminal_settings_color_scheme">终端配色方案</string>
+    <string name="addon_name">终端</string>
+    <string name="addon_description">打开交互式终端会话，支持触控操作和键盘输入。</string>
+    <string name="copy_text">复制</string>
+    <string name="paste_text">粘贴</string>
+    <string name="select_all_text">全选</string>
+    <string name="share_text">分享</string>
+    <string name="web_search_text">网页搜索</string>
+    <string name="terminal_runtime_summary">%1$d 个终端</string>
+</resources>

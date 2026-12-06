@@ -89,12 +89,14 @@ pub fn stat_path(path: &str) -> io::Result<Stat> {
     } else {
         (0, 0)
     };
-    let p = Path::new(path);
-    let exists = p.exists();
-    let is_directory = if exists { p.is_dir() } else { false };
-    let modified_at_ms = p
-        .metadata()
-        .ok()
+    let metadata = match std::fs::metadata(path) {
+        Ok(metadata) => Some(metadata),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error),
+    };
+    let exists = metadata.is_some();
+    let is_directory = metadata.as_ref().is_some_and(|metadata| metadata.is_dir());
+    let modified_at_ms = metadata
         .and_then(|metadata| metadata.modified().ok())
         .and_then(|modified| modified.duration_since(std::time::UNIX_EPOCH).ok())
         .map(|duration| duration.as_millis() as i64)

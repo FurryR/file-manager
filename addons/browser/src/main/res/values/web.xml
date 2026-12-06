@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="drawer_group_network">Network</string>
+    <string name="web_wizard_title">Web page</string>
+    <string name="web_wizard_desc">Open an http(s) address as a page.</string>
+    <string name="web_wizard_name">Name</string>
+    <string name="web_wizard_url">URL</string>
+    <string name="web_wizard_url_required">A web location needs a supported URL scheme and a host</string>
+</resources>

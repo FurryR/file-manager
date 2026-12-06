@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="addon_name">デーモン</string>
+    <string name="addon_description">ファイルシステム操作とコマンド実行を担うネイティブバックエンドです。root と Shizuku に対応しています。</string>
+    <string name="startup">起動</string>
+    <string name="root_enabled">root アクセスを要求</string>
+    <string name="root_enabled_desc">デーモンを root として実行します</string>
+    <string name="shell_enabled">シェル権限を要求</string>
+    <string name="shell_enabled_desc">root がない場合は Shizuku の権限を要求します</string>
+    <string name="custom_su">カスタム su パス</string>
+    <string name="custom_su_desc">自動検出されたパスは保存されません</string>
+    <string name="su_path">su パス</string>
+    <string name="confirm">確定</string>
+    <string name="cancel">キャンセル</string>
+    <string name="permission_change_close_terminals">この変更を適用するとすべてのターミナルが閉じられ、実行中のコマンドが停止します。続行しますか?</string>
+    <string name="daemon_runtime_summary">%1$d 個のコンテナ</string>
+</resources>

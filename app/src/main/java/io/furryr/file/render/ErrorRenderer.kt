@@ -1,12 +1,19 @@
 package io.furryr.file.render
 
+import io.furryr.file.addon.api.PageSession
+import io.furryr.file.addon.api.PageState
+import io.furryr.file.addon.api.RendererBase
+import io.furryr.file.addon.api.RendererContext
+import io.furryr.file.addon.api.RendererPath
+
 import android.content.Context
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import io.furryr.file.model.PageIcon
+import io.furryr.file.core.Path
+import io.furryr.file.addon.api.PageIcon
 import io.furryr.file.ui.icons.Icons
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -21,7 +28,6 @@ internal class ErrorRendererSession(
     initialState: ErrorPageState? = null,
 ) : PageSession<ErrorPageState>(initialState) {
     override val title: String get() = path
-    override val suppressBookmark: Boolean get() = true
     override val isLocationRenderer: Boolean get() = locationPage
     override fun dispose() = Unit
 }
@@ -48,9 +54,9 @@ internal class ErrorRenderer(
         ErrorRendererSession(path, locationPage, state)
 
     override suspend fun enter(host: RendererContext) {
-        host.commit { _, _, modifier ->
+        host.commit { ctx, _, modifier ->
             Box(modifier) {
-                DefaultRendererErrorView.Content(failure) { retry(host) }
+                DefaultRendererErrorView.Content(failure, ctx) { retry(ctx) }
             }
         }
     }
@@ -61,7 +67,7 @@ internal class ErrorRenderer(
     private fun retry(host: RendererContext) {
         host.scope.launch {
             val result = withContext(Dispatchers.IO) {
-                host.vfs.node(NodeAddress.parse(path))
+                host.vfs.node(Path.parse(path))
             }
             result.fold(
                 onSuccess = { node ->

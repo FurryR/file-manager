@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="addon_name">Storage Access Framework</string>
+    <string name="addon_description">Access folders selected through the Android system file picker using granted permissions.</string>
+    <string name="saf_location_title">SAF tree</string>
+    <string name="saf_location_desc">A folder granted through the system file picker.</string>
+    <string name="saf_location_name">Name</string>
+    <string name="saf_use_system_location">Use system location</string>
+</resources>

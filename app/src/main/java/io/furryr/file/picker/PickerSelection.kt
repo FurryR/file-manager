@@ -1,43 +1,26 @@
 package io.furryr.file.picker
 
-import io.furryr.file.Factory
-import io.furryr.file.Renderer
-import io.furryr.file.core.OpenIcon
-import io.furryr.file.core.OpenOption
+import io.furryr.file.addon.api.Factory
+import io.furryr.file.addon.api.FactoryMetadata
+import io.furryr.file.addon.api.PickerSelection
 import io.furryr.file.core.VFile
-import io.furryr.file.model.PageIcon
+import io.furryr.file.addon.api.PageIcon
+import io.furryr.file.addon.api.RendererBase
 import io.furryr.file.ui.icons.Icons
-import io.furryr.file.render.PageSession
-import io.furryr.file.render.PageState
-import io.furryr.file.render.RendererBase
-import io.furryr.file.render.RendererContext
-
-/**
- * The picker's one action: a routed file becomes a selection.
- *
- * The picker world registers [PickerSelectFactory] as its fallback and no
- * editor, browser or archive opener. A click therefore never opens a format;
- * it reaches [select] and the shell only updates its selected set.
- */
-class PickerSelection {
-    @Volatile
-    var onSelect: ((VFile) -> Unit)? = null
-
-    fun select(file: VFile) {
-        onSelect?.invoke(file)
-    }
-}
+import io.furryr.file.addon.api.PageSession
+import io.furryr.file.addon.api.PageState
+import io.furryr.file.addon.api.RendererContext
 
 internal class PickerSelectFactory(
     private val selection: PickerSelection,
 ) : Factory {
-    override val option: OpenOption = OpenOption(
+    override val option: FactoryMetadata = FactoryMetadata(
         id = "picker_select",
         label = "Select",
-        icon = OpenIcon.GENERIC,
+        icon = PageIcon.Vector(Icons.AutoMirrored.Filled.InsertDriveFile),
     )
 
-    override suspend fun create(file: VFile): Result<Renderer> {
+    override suspend fun create(file: VFile): Result<RendererBase<*>> {
         selection.select(file)
         return Result.success(PickerSelectRenderer())
     }

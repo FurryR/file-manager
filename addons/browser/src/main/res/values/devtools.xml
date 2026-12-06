@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="devtools_connecting">Starting Chrome DevTools…</string>
+    <string name="devtools_unavailable">DevTools could not attach to this page.</string>
+    <string name="devtools_retry">Retry</string>
+    <string name="devtools_page_closed">Page closed. DevTools is no longer attached.</string>
+</resources>

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="pulse_mic_channel">Microphone</string>
+    <string name="pulse_mic_active">Microphone in use</string>
+    <string name="pulse_settings_category">Container</string>
+    <string name="pulse_settings_enabled">PulseAudio</string>
+    <string name="pulse_settings_enabled_desc">Share one audio server with every container.</string>
+    <string name="pulse_settings_mic">Microphone</string>
+    <string name="pulse_settings_mic_desc">Expose the device microphone to containers.</string>
+    <string name="pulse_settings_buffer">Audio buffer</string>
+    <string name="addon_name">Audio host</string>
+    <string name="addon_description">Provide PulseAudio playback and optional microphone input for Linux containers.</string>
+</resources>

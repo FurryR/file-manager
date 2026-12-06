@@ -5,7 +5,7 @@ import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.runtime.snapshots.SnapshotStateMap
 import io.furryr.file.model.FileTab
-import io.furryr.file.render.RendererContext
+import io.furryr.file.addon.api.RendererContext
 
 /**
  * Tabs belong to the shell's process, not to one activity instance: changing

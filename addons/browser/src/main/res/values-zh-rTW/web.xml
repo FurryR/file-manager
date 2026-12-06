@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="drawer_group_network">網路</string>
+    <string name="web_wizard_title">網頁</string>
+    <string name="web_wizard_desc">將 http(s) 位址作為網頁開啟。</string>
+    <string name="web_wizard_name">名稱</string>
+    <string name="web_wizard_url">URL</string>
+    <string name="web_wizard_url_required">網頁位置需要受支援的 URL 協定與主機</string>
+</resources>

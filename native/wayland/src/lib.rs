@@ -275,7 +275,7 @@ mod android {
     /// Start the compositor thread. Returns null on success, or a message
     /// explaining why the compositor refused to start.
     #[no_mangle]
-    pub extern "system" fn Java_io_furryr_file_wayland_NativeCompositor_nativeStart(
+    pub extern "system" fn Java_io_furryr_addon_wayland_NativeCompositor_nativeStart(
         mut env: JNIEnv,
         _class: JClass,
         runtime_dir: JString,
@@ -289,7 +289,7 @@ mod android {
         if let Ok(vm) = env.get_java_vm() {
             let _ = JAVA_VM.set(vm);
         }
-        if let Ok(class) = env.find_class("io/furryr/file/wayland/NativeCompositor") {
+        if let Ok(class) = env.find_class("io/furryr/addon/wayland/NativeCompositor") {
             if let Ok(method) = env.get_static_method_id(&class, "onTextInputEnabled", "(Z)V") {
                 *JAVA_METHOD.lock().unwrap() = Some(method.into_raw() as usize);
             }
@@ -369,7 +369,7 @@ mod android {
 
     /// Stop the compositor and wait for its thread to finish.
     #[no_mangle]
-    pub extern "system" fn Java_io_furryr_file_wayland_NativeCompositor_nativeStop(
+    pub extern "system" fn Java_io_furryr_addon_wayland_NativeCompositor_nativeStop(
         _env: JNIEnv,
         _class: JClass,
     ) {
@@ -383,7 +383,7 @@ mod android {
 
     /// Attach the viewer's `Surface` (its `ANativeWindow`).
     #[no_mangle]
-    pub extern "system" fn Java_io_furryr_file_wayland_NativeCompositor_nativeAttachSurface(
+    pub extern "system" fn Java_io_furryr_addon_wayland_NativeCompositor_nativeAttachSurface(
         env: JNIEnv,
         _class: JClass,
         surface: jobject,
@@ -408,7 +408,7 @@ mod android {
     }
 
     #[no_mangle]
-    pub extern "system" fn Java_io_furryr_file_wayland_NativeCompositor_nativeDetachSurface(
+    pub extern "system" fn Java_io_furryr_addon_wayland_NativeCompositor_nativeDetachSurface(
         _env: JNIEnv,
         _class: JClass,
     ) {
@@ -417,7 +417,7 @@ mod android {
 
     /// Output size in physical pixels after a resize or rotation.
     #[no_mangle]
-    pub extern "system" fn Java_io_furryr_file_wayland_NativeCompositor_nativeResize(
+    pub extern "system" fn Java_io_furryr_addon_wayland_NativeCompositor_nativeResize(
         _env: JNIEnv,
         _class: JClass,
         width: jint,
@@ -428,7 +428,7 @@ mod android {
 
     /// Device pixel ratio from `DisplayMetrics.densityDpi / 160`.
     #[no_mangle]
-    pub extern "system" fn Java_io_furryr_file_wayland_NativeCompositor_nativeSetScale(
+    pub extern "system" fn Java_io_furryr_addon_wayland_NativeCompositor_nativeSetScale(
         _env: JNIEnv,
         _class: JClass,
         scale: jfloat,
@@ -438,7 +438,7 @@ mod android {
 
     /// Android `MotionEvent` touch payload.
     #[no_mangle]
-    pub extern "system" fn Java_io_furryr_file_wayland_NativeCompositor_nativeTouch(
+    pub extern "system" fn Java_io_furryr_addon_wayland_NativeCompositor_nativeTouch(
         _env: JNIEnv,
         _class: JClass,
         action: jint,
@@ -457,7 +457,7 @@ mod android {
     }
 
     #[no_mangle]
-    pub extern "system" fn Java_io_furryr_file_wayland_NativeCompositor_nativePointerMotion(
+    pub extern "system" fn Java_io_furryr_addon_wayland_NativeCompositor_nativePointerMotion(
         _env: JNIEnv,
         _class: JClass,
         x: jfloat,
@@ -472,7 +472,7 @@ mod android {
     }
 
     #[no_mangle]
-    pub extern "system" fn Java_io_furryr_file_wayland_NativeCompositor_nativePointerButton(
+    pub extern "system" fn Java_io_furryr_addon_wayland_NativeCompositor_nativePointerButton(
         _env: JNIEnv,
         _class: JClass,
         button: jint,
@@ -487,7 +487,7 @@ mod android {
     }
 
     #[no_mangle]
-    pub extern "system" fn Java_io_furryr_file_wayland_NativeCompositor_nativePointerScroll(
+    pub extern "system" fn Java_io_furryr_addon_wayland_NativeCompositor_nativePointerScroll(
         _env: JNIEnv,
         _class: JClass,
         dx: jfloat,
@@ -502,7 +502,7 @@ mod android {
     }
 
     #[no_mangle]
-    pub extern "system" fn Java_io_furryr_file_wayland_NativeCompositor_nativeKey(
+    pub extern "system" fn Java_io_furryr_addon_wayland_NativeCompositor_nativeKey(
         _env: JNIEnv,
         _class: JClass,
         keycode: jint,
@@ -518,7 +518,7 @@ mod android {
 
     /// Final text from the Android IME.
     #[no_mangle]
-    pub extern "system" fn Java_io_furryr_file_wayland_NativeCompositor_nativeTextInputCommit(
+    pub extern "system" fn Java_io_furryr_addon_wayland_NativeCompositor_nativeTextInputCommit(
         mut env: JNIEnv,
         _class: JClass,
         text: JString,
@@ -532,7 +532,7 @@ mod android {
 
     /// Composing text; an empty string clears the preedit.
     #[no_mangle]
-    pub extern "system" fn Java_io_furryr_file_wayland_NativeCompositor_nativeTextInputPreedit(
+    pub extern "system" fn Java_io_furryr_addon_wayland_NativeCompositor_nativeTextInputPreedit(
         mut env: JNIEnv,
         _class: JClass,
         text: JString,
@@ -552,7 +552,7 @@ mod android {
 
     /// Backspace/delete from the IME, in code points.
     #[no_mangle]
-    pub extern "system" fn Java_io_furryr_file_wayland_NativeCompositor_nativeTextInputDelete(
+    pub extern "system" fn Java_io_furryr_addon_wayland_NativeCompositor_nativeTextInputDelete(
         _env: JNIEnv,
         _class: JClass,
         before: jint,

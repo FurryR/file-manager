@@ -220,10 +220,11 @@ class Path private constructor(
     // ── Navigation ───────────────────────────────────────────────────────
 
     /**
-     * Returns the parent directory path, or null if already at root.
+     * Returns the parent directory path, or null at a scheme or filesystem root.
      *
      * ```
      * Path.parse("example://box/home/test").parent()  // => example://box/home
+     * Path.parse("example://box/").parent()          // => example:///
      * Path.parse("/a/b").parent()                           // => /a
      * Path.parse("/a.zip!/x").parent()                      // => /a.zip!
      * Path.parse("/a.zip!").parent()                        // => /a.zip
@@ -243,7 +244,10 @@ class Path private constructor(
             val remaining = views.dropLast(1) + listOf(last.dropLast(1))
             return Path(scheme, userInfo, host, port, segments, remaining)
         }
-        if (segments.isEmpty()) return null
+        if (segments.isEmpty()) {
+            // A host root belongs to the scheme's collection of locations.
+            return if (host != null) Path(scheme, null, null, null, emptyList()) else null
+        }
         return Path(scheme, userInfo, host, port, segments.dropLast(1))
     }
 

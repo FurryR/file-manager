@@ -7,7 +7,7 @@ package io.furryr.file.core.exception
 sealed class ErrorPresentation {
     data class ServiceUnavailable(val endpoint: String) : ErrorPresentation()
     data object PermissionDenied : ErrorPresentation()
-    data class Message(val text: String?) : ErrorPresentation()
+    open class Message(val text: String?) : ErrorPresentation()
 
     /**
      * A provider-defined failure whose wording belongs to the app. [key] is a

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="addon_name">Local</string>
+    <string name="addon_description">Access local device files and storage through the filesystem backend.</string>
+    <string name="drawer_group_local">Local</string>
+    <string name="nav_home">Internal storage</string>
+    <string name="nav_root">Root /</string>
+    <string name="local_wizard_title">Local path</string>
+    <string name="local_wizard_desc">A folder on this device.</string>
+    <string name="local_wizard_name">Name</string>
+    <string name="local_wizard_path">Path</string>
+    <string name="local_wizard_path_required">An absolute path is required</string>
+    <string name="storage_access_title">No permission</string>
+    <string name="storage_access_hint">Allow storage access to browse local files.</string>
+    <string name="storage_access_authorize">Authorize</string>
+    <string name="storage_access_settings_failed">Unable to open storage settings. Open this app’s settings to allow storage access.</string>
+</resources>

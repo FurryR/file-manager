@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="create_title">建立</string>
+    <string name="file_button">檔案</string>
+    <string name="folder_button">資料夾</string>
+    <string name="copy">複製</string>
+    <string name="move_">移動</string>
+    <string name="rename">重新命名</string>
+    <string name="rename_title">重新命名</string>
+    <string name="delete_confirm">確定要刪除嗎？</string>
+    <string name="properties">屬性</string>
+    <string name="copy_to_here">複製到此處</string>
+    <string name="move_to_here">移動到此處</string>
+    <string name="new_name_label">新名稱</string>
+    <string name="computing_size">正在計算大小…</string>
+    <string name="hide">隱藏</string>
+    <string name="from_label">從</string>
+    <string name="to_label">到</string>
+    <string name="remaining_label">剩餘</string>
+    <string name="speed_label">速度</string>
+    <string name="select_here">選擇此處</string>
+    <string name="sort_title">排序方式</string>
+    <string name="sort_subtitle">以下列方式排序</string>
+    <string name="sort_name">名稱</string>
+    <string name="sort_date">日期</string>
+    <string name="sort_size">大小</string>
+    <string name="sort_type">類型</string>
+    <string name="reverse_order">反向排序</string>
+    <string name="empty_folder">空的資料夾</string>
+    <string name="toast_created">已建立 %1$s</string>
+    <string name="toast_deleted">已刪除 %1$s</string>
+    <string name="toast_deleted_count">已刪除 %1$d 項</string>
+    <string name="toast_renamed">已重新命名為 %1$s</string>
+    <string name="batch_rename_title">重新命名 %1$d 個項目</string>
+    <string name="regex_label">正規表示式</string>
+    <string name="replacement_label">取代為</string>
+    <string name="path_label">路徑</string>
+    <string name="info_title">資訊</string>
+    <string name="info_symlink">符號連結</string>
+</resources>

@@ -1,5 +1,6 @@
 package io.furryr.file.ui.components
 
+import io.furryr.file.addon.api.*
 import android.content.Context
 import android.widget.Toast
 import androidx.compose.foundation.Image
@@ -43,6 +44,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
@@ -57,9 +59,8 @@ import io.furryr.file.core.SystemAccount
 import io.furryr.file.core.SystemAccounts
 import io.furryr.file.core.VNode
 import io.furryr.file.core.model.FileEntry
-import io.furryr.file.provider.LocalProvider
 import io.furryr.file.ui.icons.Icons
-import io.furryr.file.ui.util.formatModifiedTime
+import io.furryr.file.addon.api.formatModifiedTime
 import io.furryr.file.ui.util.formatPermissions
 import io.furryr.file.ui.util.formatSize
 import java.time.Instant
@@ -172,7 +173,7 @@ fun EntryPropertiesDialog(
                 }
                 PropertyRow(
                     stringResource(R.string.info_modified),
-                    formatModifiedTime(modifiedAt),
+                    formatModifiedTime(modifiedAt, LocalConfiguration.current.locales[0]),
                     onClick = if (provider != null) {
                         { showTime = true }
                     } else {
@@ -271,7 +272,7 @@ fun EntryPropertiesDialog(
 
     if (showOwner) {
         val known = accounts ?: SystemAccounts()
-        val local = node?.provider is LocalProvider
+        val local = node?.provider?.schemes?.contains("file") == true
         val users = remember(known, owner, uid, local) {
             if (known.users.any { it.id == uid }) {
                 known.users

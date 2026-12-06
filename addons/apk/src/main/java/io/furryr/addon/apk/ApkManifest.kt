@@ -1,0 +1,87 @@
+package io.furryr.addon.apk
+
+import android.graphics.BitmapFactory
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import io.furryr.file.apkformat.ResourceTable
+import io.furryr.file.apkformat.parseManifest
+import io.furryr.file.apkformat.parseResourceTable
+import io.furryr.file.core.VFile
+import io.furryr.file.core.VFolder
+import io.furryr.file.core.source.OpenMode
+import java.io.ByteArrayOutputStream
+
+internal data class ApkManifestInfo(
+    val packageName: String,
+    val versionName: String,
+    val versionCode: Long,
+    val minSdk: Int,
+    val targetSdk: Int,
+    val label: String?,
+    val icon: ImageBitmap?,
+)
+
+/**
+ * Reads APK facts through the registered archive view.
+ *
+ * Only `AndroidManifest.xml`, `resources.arsc` and the best icon entry are
+ * read. The archive proxy owns the zip index, so a seekable remote APK is
+ * never copied whole.
+ */
+internal object ApkManifest {
+    suspend fun read(folder: VFolder): ApkManifestInfo {
+        val raw = parseManifest(readEntry(folder, "AndroidManifest.xml")
+            ?: error("The APK has no AndroidManifest.xml"))
+        val table = runCatching {
+            parseResourceTable(readEntry(folder, "resources.arsc")
+                ?: error("The APK has no resources.arsc"))
+        }.getOrNull()
+        val label = raw.label ?: raw.labelRes?.let { table?.resolveString(it) }
+        val icon = raw.iconRes?.let { table?.resolveIcon(it, folder) }
+        return ApkManifestInfo(
+            packageName = raw.packageName,
+            versionName = raw.versionName,
+            versionCode = raw.versionCode,
+            minSdk = raw.minSdk,
+            targetSdk = if (raw.targetSdk > 0) raw.targetSdk else raw.minSdk,
+            label = label,
+            icon = icon,
+        )
+    }
+
+    private suspend fun ResourceTable.resolveIcon(id: Int, folder: VFolder): ImageBitmap? {
+        for (path in iconCandidatePaths(id)) {
+            val bytes = readEntry(folder, path) ?: continue
+            val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: continue
+            return bitmap.asImageBitmap()
+        }
+        return null
+    }
+
+    private suspend fun readEntry(folder: VFolder, path: String): ByteArray? {
+        var current = folder
+        val segments = path.trim('/').split('/')
+        for ((index, segment) in segments.withIndex()) {
+            if (index == segments.lastIndex) {
+                val file = current.child(segment).getOrNull() as? VFile ?: return null
+                val source = file.open(OpenMode.READ).getOrNull() ?: return null
+                return source.use { readAll(it) }
+            }
+            current = current.child(segment).getOrNull() as? VFolder ?: return null
+        }
+        return null
+    }
+
+    private fun readAll(source: io.furryr.file.core.source.FileSource): ByteArray {
+        val output = ByteArrayOutputStream()
+        var offset = 0L
+        while (true) {
+            val chunk = source.readChunk(offset, 64 * 1024)
+            if (chunk.isEmpty()) break
+            output.write(chunk)
+            offset += chunk.size
+        }
+        return output.toByteArray()
+    }
+
+}

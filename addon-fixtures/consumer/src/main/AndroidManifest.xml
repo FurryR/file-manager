@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application android:label="Consumer">
+        <meta-data android:name="io.furryr.file.addon.format" android:value="1" />
+        <meta-data android:name="io.furryr.file.addon.sdk" android:value="1" />
+        <meta-data android:name="io.furryr.file.addon.entry" android:value="io.furryr.addon.fixture.consumer.ConsumerEntry" />
+        <meta-data android:name="io.furryr.file.addon.schema" android:value="1" />
+        <meta-data android:name="io.furryr.file.addon.dependency" android:value="io.furryr.addon.fixture.producer" />
+
+        <activity
+            android:name=".ConsumerActivity"
+            android:exported="false" />
+    </application>
+</manifest>

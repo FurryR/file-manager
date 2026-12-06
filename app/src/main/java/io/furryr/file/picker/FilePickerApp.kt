@@ -5,11 +5,15 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import io.furryr.file.ui.icons.Icons
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -43,12 +47,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import io.furryr.file.AppWorld
+import io.furryr.file.addon.api.AppWorld
 import io.furryr.file.DefaultPath
 import io.furryr.file.R
-import io.furryr.file.container.ContainerUris
 import io.furryr.file.core.DirectoryStats
 import io.furryr.file.core.Path
 import io.furryr.file.core.VFile
@@ -57,20 +61,27 @@ import io.furryr.file.core.VNode
 import io.furryr.file.core.exception.NodeNotFoundException
 import io.furryr.file.core.runCatchingCancellable
 import io.furryr.file.core.model.FileEntry
+import io.furryr.file.core.model.ProviderStat
+import io.furryr.file.addon.api.RendererBase
+import io.furryr.file.addon.api.RendererContext
+import io.furryr.file.addon.api.RendererContent
+import io.furryr.file.addon.api.EntrySelectionMode
+import io.furryr.file.addon.api.EntrySelectionHost
+import io.furryr.file.addon.api.SelectCapabilities
 import io.furryr.file.home.HomeStore
-import io.furryr.file.render.DefaultRendererErrorView
-import io.furryr.file.render.FolderContent
-import io.furryr.file.render.FolderListing
 import io.furryr.file.ui.components.BottomToolbar
 import io.furryr.file.ui.components.BottomToolbarAction
+import io.furryr.file.ui.components.VerticalToolbar
 import io.furryr.file.ui.components.FileDrawer
 import io.furryr.file.ui.components.TitleBlock
 import io.furryr.file.ui.shell.PathEditScrim
+import io.furryr.file.ui.shell.windowIsLandscape
 import io.furryr.file.ui.state.rememberLocationCollections
 import io.furryr.file.ui.util.PathSuggestion
 import io.furryr.file.ui.util.PathSuggestionSource
 import io.furryr.file.ui.util.PathSuggestions
 import io.furryr.file.ui.util.errorText
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -96,21 +107,17 @@ fun FilePickerApp(
     onCreated: (VFile) -> Unit,
 ) {
     val context = LocalContext.current
+    val landscape = windowIsLandscape()
+    val density = LocalDensity.current
     val scope = rememberCoroutineScope()
-    val listing = remember(world.vfs) {
-        FolderListing(
-            vfs = world.vfs,
-            scope = scope,
-            onSelectionChanged = { _, _, _ -> },
-            clipboardAware = false,
-        )
-    }
-    DisposableEffect(listing) {
-        onDispose { listing.close() }
-    }
-
+    var select by remember(world) { mutableStateOf<SelectCapabilities?>(null) }
+    var activeRenderer by remember(world) { mutableStateOf<RendererBase<*>?>(null) }
+    var rendererContent by remember(world) { mutableStateOf<RendererContent?>(null) }
+    var rendererHost by remember(world) { mutableStateOf<RendererContext?>(null) }
+    var popupContent by remember(world) { mutableStateOf<(@Composable () -> Unit)?>(null) }
     var path by rememberSaveable { mutableStateOf(request.initialPath) }
     var triedFallback by rememberSaveable { mutableStateOf(false) }
+    var loadRevision by remember { mutableIntStateOf(0) }
     var createName by rememberSaveable { mutableStateOf(request.suggestedName) }
     var createBusy by remember { mutableStateOf(false) }
     var operationError by remember { mutableStateOf<String?>(null) }
@@ -134,6 +141,12 @@ fun FilePickerApp(
 
     var titleEditing by remember { mutableStateOf(false) }
     var topBarBounds by remember { mutableStateOf<Rect?>(null) }
+    var sideBarWidthPx by remember { mutableStateOf(0f) }
+    val sideBarWidth = if (landscape) with(density) { sideBarWidthPx.toDp() } else 0.dp
+
+    DisposableEffect(world) {
+        onDispose { activeRenderer?.dispose() }
+    }
 
     val entryFilter: (FileEntry) -> Boolean = remember(request.mode, request.mimeTypes) {
         { entry ->
@@ -145,16 +158,15 @@ fun FilePickerApp(
         }
     }
 
-    val loadedFolder = listing.loadedFolder.takeIf { listing.loadedPath == path }
+    val loadedFolder = select?.loadedFolder?.takeIf { select?.loadedPath == path }
     val parentPath = (loadedFolder?.parent?.path
         ?: runCatching { Path.parse(path).parent() }.getOrNull())
         ?.toString()
-    val selectedFiles = directFile?.let { listOf(it) } ?: listing.selectedEntries.mapNotNull { entry ->
-        listing.nodesByName[entry.name] as? VFile
-    }
+    val selectedFiles = directFile?.let { listOf(it) }
+        ?: select?.selectedEntries?.mapNotNull { select?.nodeFor(it) as? VFile }.orEmpty()
 
     fun clearTransient() {
-        listing.clearSelection()
+        select?.clearSelection()
         directFile = null
         operationError = null
     }
@@ -199,19 +211,20 @@ fun FilePickerApp(
 
     // The picker's opener only selects; this is the one callback it reaches.
     val selection = world.pickerSelection
-    DisposableEffect(selection, listing) {
+    DisposableEffect(selection, select) {
         selection?.onSelect = { file ->
             scope.launch {
+                val current = select ?: return@launch
                 directFile = null
-                val entry = listing.entries.firstOrNull {
+                val entry = current.entries.firstOrNull {
                     !it.isDirectory && it.name == file.name
                 } ?: return@launch
                 if (request.allowMultiple) {
-                    listing.toggleSelection(entry)
+                    current.toggleSelection(entry)
                 } else {
-                    listing.setSelection(
+                    current.setSelection(
                         setOf(entry.path),
-                        listing.entries.indexOf(entry),
+                        current.entries.indexOf(entry),
                     )
                 }
             }
@@ -219,12 +232,12 @@ fun FilePickerApp(
         onDispose { selection?.onSelect = null }
     }
 
-    LaunchedEffect(listing.error, listing.loadedPath, path) {
-        if (listing.error == null && listing.loadedPath == path) {
+    LaunchedEffect(select?.error, select?.loadedPath, path) {
+        if (select?.error == null && select?.loadedPath == path) {
             triedFallback = true
             return@LaunchedEffect
         }
-        if (listing.error != null && !triedFallback && path == request.initialPath && path != "/") {
+        if (select?.error is NodeNotFoundException && !triedFallback && path == request.initialPath && path != "/") {
             triedFallback = true
             replacePath("/")
         }
@@ -249,6 +262,88 @@ fun FilePickerApp(
                 }
                 renderer.dispose()
             }.onFailure { operationError = context.errorText(it) }
+        }
+    }
+
+    fun refresh() {
+        val current = select
+        if (current == null) loadRevision++ else current.refreshListing(animate = false)
+    }
+
+    // Compose the renderer's committed view, just like the main shell. Only
+    // entry filtering and selection belong to the picker.
+    LaunchedEffect(path, world, loadRevision) {
+        select = null
+        rendererContent = null
+        rendererHost = null
+        activeRenderer?.dispose()
+        activeRenderer = null
+        val hostScope = scope
+        val hostContext = context
+        val host = object : RendererContext, EntrySelectionHost {
+            override val scope = hostScope
+            override val context = hostContext
+            override val vfs = world.vfs
+            override val worldId = world.id
+            override val opener = world.opener
+            override val entrySelectionMode = EntrySelectionMode(
+                multiple = request.allowMultiple,
+                filter = entryFilter,
+            )
+            override fun navigate(node: VNode, rendererId: String?) {
+                if (node is VFolder) navigate(node.path.toString())
+            }
+            override fun openEntry(entry: FileEntry, node: VNode?) = open(entry, node)
+            override fun updateTitle(title: String?) = Unit
+            override fun reportError(error: Throwable) {
+                operationError = context.errorText(error)
+            }
+            @Composable
+            override fun ErrorContent(error: Throwable, retry: () -> Unit) {
+                io.furryr.file.render.DefaultRendererErrorView.Content(error, this, retry)
+            }
+            override fun dismissPending() = Unit
+            override suspend fun <T> popup(content: @Composable ((T) -> Unit) -> Unit): T? {
+                if (rendererHost !== this || popupContent != null) return null
+                val result = CompletableDeferred<T?>()
+                val popup: @Composable () -> Unit = { content { result.complete(it) } }
+                popupContent = popup
+                return try {
+                    result.await()
+                } finally {
+                    if (popupContent === popup) popupContent = null
+                }
+            }
+            override fun commit(content: RendererContent) {
+                rendererHost = this
+                rendererContent = content
+            }
+            override fun openFile(file: VFile, stat: ProviderStat?) = Unit
+            override fun copyFile(file: VFile, stat: ProviderStat?) = Unit
+            override fun shareFile(file: VFile, stat: ProviderStat?) = Unit
+        }
+        runCatchingCancellable {
+            val renderer = withContext(Dispatchers.IO) {
+                val folder = world.vfs.folder(path).getOrThrow()
+                world.opener.route(folder)
+            }
+            activeRenderer = renderer
+            renderer.enter(host)
+            select = renderer.capabilities.select
+        }.onFailure { error ->
+            activeRenderer?.dispose()
+            activeRenderer = null
+            select = null
+            if (error is NodeNotFoundException && !triedFallback && path == request.initialPath && path != "/") {
+                triedFallback = true
+                replacePath("/")
+            } else {
+                host.commit { ctx, _, modifier ->
+                    Box(modifier) {
+                        ctx.ErrorContent(error) { loadRevision++ }
+                    }
+                }
+            }
         }
     }
 
@@ -290,7 +385,7 @@ fun FilePickerApp(
             drawerState.close()
             runCatchingCancellable {
                 val file = withContext(Dispatchers.IO) { world.vfs.file(url).getOrThrow() }
-                listing.clearSelection()
+                select?.clearSelection()
                 directFile = file
                 operationError = null
             }.onFailure { operationError = context.errorText(it) }
@@ -389,95 +484,33 @@ fun FilePickerApp(
                 vfs = world.vfs,
                 darkTheme = darkTheme,
                 onToggleTheme = onToggleTheme,
-                onHomeClick = {
-                    navigate(DefaultPath)
-                    closeDrawer()
-                },
-                onRootClick = {
-                    navigate("/")
-                    closeDrawer()
-                },
-                onContainerClick = { name ->
-                    navigate(ContainerUris.forContainer(name) + "/")
-                    closeDrawer()
-                },
-                onNewContainer = {},
                 onSettingsClick = {},
                 allowEdit = false,
                 showTools = false,
                 localOnly = request.localOnly,
-                localOrder = locations.localLocations.map { it.id },
-                localLocations = locations.localLocations,
-                onAddLocalPath = {},
-                onLocalClick = { location ->
-                    navigate(location.path)
-                    closeDrawer()
+                // A picker has no browser opener; a live URL is one online
+                // file, so it is selected directly instead of being listed.
+                locationEntries = locations.locationEntries.mapValues { (_, entries) ->
+                    entries.filter { !request.localOnly || it.local }
                 },
-                onLocalRename = { _, _ -> },
-                onLocalDelete = {},
-                onLocalReorder = { _, _ -> },
-                safRefreshKey = locations.safRefreshKey,
-                safLocations = locations.safLocations,
-                safOrder = locations.safLocations.map { it.hexId },
-                onAddLocation = {},
-                onUseExternalStorage = {},
-                onSafClick = { hexId ->
-                    navigate("saf:///$hexId")
-                    closeDrawer()
+                onOpenLocation = { entry ->
+                    val live = request.mode == PickerMode.OPEN && runCatching {
+                        val scheme = io.furryr.file.core.Path.parse(entry.root).scheme
+                        scheme != null && world.vfs.provider(scheme)?.liveFile(entry.root) != null
+                    }.getOrDefault(false)
+                    if (live) {
+                        selectWebLocation(entry.root)
+                    } else {
+                        navigate(entry.root)
+                        closeDrawer()
+                    }
                 },
-                onSafRename = { _, _ -> },
-                onSafDelete = {},
-                onSafReorder = { _, _ -> },
-                ftpRefreshKey = locations.ftpRefreshKey,
-                ftpLocations = locations.ftpLocations,
-                ftpOrder = locations.ftpLocations.map { it.host },
-                onAddFtp = { _, _, _, _, _ -> },
-                onFtpSave = { _, _, _, _, _, _ -> },
-                onFtpClick = { host ->
-                    navigate("ftp://$host/")
-                    closeDrawer()
-                },
-                onFtpDelete = {},
-                onFtpReorder = { _, _ -> },
-                sftpRefreshKey = locations.sftpRefreshKey,
-                sftpLocations = locations.sftpLocations,
-                sftpOrder = locations.sftpLocations.map { it.host },
-                onAddSftp = { _, _, _, _, _ -> },
-                onSftpSave = { _, _, _, _, _, _ -> },
-                onSftpClick = { host ->
-                    navigate("sftp://$host/")
-                    closeDrawer()
-                },
-                onSftpDelete = {},
-                onSftpReorder = { _, _ -> },
-                remoteLocations = locations.remoteLocations,
-                remoteOrder = locations.remoteLocations.map { it.id },
-                onAddRemote = {},
-                onRemoteSave = {},
-                onRemoteClick = { location ->
-                    navigate(location.uri)
-                    closeDrawer()
-                },
-                onRemoteDelete = {},
-                onRemoteReorder = { _, _ -> },
-                // A picker has no browser opener; a live URL is one online file,
-                // so it is selected directly instead of being listed.
-                webLocations = if (request.mode == PickerMode.OPEN && !request.localOnly) {
-                    locations.webLocations
-                } else {
-                    emptyList()
-                },
-                onAddWeb = { _, _ -> },
-                onWebClick = ::selectWebLocation,
-                onWebRename = { _, _ -> },
-                onWebDelete = {},
-                webOrder = emptyList(),
-                onWebReorder = { _, _ -> },
             )
         },
     ) {
         Box(Modifier.fillMaxSize()) {
             Scaffold(
+                modifier = Modifier.padding(end = sideBarWidth),
                 topBar = {
                     Column(
                         modifier = Modifier
@@ -492,8 +525,8 @@ fun FilePickerApp(
                             title = {
                                 TitleBlock(
                                     path = path,
-                                    info = if (listing.loadedPath == path) {
-                                        listing.directoryInfo
+                                    info = if (select?.loadedPath == path) {
+                                        select?.directoryInfo ?: DirectoryStats()
                                     } else {
                                         DirectoryStats()
                                     },
@@ -505,6 +538,7 @@ fun FilePickerApp(
                                     detail = if (selectedFiles.isNotEmpty()) selectLabel else null,
                                     suggestionSource = pathSuggestionSource,
                                     suggestionAnchor = topBarBounds,
+                                    suggestionRightInset = sideBarWidth,
                                     onSuggestion = ::chooseTitleSuggestion,
                                     onEditingChange = { titleEditing = it },
                                 )
@@ -537,7 +571,7 @@ fun FilePickerApp(
                                             text = { Text(stringResource(R.string.refresh)) },
                                             leadingIcon = { Icon(Icons.Default.Refresh, null) },
                                             onClick = {
-                                                listing.refresh(animate = false)
+                                                refresh()
                                                 showMenu = false
                                             },
                                         )
@@ -583,17 +617,19 @@ fun FilePickerApp(
                                 }
                             }
                         }
-                        BottomToolbar(
-                            canGoBack = false,
-                            canGoForward = false,
-                            canGoParent = false,
-                            onBack = {},
-                            onForward = {},
-                            onCreate = {},
-                            onTerminal = {},
-                            onParent = {},
-                            actions = bottomActions,
-                        )
+                        if (!landscape) {
+                            BottomToolbar(
+                                canGoBack = false,
+                                canGoForward = false,
+                                canGoParent = false,
+                                onBack = {},
+                                onForward = {},
+                                onCreate = {},
+                                onTerminal = {},
+                                onParent = {},
+                                actions = bottomActions,
+                            )
+                        }
                     }
                 },
             ) { padding ->
@@ -602,37 +638,36 @@ fun FilePickerApp(
                         .fillMaxSize()
                         .padding(padding),
                 ) {
-                    FolderContent(
-                        listing = listing,
-                        path = path,
-                        worldId = world.id,
-                        committedPath = path,
-                        onOpenEntry = ::open,
-                        onLongPress = { entry ->
-                            if (request.allowMultiple && !entry.isDirectory) {
-                                directFile = null
-                                listing.toggleSelection(entry)
-                            }
-                        },
-                        clipboardAware = false,
-                        singleSelection = !request.allowMultiple,
-                        entryFilter = entryFilter,
-                        navigateFoldersInSelection = true,
-                    )
-                    val listingError = listing.error
-                    if (listingError != null && !listing.isLoading) {
-                        DefaultRendererErrorView.Content(listingError) {
-                            listing.refresh(animate = false)
-                        }
-                    } else if (listing.isLoading && listing.entries.isEmpty()) {
-                        CircularProgressIndicator(Modifier.align(Alignment.Center))
+                    val content = rendererContent
+                    val host = rendererHost
+                    if (content != null && host != null) {
+                        content(host, darkTheme, Modifier.fillMaxSize())
                     }
                 }
+            }
+            if (landscape) {
+                VerticalToolbar(
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .onGloballyPositioned { sideBarWidthPx = it.size.width.toFloat() }
+                        .windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Vertical)),
+                    canGoBack = false,
+                    canGoForward = false,
+                    canGoParent = false,
+                    onBack = {},
+                    onForward = {},
+                    onCreate = {},
+                    onTerminal = {},
+                    onParent = {},
+                    actions = bottomActions,
+                )
             }
             PathEditScrim(
                 visible = titleEditing,
                 topBarHeightPx = topBarBounds?.height ?: 0f,
+                endInset = sideBarWidth,
             )
         }
     }
+    popupContent?.invoke()
 }

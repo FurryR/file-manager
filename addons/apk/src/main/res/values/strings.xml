@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="addon_name">APK packages</string>
+    <string name="addon_description">Inspect APK details, install packages, and browse or export installed applications.</string>
+    <string name="apk_info">Application package</string>
+    <string name="apk_cannot_launch">This application has no launch activity</string>
+    <string name="apk_exported">APK exported</string>
+    <string name="apk_first_install">First installed</string>
+    <string name="apk_invalid">Cannot read this APK</string>
+    <string name="apk_last_update">Last updated</string>
+    <string name="apk_package_name">Package name</string>
+    <string name="apk_size">APK size</string>
+    <string name="installed_apps">Installed applications</string>
+    <string name="installed_apps_desc">Inspect, launch and extract installed applications</string>
+    <string name="installed_apps_count">%1$d apps</string>
+    <string name="installed_apps_search">Search applications</string>
+    <string name="installed_apps_sort">Sort by</string>
+    <string name="installed_apps_system">System</string>
+    <string name="installed_apps_user">User</string>
+    <string name="name_label">Name</string>
+    <string name="ok">OK</string>
+    <string name="warning">Warning</string>
+    <string name="apk_version_code">Version code</string>
+    <string name="apk_target_sdk">Target SDK</string>
+    <string name="apk_min_sdk">Minimum SDK</string>
+    <string name="apk_internal_dir">Internal directory</string>
+    <string name="apk_external_dir">External directory</string>
+    <string name="apk_path">Application path</string>
+    <string name="apk_actions">Actions</string>
+    <string name="apk_launch">Launch</string>
+    <string name="apk_details">App info</string>
+    <string name="apk_uninstall">Uninstall</string>
+    <string name="apk_extract">Extract</string>
+    <string name="apk_browse">Browse</string>
+    <string name="apk_install">Install</string>
+    <string name="open_with_title">Open with</string>
+</resources>

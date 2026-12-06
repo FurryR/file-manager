@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="addon_name">终端服务</string>
+    <string name="addon_description">将 run0 和 agent 命令行客户端连接到文件、终端和 AI 服务。</string>
+</resources>

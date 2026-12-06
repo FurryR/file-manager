@@ -1,7 +1,6 @@
 package io.furryr.file
 
 import android.app.Application
-import io.furryr.file.adblock.AdBlockEngine
 import io.furryr.file.crash.CrashReporter
 import io.furryr.file.picker.PickerTokens
 import java.io.File
@@ -20,8 +19,5 @@ class FileManagerApplication : Application() {
         runCatching { io.furryr.file.store.migrations.AppDataMigrations.runIfNeeded(this) }
         runCatching { PickerTokens.install(File(filesDir, "picker-token.bin")) }
         CrashReporter.install(this)
-        // Loads the serialized engine on a worker thread; a disabled blocker
-        // starts nothing.
-        AdBlockEngine.install(this)
     }
 }

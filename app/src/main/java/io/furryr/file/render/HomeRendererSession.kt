@@ -1,5 +1,15 @@
 package io.furryr.file.render
 
+import io.furryr.file.addon.api.PageSession
+import io.furryr.file.addon.api.PageState
+import io.furryr.file.addon.api.RendererContext
+import io.furryr.file.addon.api.TitleSlot
+import io.furryr.file.addon.api.RendererMenuItem
+import io.furryr.file.addon.api.RendererPath
+import io.furryr.file.addon.api.RendererBase
+import io.furryr.file.addon.api.FilterTitle
+import io.furryr.file.core.Path
+
 import android.content.Context
 import io.furryr.file.ui.icons.Icons
 import androidx.compose.runtime.getValue
@@ -101,7 +111,7 @@ internal class HomeRendererSession(
         openJob = currentHost.scope.launch {
             try {
                 val result = withContext(Dispatchers.IO) {
-                    currentHost.vfs.node(NodeAddress.parse(entry.location))
+                    currentHost.vfs.node(Path.parse(entry.location))
                 }
                 val node = result.getOrNull()
                 if (node == null) {
@@ -152,6 +162,7 @@ internal class HomeRendererSession(
         RendererMenuItem(
             title = context.getString(R.string.filter_title),
             icon = Icons.Default.FilterAlt,
+            priority = 100,
             onClick = ::toggleFilter,
         ),
     )

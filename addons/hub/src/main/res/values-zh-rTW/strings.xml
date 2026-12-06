@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="addon_name">終端服務</string>
+    <string name="addon_description">將 run0 和 agent 命令列用戶端連接至檔案、終端機和 AI 服務。</string>
+</resources>

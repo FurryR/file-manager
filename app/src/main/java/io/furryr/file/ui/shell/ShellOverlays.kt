@@ -1,5 +1,6 @@
 package io.furryr.file.ui.shell
 
+import io.furryr.file.addon.api.*
 import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -9,30 +10,31 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import io.furryr.file.R
+import io.furryr.file.AddonHost
 import io.furryr.file.core.VNode
 import io.furryr.file.core.model.FileEntry
 import io.furryr.file.isHomePath
 import io.furryr.file.model.FileTab
 import io.furryr.file.model.OperationProgress
-import io.furryr.file.render.TerminalFactory
+import io.furryr.file.addon.api.TerminalFactory
 import io.furryr.file.shell.ShellModal
+import io.furryr.file.addon.api.TerminalTab
+import io.furryr.file.addon.api.terminal.TerminalRegistry
 import io.furryr.file.terminal.TerminalSheet
-import io.furryr.file.terminal.TerminalTab
 import io.furryr.file.ui.components.EntryPropertiesDialog
-import io.furryr.file.ui.components.OperationProgressDialog
 import io.furryr.file.ui.components.PageRow
 import io.furryr.file.ui.components.PageSheet
 import io.furryr.file.ui.components.SessionManagerDialog
@@ -58,9 +60,10 @@ internal fun PageSheetOverlay(
     )
 }
 
-/** Terminal sheet whose create action is the active renderer's capability. */
+/** Terminal sheet; the tab list belongs to the world that is showing it. */
 @Composable
 internal fun TerminalSheetOverlay(
+    terminals: TerminalRegistry,
     visible: Boolean,
     dragPx: Float,
     topInsetPx: Float,
@@ -70,18 +73,17 @@ internal fun TerminalSheetOverlay(
     onDropAccepted: () -> Unit,
 ) {
     TerminalSheet(
+        terminals = terminals,
         visible = visible,
         dragPx = dragPx,
         landscape = isLandscape(),
         topInsetPx = topInsetPx,
+        // The factory is the capability: its absence disables creation while
+        // existing terminals stay reachable.
+        newTerminal = terminalFactory?.let { factory -> { terminalContext: Context -> factory.create(terminalContext) } },
         onDismiss = onDismiss,
         onShow = onShow,
         onDropAccepted = onDropAccepted,
-        // The factory is the capability: its absence disables creation while
-        // existing terminals stay reachable.
-        newTerminal = terminalFactory?.let { factory ->
-            { terminalContext: Context -> factory.create(terminalContext) }
-        },
     )
 }
 
@@ -103,24 +105,6 @@ internal fun SessionManagerOverlay(
         onClose = onClose,
         onMove = onMove,
         onDismiss = onDismiss,
-    )
-}
-
-@Composable
-internal fun ContainerErrorOverlay(
-    reason: String?,
-    onDismiss: () -> Unit,
-) {
-    if (reason == null) return
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.container_create_failed)) },
-        text = { Text(reason) },
-        confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.confirm))
-            }
-        },
     )
 }
 

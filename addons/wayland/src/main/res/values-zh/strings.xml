@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="addon_name">Wayland 显示</string>
+    <string name="addon_description">通过 Wayland 合成器显示 Linux 图形应用，并转发触控和键盘输入。</string>
+    <string name="wayland_viewer">Wayland 查看器</string>
+    <string name="wayland_viewer_desc">容器内嵌 Wayland 桌面</string>
+</resources>

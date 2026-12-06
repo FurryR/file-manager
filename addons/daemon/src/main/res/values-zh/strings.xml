@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="addon_name">守护进程</string>
+    <string name="addon_description">运行文件系统操作和命令执行的原生后端，支持 root 和 Shizuku。</string>
+    <string name="startup">启动</string>
+    <string name="root_enabled">请求 root 权限</string>
+    <string name="root_enabled_desc">以 root 权限运行 daemon</string>
+    <string name="shell_enabled">请求 Shell 权限</string>
+    <string name="shell_enabled_desc">在无 root 权限时尝试请求 Shizuku 权限</string>
+    <string name="custom_su">自定义 su 命令</string>
+    <string name="custom_su_desc">默认检测的 su 命令不会被保存</string>
+    <string name="su_path">su 路径</string>
+    <string name="confirm">确定</string>
+    <string name="cancel">取消</string>
+    <string name="permission_change_close_terminals">应用此更改会关闭所有终端，并停止其中运行的命令。是否继续？</string>
+    <string name="daemon_runtime_summary">%1$d 个容器</string>
+</resources>

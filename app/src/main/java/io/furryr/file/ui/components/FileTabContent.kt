@@ -35,7 +35,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.furryr.file.R
 import io.furryr.file.model.FileTab
-import io.furryr.file.model.PageIcon
+import io.furryr.file.addon.api.PageIcon
 import kotlin.math.roundToInt
 
 @Composable

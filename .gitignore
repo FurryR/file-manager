@@ -32,7 +32,7 @@ Thumbs.db
 /native/wayland/third_party/
 
 # xkeyboard-config data installed by scripts/fetch-xkbdata.sh
-/app/src/main/assets/xkb/
+/native/build/owners/
 
 # libsepol static archive + headers installed by native/build-libsepol.sh
 /native/sepolicy/prefix/
@@ -44,7 +44,6 @@ Thumbs.db
 node_modules/
 /tools/devtools/.dist/
 /tools/devtools/.locale-cache/
-/app/src/main/assets/devtools/
 
 # Local environment
 .env

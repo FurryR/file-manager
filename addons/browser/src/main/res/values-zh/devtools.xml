@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="devtools_connecting">正在启动 Chrome DevTools…</string>
+    <string name="devtools_unavailable">DevTools 无法附加到此页面。</string>
+    <string name="devtools_retry">重试</string>
+    <string name="devtools_page_closed">页面已关闭，DevTools 已断开。</string>
+</resources>

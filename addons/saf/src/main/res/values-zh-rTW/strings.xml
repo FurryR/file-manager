@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="addon_name">儲存存取架構</string>
+    <string name="addon_description">使用已授予的權限存取透過 Android 系統檔案選擇器選定的資料夾。</string>
+    <string name="saf_location_title">SAF 目錄</string>
+    <string name="saf_location_desc">透過系統檔案選擇器授權的資料夾。</string>
+    <string name="saf_location_name">名稱</string>
+    <string name="saf_use_system_location">使用系統位置</string>
+</resources>

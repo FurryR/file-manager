@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="addon_name">資料夾</string>
+    <string name="addon_description">瀏覽資料夾，透過選取、複製、移動和刪除操作管理檔案。</string>
+</resources>

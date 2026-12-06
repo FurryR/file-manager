@@ -1,49 +1,117 @@
 package io.furryr.file
 
 import android.content.Context
+import android.content.Intent
 import android.util.Log
-import io.furryr.file.agent.AgentEnvironment
-import io.furryr.file.agent.AgentSettings
-import io.furryr.file.cache.CacheJanitor
-import io.furryr.file.container.ContainerDaemonLauncher
-import io.furryr.file.container.ContainerProvider
-import io.furryr.file.container.ContainerRuntime
-import io.furryr.file.container.ContainerUris
-import io.furryr.file.core.ContentKind
-import io.furryr.file.core.ContentTypes
+import io.furryr.file.model.summary
+import io.furryr.file.ui.util.errorText
 import io.furryr.file.core.FileProvider
 import io.furryr.file.core.FileWorld
-import io.furryr.file.daemon.DaemonManager
-import io.furryr.file.daemon.HubActions
-import io.furryr.file.daemon.HubLocation
-import io.furryr.file.editor.EditorFactory
-import io.furryr.file.editor.EditorLanguages
 import io.furryr.file.forward.ShareToken
-import io.furryr.file.lsp.LspCatalog
 import io.furryr.file.home.HomeStore
-import io.furryr.file.provider.DocumentFileProvider
-import io.furryr.file.provider.FtpProvider
-import io.furryr.file.provider.LocalProvider
+import io.furryr.file.addon.runtime.AddonRuntime
+import io.furryr.file.addon.runtime.forAddon
+import io.furryr.file.addon.api.AddonTheme
+import io.furryr.file.addon.api.AppWorld
+import io.furryr.file.addon.api.FileWorlds
+import io.furryr.file.addon.api.LocationTarget
+import io.furryr.file.addon.api.PickerSelection
+import io.furryr.file.ui.theme.FileManagerTheme
+import io.furryr.file.picker.PickerSelectFactory
 import io.furryr.file.provider.ProviderSchemes
-import io.furryr.file.provider.SAFProvider
-import io.furryr.file.provider.SftpProvider
-import io.furryr.file.provider.remote.RemoteProviders
-import io.furryr.file.provider.remote.SshTerminals
-import io.furryr.file.provider.web.HttpProvider
-import io.furryr.file.provider.web.WebTransfers
-import io.furryr.file.proxy.ArchiveProxy
 import io.furryr.file.render.GenericFactory
-import io.furryr.file.render.WebFactory
-import io.furryr.file.render.WebTransferService
-import io.furryr.file.settings.PulseSettings
-import io.furryr.file.store.LocalLocationStore
-import io.furryr.file.store.LocationStores
+import io.furryr.file.store.LocationDatabase
 import io.furryr.file.store.LocationsRepository
-import io.furryr.file.store.WebLocationStore
-import io.furryr.file.userscript.UserScriptEngine
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import java.io.File
 
 private var processInstalled = false
-private var runtimeListenerInstalled = false
+
+/** Process-owned addon runtime: addons are imported once and activated once. */
+object AddonHost {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    lateinit var runtime: AddonRuntime
+        private set
+
+    /** True once a runtime exists; callers may read [runtime] without a lateinit crash. */
+    val isInstalled: Boolean get() = ::runtime.isInitialized
+
+    /**
+     * Worlds built before activation finished; contributions run once the
+     * generation exists. A world is never rebuilt, it just gets its routes late.
+     */
+    private val pending = java.util.concurrent.CopyOnWriteArrayList<AppWorld>()
+    fun install(
+        context: Context,
+        exports: (io.furryr.file.addon.AddonRegistry) -> Unit = {},
+    ) {
+        AddonTheme.host = { darkTheme, content -> FileManagerTheme(darkTheme, content) }
+        runtime = AddonRuntime(AppLocale.wrap(context.applicationContext), scope)
+        // Host-side exports (location stores, credential sources) must exist
+        // before a addon can `require` them.
+        exports(runtime.registry)
+        // Addons must be active before the first world exists: the local
+        // provider and the daemon capability are addon contributions now, and
+        // the app fetches its default route from the world it builds.
+        runCatching { loadAddons(context.applicationContext) }
+            .onFailure { Log.e("AddonHost", "Addon activation failed", it) }
+        applyNow()
+    }
+
+    /** Applies every `App.world {}` callback to [world], now or when activation ends. */
+    fun contribute(world: AppWorld) {
+        if (!isInstalled || runtime.generation() == null) {
+            pending += world
+            return
+        }
+        runtime.registerWorlds(world)
+    }
+
+    private fun applyNow() {
+        pending.forEach { runtime.registerWorlds(it) }
+        pending.clear()
+    }
+
+    /** Launch one of a addon's declared activities through its launch-mode stub. */
+    fun launchActivity(context: Context, addonId: String, className: String): Result<Unit> =
+        runCatching {
+            context.startActivity(requireNotNull(activityIntent(context, addonId, className)))
+        }
+
+    /** The stub intent, for an activity-result launcher. */
+    fun activityIntent(
+        context: Context,
+        addonId: String,
+        className: String,
+        configure: Intent.() -> Unit = {},
+    ): Intent? {
+        val descriptor = runtime.generation()?.byId?.get(addonId) ?: return null
+        return Intent().setClassName(addonId, className)
+            .forAddon(addonId, context.packageName, descriptor.launchModeOf(className))
+            .also(configure)
+    }
+
+    private fun loadAddons(context: Context) {
+        val names = context.assets.open("addons/index.json").use { input ->
+            val array = org.json.JSONArray(String(input.readBytes(), Charsets.UTF_8))
+            (0 until array.length()).map { array.getString(it) }
+        }
+        val staging = File(context.cacheDir, "addon-staging").apply { mkdirs() }
+        val imported = names.map { name ->
+            val apk = File(staging, name)
+            context.assets.open("addons/$name").use { input ->
+                apk.outputStream().use(input::copyTo)
+            }
+            runtime.importBuiltinApk(apk)
+        }
+        imported.forEach { runtime.select(it.id, it.sha256) }
+        runtime.activate(1L)
+    }
+}
 
 /**
  * Process-owned services. These are resources, not registrations: one daemon
@@ -54,55 +122,35 @@ private var runtimeListenerInstalled = false
 fun ensureProcessServices(context: Context) {
     if (processInstalled) return
     val appContext = context.applicationContext
-    val prefs = appContext.getSharedPreferences("settings", Context.MODE_PRIVATE)
 
-    DaemonManager.init(appContext)
-    LocationStores.init(appContext)
-    LocalLocationStore.init(appContext)
-    WebLocationStore.init(appContext)
+    LocationDatabase.init(appContext)
     HomeStore.init(appContext)
-    // A remote handle may be read after the activity is gone; the provider-side
-    // registry asks the app to keep its foreground service alive.
-    WebTransfers.init { WebTransferService.start(appContext) }
-    AgentSettings.install(appContext)
-    runCatching { UserScriptEngine.load(appContext) }
-        .onFailure { Log.e("UserScript", "Could not load installed scripts", it) }
-    PulseSettings.install(appContext)
-    // Languages added through the settings page still get an editor entry, so
-    // a new extension is editable before any TextMate grammar exists.
-    LspCatalog.load(appContext).editorLanguages().forEach { language ->
-        if (language.id !in EditorLanguages.languageIds) {
-            EditorLanguages.registerLanguage(
-                EditorLanguages.LanguageSpec(language.id, language.extensions, language.label),
-            )
-        }
+    io.furryr.file.addon.api.ForwardUri.buildPath = { address, facts, worldId ->
+        io.furryr.file.forward.ForwardFileProvider.buildUri(
+            path = address,
+            facts = io.furryr.file.forward.ForwardFacts(facts.name, facts.size, facts.mime),
+            worldId = worldId,
+        )
     }
+    io.furryr.file.addon.api.ForwardUri.build = { file, facts, worldId ->
+        io.furryr.file.forward.ForwardFileProvider.buildUri(
+            file = file,
+            facts = io.furryr.file.forward.ForwardFacts(facts.name, facts.size, facts.mime),
+            worldId = worldId,
+        )
+    }
+    AddonHost.install(appContext) { app ->
+        // Records an addon cannot read itself: the host owns the database and
+        // hands the source through the addon API, so no addon opens SQLite.
+        // Exported here, before any addon activates.
+        app.export(io.furryr.file.addon.api.location.LocationStore::class.java, io.furryr.file.store.LocationDatabase)
+        app.export(io.furryr.file.addon.api.BookmarkAccess::class.java, io.furryr.file.home.Bookmarks)
+    }
+    RuntimeForegroundService.install(appContext, AddonHost.runtime.registry.runtimeWork())
     // Shared content:// URIs outlive the activity and the process, like picker
     // document ids; keep their signing key in app-private storage.
     ShareToken.install(java.io.File(appContext.filesDir, "share-token.bin"))
-    DaemonManager.configure(
-        rootEnabled = prefs.getBoolean("root_enabled", false),
-        shellEnabled = prefs.getBoolean("shell_enabled", false),
-        suPath = prefs.getString("su_path", "") ?: "",
-    )
-    // Let the app decide how named (container) daemons are launched.
-    DaemonManager.setLauncher { request -> ContainerDaemonLauncher.command(appContext, request) }
-    // Keep the runtime service (and its notification) alive while any
-    // container daemon is running.
-    if (!runtimeListenerInstalled) {
-        runtimeListenerInstalled = true
-        DaemonManager.addNamedChangeListener {
-            if (DaemonManager.connectedNamedCount() > 0) {
-                RuntimeForegroundService.start(appContext)
-            }
-        }
-    }
     processInstalled = true
-    // Reclaim container runtime dirs left by a killed process, a deleted
-    // container or a rename. Cache-only, background thread.
-    Thread {
-        runCatching { CacheJanitor.sweep(appContext) }
-    }.apply { isDaemon = true }.start()
     // A persisted document URI names a world that may not be live yet. Rebuild
     // it from the persisted locations instead of failing the read.
     FileWorlds.factory = { id -> buildAppWorld(appContext, id, manager = id == "app") }
@@ -110,77 +158,48 @@ fun ensureProcessServices(context: Context) {
 
 /**
  * Build one independent world. [manager] wires the features that only the full
- * file manager owns: container scope for the agent, `here` navigation and hub
- * location targets. A picker world builds the same file stack without them.
+ * file manager owns: location targets for external clients and `here`
+ * navigation. A picker world builds the same file stack without them.
+ *
+ * Providers and proxies come from addon registrations: the host owns no route
+ * table of its own, so a feature that is not registered simply has no scheme.
  */
 fun buildAppWorld(context: Context, id: String, manager: Boolean): AppWorld {
     ensureProcessServices(context)
     val appContext = context.applicationContext
 
-    val local = LocalProvider(appContext)
-    val providers = mutableListOf<FileProvider>(
-        local,
-        ContainerProvider(appContext),
-        DocumentFileProvider(appContext, LocationStores),
-        SAFProvider(appContext, LocationStores),
-        FtpProvider(LocationStores, appContext.cacheDir),
-        SftpProvider(LocationStores, appContext.cacheDir),
-        HttpProvider(ProviderSchemes.web),
-    )
-    providers += RemoteProviders.providers(appContext.cacheDir, LocationStores)
-
     val files = FileWorld()
-    files.vfs.setDefault(local)
-    for (provider in providers) files.vfs.register(provider)
-
     val picker = !manager
-    val selection = if (picker) io.furryr.file.picker.PickerSelection() else null
-    val opener = Opener(files)
-    if (picker) {
-        // A picker has no editor, browser or archive view. Every regular file
-        // goes to the one select action, so a click means "choose this file".
-        opener.registerFallback(
-            io.furryr.file.picker.PickerSelectFactory(requireNotNull(selection)),
-        )
-    } else {
-        // Structural views are world-local: `a.zip!/x` resolves through this
-        // world's registry, never a process-global one.
-        val archive = ArchiveProxy(appContext.cacheDir)
-        files.proxies.register("application/zip", archive)
-        opener.registerChooserOnly(
-            ArchiveOpener(files, archive, appContext.getString(R.string.open_with_archive)),
-        )
+    val selection = if (picker) PickerSelection() else null
+    val opener = Opener(files, addonFactories = manager)
+    val world = AppWorld(id, files, opener, selection)
 
-        val editor = EditorFactory(files, appContext.getString(R.string.open_with_editor))
-        val web = WebFactory(files, appContext.getString(R.string.open_with_browser))
-        opener.register("application/vnd.android.package-archive", ApkOpener(appContext.getString(R.string.apk_info)))
-        opener.register("text/html", web)
-        opener.register("application/xhtml+xml", web)
-        for (mime in ContentTypes.mimes) {
-            if (ContentTypes.isHtmlMime(mime)) continue
-            if (ContentTypes.kindOf(mime, "") == ContentKind.TEXT ||
-                ContentTypes.kindOf(mime, "") == ContentKind.CODE
-            ) {
-                opener.register(mime, editor)
-            }
-        }
+    // Addons register into this same world; there is no second route table.
+    // The host names no addon and requires no route here: an address whose
+    // scheme has no provider fails at the node resolve, not at startup.
+    AddonHost.contribute(world)
+
+    if (picker) {
+        // A picker has no renderer views. Every regular file goes to the one
+        // select action, so a click means "choose this file".
+        opener.registerFallback(PickerSelectFactory(requireNotNull(selection)))
+    } else {
+        // Structural views are world-local: the registered `application/zip`
+        // proxy resolves `a.zip!/x` inside this world.
+        opener.registerChooserOnly(
+            ArchiveOpener(files, appContext.getString(R.string.open_with_archive)),
+        )
         opener.registerFallback(GenericFactory { opener.options })
     }
 
-    val world = AppWorld(id, files, opener, local, providers, selection)
-
     if (manager) {
-        ContainerRuntime.isRunning = DaemonManager::isNamedConnected
-        // The agent names a container scope through this seam, so `:agent` never
-        // spells a container address itself.
-        AgentEnvironment.namedTargetRoot = { name -> ContainerUris.forContainer(name) }
-        HereNavigation.install(appContext)
-        HubActions.locationTargets = {
-            LocationsRepository.locations(appContext, local, files.vfs)
-                .filter { it.kind != "local" }
-                .map { HubLocation(kind = it.kind, label = it.title, root = it.root) }
+        // External clients name a location scope through this seam, so a client
+        // never spells a provider address itself.
+        world.locationTargets = {
+            LocationsRepository.locations(appContext, files.vfs)
+                .filter { !it.local }
+                .map { LocationTarget(it.id, it.title, it.root) }
         }
-        SshTerminals.configure(LocationStores)
     }
 
     return world

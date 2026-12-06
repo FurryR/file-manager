@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /*
- * Copies the built Chrome DevTools frontend into the app assets.
+ * Copies the built Chrome DevTools frontend into the browser addon's assets.
  *
  * The runtime never talks to npm: Gradle runs this once (and again only when
  * the package pin, this script or the app's `values-*` locales change), then
@@ -16,7 +16,11 @@ const project = resolve(here, '..');
 const repo = resolve(project, '..', '..');
 const packageDir = join(project, 'node_modules', '@devtools-anywhere', 'devtools-frontend');
 const dist = join(packageDir, 'dist');
-const output = join(repo, 'app', 'src', 'main', 'assets', 'devtools');
+// Gradle points this at the browser addon's generated assets; the
+// fallback keeps a manual `npm run sync` usable from a full checkout.
+const output = process.env.DEVTOOLS_OUT
+  ? resolve(process.env.DEVTOOLS_OUT)
+  : join(repo, 'addons', 'browser', 'build', 'generated', 'devtoolsAssets', 'devtools');
 // Stage outside the assets tree so an interrupted sync can never be packaged.
 const staging = join(project, '.dist');
 

@@ -14,8 +14,9 @@ import android.provider.OpenableColumns
 import android.system.ErrnoException
 import android.system.OsConstants
 import android.util.Log
+import android.system.Os
 import io.furryr.file.AppRuntime
-import io.furryr.file.FileWorlds
+import io.furryr.file.addon.api.FileWorlds
 import io.furryr.file.R
 import io.furryr.file.core.ContentTypes
 import io.furryr.file.core.Path
@@ -25,10 +26,7 @@ import io.furryr.file.core.VNode
 import io.furryr.file.core.exception.NodeNotFoundException
 import io.furryr.file.core.source.FileSource
 import io.furryr.file.core.source.OpenMode
-import io.furryr.file.daemon.source.FdFileSource
-import io.furryr.file.store.LocalLocationStore
-import io.furryr.file.store.LocationStores
-import io.furryr.file.store.RemoteLocationStore
+import io.furryr.file.addon.api.source.DescriptorSource
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -126,50 +124,19 @@ class PickerDocumentsProvider : DocumentsProvider() {
                 writable = true,
             ),
         )
-        LocalLocationStore.all().forEach { location ->
-            roots += RootSpec(
-                id = "local:${location.id}",
-                title = location.name.ifBlank { location.path },
-                summary = location.path,
-                path = location.path,
-                writable = true,
-            )
-        }
-        LocationStores.safLocations().forEach { location ->
-            roots += RootSpec(
-                id = "saf:${location.hexId}",
-                title = location.name.ifBlank { location.treeUri },
-                summary = location.treeUri,
-                path = Path.of("saf", segments = listOf(location.hexId)).toString(),
-                writable = true,
-            )
-        }
-        LocationStores.ftpServers().forEach { server ->
-            roots += RootSpec(
-                id = "ftp:${server.host}",
-                title = server.name.ifBlank { server.host },
-                summary = "ftp://${server.host}/",
-                path = "ftp://${server.host}/",
-                writable = true,
-            )
-        }
-        LocationStores.sftpServers().forEach { server ->
-            roots += RootSpec(
-                id = "sftp:${server.host}",
-                title = server.name.ifBlank { server.host },
-                summary = "sftp://${server.host}/",
-                path = "sftp://${server.host}/",
-                writable = true,
-            )
-        }
-        RemoteLocationStore.all().forEach { location ->
-            roots += RootSpec(
-                id = "remote:${location.id}",
-                title = location.name.ifBlank { location.uri },
-                summary = location.uri,
-                path = location.entryUri,
-                writable = true,
-            )
+        val world = context?.let { io.furryr.file.AppRuntime.appWorld(it) }
+        val supports = world?.files?.vfs?.providers().orEmpty()
+            .mapNotNull { it as? io.furryr.file.addon.api.location.LocationSupport }
+        supports.forEach { support ->
+            support.entries(requireNotNull(context)).forEach { entry ->
+                roots += RootSpec(
+                    id = "${support.locationWizard()?.provider ?: "vfs"}:${entry.id}",
+                    title = entry.title,
+                    summary = entry.subtitle.ifBlank { entry.root },
+                    path = entry.root,
+                    writable = true,
+                )
+            }
         }
         return roots
     }
@@ -407,9 +374,9 @@ class PickerDocumentsProvider : DocumentsProvider() {
         val readable = openMode != OpenMode.WRITE
         val writable = openMode != OpenMode.READ
         if (writable && truncate) runCatching { source.truncate(0) }
-        if (source is FdFileSource) {
+        if (source is DescriptorSource) {
             try {
-                return ParcelFileDescriptor.dup(source.fileDescriptor)
+                return source.duplicateDescriptor()
             } finally {
                 runCatching { source.close() }
             }

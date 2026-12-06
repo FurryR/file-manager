@@ -1,6 +1,7 @@
 package io.furryr.file.ui.state
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
@@ -8,111 +9,61 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import io.furryr.file.AppRuntime
+import io.furryr.file.core.LocationEntry
+import io.furryr.file.addon.api.location.LocationEvents
 import io.furryr.file.store.LocationsRepository
-import io.furryr.file.provider.model.FtpServer
-import io.furryr.file.provider.model.LocalLocation
-import io.furryr.file.provider.model.SafLocation
-import io.furryr.file.provider.model.SftpServer
-import io.furryr.file.provider.model.WebLocation
-import io.furryr.file.provider.remote.RemoteLocation
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+/**
+ * Drawer rows as the provider-owned entries expose them.
+ *
+ * One map covers every section that registered rows; the shell never reads a
+ * provider's typed store to draw the drawer, and a provider that changes its
+ * own rows calls [LocationEvents] so the drawer reloads.
+ */
 @Stable
-internal class LocationCollections {
-    var safLocations by mutableStateOf<List<SafLocation>>(emptyList())
+internal class LocationCollections(private val appContext: android.content.Context) {
+    var locationEntries by mutableStateOf<Map<String, List<LocationEntry>>>(emptyMap())
         private set
-    var safRefreshKey by mutableIntStateOf(0)
-        private set
-
-    var localLocations by mutableStateOf<List<LocalLocation>>(emptyList())
-        private set
-    var localRefreshKey by mutableIntStateOf(0)
+    var locationRefreshKey by mutableIntStateOf(0)
         private set
 
-    var ftpLocations by mutableStateOf<List<FtpServer>>(emptyList())
-        private set
-    var ftpRefreshKey by mutableIntStateOf(0)
-        private set
-
-    var sftpLocations by mutableStateOf<List<SftpServer>>(emptyList())
-        private set
-    var sftpRefreshKey by mutableIntStateOf(0)
-        private set
-
-    var remoteLocations by mutableStateOf<List<RemoteLocation>>(emptyList())
-        private set
-    var remoteRefreshKey by mutableIntStateOf(0)
-        private set
-
-    var webLocations by mutableStateOf<List<WebLocation>>(emptyList())
-        private set
-    var webRefreshKey by mutableIntStateOf(0)
-        private set
-
-    fun refreshSaf() {
-        safRefreshKey++
+    fun refreshLocations() {
+        locationRefreshKey++
     }
 
-    fun refreshLocal() {
-        localRefreshKey++
-    }
-
-    fun refreshFtp() {
-        ftpRefreshKey++
-    }
-
-    fun refreshSftp() {
-        sftpRefreshKey++
-    }
-
-    fun refreshRemote() {
-        remoteRefreshKey++
-    }
-
-    fun refreshWeb() {
-        webRefreshKey++
-    }
-
-    suspend fun loadSaf() {
-        safLocations = withContext(Dispatchers.IO) { LocationsRepository.safLocations() }
-    }
-
-    suspend fun loadLocal() {
-        localLocations = withContext(Dispatchers.IO) {
-            runCatching { LocationsRepository.localLocations() }.getOrDefault(emptyList())
+    /** Reloads every provider-owned row, grouped by its registered section. */
+    suspend fun loadLocations() {
+        val all = withContext(Dispatchers.IO) {
+            runCatching {
+                LocationsRepository.locationsBySection(
+                    appContext,
+                    AppRuntime.appWorld(appContext).files.vfs,
+                )
+            }.getOrDefault(emptyMap())
         }
-    }
-
-    suspend fun loadFtp() {
-        ftpLocations = withContext(Dispatchers.IO) { LocationsRepository.ftpServers() }
-    }
-
-    suspend fun loadSftp() {
-        sftpLocations = withContext(Dispatchers.IO) { LocationsRepository.sftpServers() }
-    }
-
-    suspend fun loadRemote() {
-        remoteLocations = withContext(Dispatchers.IO) {
-            runCatching { LocationsRepository.remoteLocations() }.getOrDefault(emptyList())
-        }
-    }
-
-    suspend fun loadWeb() {
-        webLocations = withContext(Dispatchers.IO) {
-            runCatching { LocationsRepository.webLocations() }.getOrDefault(emptyList())
-        }
+        locationEntries = all
     }
 }
 
 @Composable
 internal fun rememberLocationCollections(): LocationCollections {
-    val state = remember { LocationCollections() }
-    LaunchedEffect(state.safRefreshKey) { state.loadSaf() }
-    LaunchedEffect(state.localRefreshKey) { state.loadLocal() }
-    LaunchedEffect(state.ftpRefreshKey) { state.loadFtp() }
-    LaunchedEffect(state.sftpRefreshKey) { state.loadSftp() }
-    LaunchedEffect(state.remoteRefreshKey) { state.loadRemote() }
-    LaunchedEffect(state.webRefreshKey) { state.loadWeb() }
+    val context = androidx.compose.ui.platform.LocalContext.current.applicationContext
+    val state = remember(context) { LocationCollections(context) }
+    LaunchedEffect(state.locationRefreshKey) { state.loadLocations() }
+    LaunchedEffect(state) {
+        AppRuntime.appWorld(context).files.vfs.providers().forEach { provider ->
+            launch { provider.changes.collect { state.refreshLocations() } }
+        }
+    }
+    DisposableEffect(state) {
+        // A provider that changes its own rows (a new container, a stopped
+        // daemon) asks for a drawer reload through this one hook.
+        LocationEvents.notifyChanged = { state.refreshLocations() }
+        onDispose { LocationEvents.notifyChanged = {} }
+    }
     return state
 }

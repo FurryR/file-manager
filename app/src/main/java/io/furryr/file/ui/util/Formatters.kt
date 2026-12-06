@@ -9,19 +9,13 @@ import io.furryr.file.ui.util.formatSize
 import android.content.Context
 import android.webkit.MimeTypeMap
 import java.io.File
-import java.text.DateFormat
-import java.util.Date
 import java.util.Locale
 import io.furryr.file.R
 import io.furryr.file.core.Path
 
-private val modifiedTimeFormat: DateFormat =
-    DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT)
 private val sizeUnits = listOf("KiB", "MiB", "GiB", "TiB")
 private val trailingZeros = Regex("\\.?0+$")
 
-fun formatModifiedTime(timeMillis: Long): String =
-    modifiedTimeFormat.format(Date(timeMillis.coerceAtLeast(0L)))
 
 fun formatSize(bytes: Long): String {
     if (bytes < 1024) return "${bytes}B"
@@ -69,7 +63,8 @@ internal fun localFolderTitle(context: Context, path: Path): String? {
     return when {
         segments.isEmpty() -> context.getString(R.string.nav_root)
         segments.size == 3 && segments[0] == "storage" && segments[1] == "emulated" &&
-            segments[2].isNotEmpty() && segments[2].all(Char::isDigit) -> context.getString(R.string.picker_root)
+            segments[2].isNotEmpty() && segments[2].all(Char::isDigit) ->
+            context.getString(R.string.picker_root)
         else -> null
     }
 }

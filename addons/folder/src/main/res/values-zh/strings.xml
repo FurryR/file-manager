@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="addon_name">文件夹</string>
+    <string name="addon_description">浏览文件夹，通过选择、复制、移动和删除操作管理文件。</string>
+</resources>

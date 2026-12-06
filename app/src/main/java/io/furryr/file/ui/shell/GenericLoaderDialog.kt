@@ -31,25 +31,24 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.platform.LocalContext
+import io.furryr.file.addon.api.FactoryMetadata
+import io.furryr.file.addon.api.PageIcon
+import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.graphics.painter.BitmapPainter
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import io.furryr.file.R
-import io.furryr.file.core.OpenIcon
-import io.furryr.file.core.OpenOption
 
-/** Every opener describes its own icon and localized label; the shell maps icons. */
-private fun iconOf(icon: OpenIcon): ImageVector = when (icon) {
-    OpenIcon.ARCHIVE -> Icons.Default.Archive
-    OpenIcon.PAGE -> Icons.Default.Language
-    OpenIcon.EDITOR -> Icons.Default.Edit
-    OpenIcon.APK -> Icons.Default.Android
-    OpenIcon.SYSTEM -> Icons.AutoMirrored.Filled.OpenInNew
-    OpenIcon.GENERIC -> Icons.AutoMirrored.Filled.InsertDriveFile
+@Composable
+private fun iconPainter(icon: PageIcon): Painter = when (icon) {
+    is PageIcon.Vector -> rememberVectorPainter(icon.image)
+    is PageIcon.Bitmap -> remember(icon) { BitmapPainter(icon.image) }
 }
 
 /**
@@ -61,11 +60,12 @@ private fun iconOf(icon: OpenIcon): ImageVector = when (icon) {
 @Composable
 fun GenericLoaderDialog(
     title: String,
-    options: List<OpenOption>,
-    onPick: (OpenOption) -> Unit,
+    options: List<FactoryMetadata>,
+    onPick: (FactoryMetadata) -> Unit,
     onSystem: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val context = LocalContext.current
     var searching by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     val searchFocus = remember { FocusRequester() }
@@ -180,7 +180,7 @@ fun GenericLoaderDialog(
 
 @Composable
 private fun OpenOptionCell(
-    option: OpenOption,
+    option: FactoryMetadata,
     modifier: Modifier,
     onClick: () -> Unit,
 ) {
@@ -192,7 +192,7 @@ private fun OpenOptionCell(
             .padding(vertical = 10.dp, horizontal = 4.dp),
     ) {
         Icon(
-            iconOf(option.icon),
+            iconPainter(option.icon),
             contentDescription = null,
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.size(32.dp),

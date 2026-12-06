@@ -2,7 +2,7 @@
   "name": "file-manager-devtools",
   "private": true,
   "version": "1.0.0",
-  "description": "Vendors the official Chrome DevTools frontend into the app assets served by the WebView DevTools bridge.",
+  "description": "Vendors the official Chrome DevTools frontend into the browser addon's assets served by its WebView DevTools bridge.",
   "type": "module",
   "scripts": {
     "sync": "node scripts/sync.mjs"

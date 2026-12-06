@@ -2,7 +2,8 @@
 set -euo pipefail
 
 # Builds the Rust workspace for every requested Android ABI and stages the
-# resulting libraries under app/src/main/jniLibs/<abi>/.
+# resulting libraries under native/build/owners/<owner>/<abi>/ (plugin payloads).
+# The ad-block engine is the browser plugin's payload.
 #
 # Usage: bash native/build-android.sh [arm64-v8a|armeabi-v7a|x86|x86_64 ...]
 #
@@ -118,10 +119,17 @@ for abi in "${ABIS[@]}"; do
     ARCHIVER="$(cygpath -m "$ARCHIVER")"
   fi
 
+  # Only plugin payloads live in owner directories; nothing is copied into
+  # app/src/main/jniLibs.
   JNI_DIR="$ROOT_DIR/app/src/main/jniLibs/$abi"
-  # The compositor's build.rs stages libeglshim.so into jniLibs only when the
-  # directory already exists, so create it before cargo runs.
-  mkdir -p "$JNI_DIR"
+  OWNER_ROOT="$ROOT_DIR/native/build/owners"
+  DAEMON_DIR="$OWNER_ROOT/daemon/$abi"
+  UTILITY_DIR="$OWNER_ROOT/utility/$abi"
+  WAYLAND_DIR="$OWNER_ROOT/wayland/$abi"
+  BROWSER_DIR="$OWNER_ROOT/browser/$abi"
+  # The compositor's build.rs stages libeglshim.so into the Wayland owner
+  # directory only when it already exists, so create them before cargo runs.
+  mkdir -p "$JNI_DIR" "$DAEMON_DIR" "$UTILITY_DIR" "$WAYLAND_DIR" "$BROWSER_DIR"
 
   # Install only the target this invocation actually builds. This keeps a
   # debug build (arm64 by default) from downloading every release target;
@@ -145,17 +153,28 @@ for abi in "${ABIS[@]}"; do
   # NOTE: keep the daemon dynamically linked. proot crashes (SIGSEGV) on static
   # binaries; the dynamic daemon runs under proot as long as /apex (bionic) and
   # /system are bound into the guest.
-  cp "$NATIVE_DIR/target/$target/release/file_daemon" "$JNI_DIR/libfiledaemon.so"
+  OWNERS="${NATIVE_OWNERS:-all}"
+  want() { [[ "$OWNERS" == "all" || ",$OWNERS," == *",$1,"* ]]; }
+
+  if want daemon; then
+    cp "$NATIVE_DIR/target/$target/release/file_daemon" "$DAEMON_DIR/libfiledaemon.so"
+  fi
   # Smithay-based Wayland compositor. Requires libxkbcommon first:
   #   bash native/build-xkbcommon.sh <abi>
-  cp "$NATIVE_DIR/target/$target/release/libwayland_compositor.so" \
-    "$JNI_DIR/libwayland_compositor.so"
-  # JNI ad-blocking engine used by the browser WebView.
-  cp "$NATIVE_DIR/target/$target/release/libadblock.so" "$JNI_DIR/libadblock.so"
+  if want wayland; then
+    cp "$NATIVE_DIR/target/$target/release/libwayland_compositor.so" \
+      "$WAYLAND_DIR/libwayland_compositor.so"
+  fi
+  # JNI ad-blocking engine used by the browser addon's WebView.
+  if want browser; then
+    cp "$NATIVE_DIR/target/$target/release/libadblock.so" "$BROWSER_DIR/libadblock.so"
+  fi
 
   # Android only extracts lib*.so from lib/<abi>/, so each utility ships under a
   # lib name. DaemonManager.binDir creates the original-name symlinks at startup.
-  for utility in run0 here agent; do
-    cp "$NATIVE_DIR/target/$target/release/$utility" "$JNI_DIR/lib$utility.so"
-  done
+  if want utility; then
+    for utility in run0 here agent; do
+      cp "$NATIVE_DIR/target/$target/release/$utility" "$UTILITY_DIR/lib$utility.so"
+    done
+  fi
 done

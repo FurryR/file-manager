@@ -17,11 +17,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import io.furryr.file.AppLocale
+import io.furryr.file.addon.api.HostPicker
 import io.furryr.file.AppRuntime
 import io.furryr.file.core.ContentTypes
 import io.furryr.file.core.VFile
 import io.furryr.file.core.VFolder
-import io.furryr.file.daemon.DaemonManager
 import io.furryr.file.ui.theme.FileManagerTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -61,9 +61,6 @@ class FilePickerActivity : ComponentActivity() {
         val world = AppRuntime.pickerWorld(this)
         pickerWorldId = world.id
         runCatching { PickerTokens.install(File(filesDir, "picker-token.bin")) }
-        lifecycleScope.launch(Dispatchers.IO) {
-            runCatching { DaemonManager.warmUp() }
-        }
 
         val prefs = getSharedPreferences("settings", MODE_PRIVATE)
         setContent {
@@ -98,6 +95,7 @@ class FilePickerActivity : ComponentActivity() {
         }
         val type = resultType(files)
         val result = Intent().setDataAndType(uris.first(), type)
+        result.putExtra(HostPicker.EXTRA_PATH, files.first().path.toString())
         result.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         if (accesses.any { it == "rw" }) {
             result.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
@@ -120,6 +118,7 @@ class FilePickerActivity : ComponentActivity() {
             ?: ContentTypes.fromName(file.name)
             ?: "*/*"
         val result = Intent().setDataAndType(uri, type)
+        result.putExtra(HostPicker.EXTRA_PATH, file.path.toString())
         result.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         result.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
         result.addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
@@ -142,6 +141,7 @@ class FilePickerActivity : ComponentActivity() {
                 access = if (writable) "rw" else "r",
             )
             val result = Intent().setData(uri)
+            result.putExtra(HostPicker.EXTRA_PATH, folder.path.toString())
             result.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             if (writable) {
                 result.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION)

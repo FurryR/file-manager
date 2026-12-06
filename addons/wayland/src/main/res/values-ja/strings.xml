@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="addon_name">Wayland ディスプレイ</string>
+    <string name="addon_description">Wayland コンポジターで Linux の GUI アプリを表示し、タッチ操作とキーボード入力を転送します。</string>
+    <string name="wayland_viewer">Wayland ビューア</string>
+    <string name="wayland_viewer_desc">コンテナ用の組み込み Wayland デスクトップ</string>
+</resources>

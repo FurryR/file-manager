@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application android:label="Producer">
+        <meta-data android:name="io.furryr.file.addon.format" android:value="1" />
+        <meta-data android:name="io.furryr.file.addon.sdk" android:value="1" />
+        <meta-data android:name="io.furryr.file.addon.entry" android:value="io.furryr.addon.fixture.producer.ProducerEntry" />
+        <meta-data android:name="io.furryr.file.addon.schema" android:value="1" />
+
+        <activity
+            android:name=".ProducerActivity"
+            android:exported="false" />
+        <!--
+          Services are not declared here: the addon manifest only carries
+          metadata, and the host's service slots provide component identity.
+        -->
+        <meta-data android:name="io.furryr.file.addon.service" android:value=".ProducerService" />
+    </application>
+</manifest>

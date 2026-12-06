@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="addon_name">本地</string>
+    <string name="addon_description">通过文件系统后端访问设备本地文件和存储空间。</string>
+    <string name="drawer_group_local">本地</string>
+    <string name="nav_home">内部存储</string>
+    <string name="nav_root">根目录 /</string>
+    <string name="local_wizard_title">本地路径</string>
+    <string name="local_wizard_desc">此设备上的文件夹。</string>
+    <string name="local_wizard_name">名称</string>
+    <string name="local_wizard_path">路径</string>
+    <string name="local_wizard_path_required">需要绝对路径</string>
+    <string name="storage_access_title">没有权限</string>
+    <string name="storage_access_hint">如果授予本地访问权限，就可以浏览文件。</string>
+    <string name="storage_access_authorize">授权</string>
+    <string name="storage_access_settings_failed">无法打开存储权限设置。请在此应用的系统设置中允许存储访问权限。</string>
+</resources>

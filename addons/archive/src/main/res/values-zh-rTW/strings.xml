@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="addon_name">壓縮檔檢視</string>
+    <string name="addon_description">瀏覽和讀取 ZIP 壓縮檔中的檔案，支援巢狀壓縮檔。</string>
+</resources>

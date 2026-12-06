@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="devtools_connecting">Chrome DevTools を起動しています…</string>
+    <string name="devtools_unavailable">DevTools をこのページに接続できませんでした。</string>
+    <string name="devtools_retry">再試行</string>
+    <string name="devtools_page_closed">ページが閉じられました。DevTools は接続されていません。</string>
+</resources>

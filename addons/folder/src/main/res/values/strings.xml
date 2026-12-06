@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="addon_name">Folder</string>
+    <string name="addon_description">Browse folders and manage files with selection, copy, move and delete actions.</string>
+</resources>

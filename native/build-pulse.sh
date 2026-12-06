@@ -194,18 +194,15 @@ EOF
         -Wl,-soname,libpulsehost.so \
         -lm -llog -ldl "${EXTRA_LIBS[@]}" -o "$OUT/libpulsehost.so"
     "$STRIP" --strip-unneeded "$OUT/libpulsehost.so"
-    JNI_DIR="$ROOT_DIR/app/src/main/jniLibs/$abi"
-    mkdir -p "$JNI_DIR"
-    cp "$OUT/libpulsehost.so" "$JNI_DIR/libpulsehost.so"
+    # The Pulse plugin owns this payload; the app no longer carries it.
+    OWNER_DIR="$ROOT_DIR/native/build/owners/pulse/$abi"
+    mkdir -p "$OWNER_DIR"
+    cp "$OUT/libpulsehost.so" "$OWNER_DIR/libpulsehost.so"
     LICENSE_DIR="$ROOT_DIR/app/src/main/assets/native-licenses"
     mkdir -p "$LICENSE_DIR"
     cp "$PA_SRC/LICENSE" "$LICENSE_DIR/LICENSE-PulseAudio"
     cp "$PA_SRC/LGPL" "$LICENSE_DIR/LGPL-2.1"
     cp "$WORK_DIR/libsndfile-1.2.2/COPYING" "$LICENSE_DIR/COPYING-libsndfile"
     cp "$WORK_DIR/libtool-2.4.7/libltdl/COPYING.LIB" "$LICENSE_DIR/COPYING-libltdl"
-    if [[ -f "$JNI_DIR/libpipewirehost.so" ]]; then
-        cp "$JNI_DIR/libpipewirehost.so" "$WORK_DIR/libpipewirehost.so.backup"
-        rm "$JNI_DIR/libpipewirehost.so"
-    fi
-    echo "Installed audio library: $JNI_DIR/libpulsehost.so"
+    echo "Installed audio library: $OWNER_DIR/libpulsehost.so"
 done

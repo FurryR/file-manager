@@ -285,7 +285,7 @@ fun TitleBlock(
                                         SuggestionSource.PATH -> stringResource(R.string.suggestion_path)
                                         SuggestionSource.BOOKMARK -> stringResource(R.string.home_bookmarks)
                                         SuggestionSource.RECENT -> stringResource(R.string.home_recent_locations)
-                                        SuggestionSource.INTERNET -> stringResource(R.string.suggestion_internet)
+                                        SuggestionSource.SEARCH -> stringResource(R.string.suggestion_search)
                                     },
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.primary,
@@ -349,7 +349,7 @@ private fun SuggestionRow(
                     if (suggestion.isDirectory) Icons.Default.Folder else Icons.AutoMirrored.Filled.InsertDriveFile
                 SuggestionSource.BOOKMARK -> Icons.Default.Star
                 SuggestionSource.RECENT -> Icons.Default.History
-                SuggestionSource.INTERNET -> Icons.Default.Search
+                SuggestionSource.SEARCH -> Icons.Default.Search
             },
             contentDescription = null,
             tint = MaterialTheme.colorScheme.onSurfaceVariant,

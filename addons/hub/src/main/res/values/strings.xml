@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="addon_name">Terminal services</string>
+    <string name="addon_description">Connect run0 and agent command-line clients to file, terminal and AI services.</string>
+</resources>

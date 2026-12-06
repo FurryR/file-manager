@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="editor_save">保存</string>
+    <string name="editor_save_as">名前を付けて保存</string>
+    <string name="editor_saved">ファイルを保存しました</string>
+    <string name="editor_file">ファイル</string>
+    <string name="editor_file_type">ファイルの種類</string>
+    <string name="editor_language_plain_text">プレーンテキスト</string>
+    <string name="editor_undo">元に戻す</string>
+    <string name="editor_redo">やり直す</string>
+    <string name="editor_search">検索と置換</string>
+    <string name="editor_find">検索</string>
+    <string name="editor_replace">置換</string>
+    <string name="editor_replace_all">すべて置換</string>
+    <string name="editor_unsaved">未保存</string>
+    <string name="editor_unsaved_message">閉じる前に変更を保存しますか？</string>
+    <string name="editor_leave">移動する</string>
+    <string name="editor_discard">変更を破棄</string>
+    <string name="editor_conflict">ファイルは他のプログラムによって変更されています</string>
+    <string name="editor_conflict_message">現在のファイルは開いたときの内容と異なります。編集を続けるか、エディターの内容で現在のファイルを上書きするかを選んでください。</string>
+    <string name="editor_overwrite">上書き</string>
+    <string name="editor_error">エディターのエラー</string>
+    <string name="editor_wrap">折り返し</string>
+    <string name="editor_goto">行へ移動</string>
+    <string name="editor_complete">コード補完</string>
+    <string name="editor_diagnostics">診断（%1$d）</string>
+    <string name="editor_no_diagnostics">現在、診断はありません。</string>
+    <string name="editor_lsp_settings">言語サーバー</string>
+    <string name="editor_lsp_settings_desc">言語とワークスペースの上書きを設定</string>
+    <string name="lsp_languages">言語</string>
+    <string name="lsp_overrides">上書き</string>
+    <string name="lsp_add_language">言語を追加</string>
+    <string name="lsp_add_override">上書きを追加</string>
+    <string name="lsp_empty_overrides">場所ごとの上書きはありません</string>
+    <string name="lsp_language_id">言語 ID</string>
+    <string name="lsp_label">名前</string>
+    <string name="lsp_extensions">拡張子</string>
+    <string name="lsp_exact_names">完全なファイル名</string>
+    <string name="lsp_markers">ワークスペースのマーカー</string>
+    <string name="lsp_command">コマンド</string>
+    <string name="lsp_args">引数（1 行に 1 つ）</string>
+    <string name="lsp_language_ids">LSP 言語 ID（ext=id、1 行に 1 つ）</string>
+    <string name="lsp_env">環境変数（KEY=VALUE、1 行に 1 つ）</string>
+    <string name="lsp_initialization_options">初期化オプション（JSON オブジェクト）</string>
+    <string name="lsp_settings">設定（JSON オブジェクト）</string>
+    <string name="lsp_invalid_json">JSON オブジェクトが無効です</string>
+    <string name="lsp_workspace">ワークスペースモード</string>
+    <string name="lsp_root_mode">ルートモード</string>
+    <string name="lsp_prefix">VFS プレフィックス</string>
+    <string name="lsp_language">言語（任意）</string>
+    <string name="lsp_enabled">有効</string>
+    <string name="lsp_inherit">継承</string>
+    <string name="lsp_reset">リセット</string>
+    <string name="editor_saving_wait">現在の保存が完了するまでお待ちください。</string>
+    <string name="editor_read_only">読み取り専用</string>
+    <string name="settings_editor">編集</string>
+    <string name="settings_editor_font">フォント</string>
+    <string name="settings_editor_font_desc">既定では等幅フォント（TTF/OTF）</string>
+    <string name="settings_editor_font_size">既定のフォントサイズ</string>
+    <string name="settings_editor_font_size_desc">エディターの既定の文字サイズ</string>
+    <string name="editor_completion_desc">入力中に補完候補を表示</string>
+    <string name="open_with_editor">テキスト編集</string>
+    <string name="addon_name">エディター</string>
+    <string name="addon_description">構文ハイライトと言語サーバーに対応したテキスト・ソースコードエディターです。</string>
+    <string name="agent_provider_edit">編集</string>
+</resources>

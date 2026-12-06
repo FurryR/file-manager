@@ -1,0 +1,97 @@
+package io.furryr.addon.wayland
+
+import android.os.Bundle
+import io.furryr.file.addon.AddonActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.Box
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import io.furryr.file.addon.api.AddonThemed
+import io.furryr.addon.wayland.WaylandManager
+import io.furryr.addon.wayland.WaylandView
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.withContext
+
+/**
+ * Full-screen Wayland viewer. The Smithay compositor (`native/wayland`) runs
+ * in a resident service; this activity only attaches its surface and input.
+ * Containers connect to its
+ * `wayland-0` socket through the bind that [WaylandManager] adds to every
+ * launch. Kotlin does no window management — the desktop environment inside a
+ * container is an ordinary Wayland client of the nested compositor.
+ *
+ * Back follows the app-wide predictive-back setup (enabled on the activity in
+ * the manifest): the default handler finishes the activity without closing
+ * the Wayland socket or disconnecting container applications.
+ */
+class WaylandActivity : AddonActivity() {
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        // Immersive, edge-to-edge desktop: keep the system bars out of the way
+        // while still allowing swipe reveal.
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        WindowInsetsControllerCompat(window, window.decorView).apply {
+            hide(WindowInsetsCompat.Type.systemBars())
+            systemBarsBehavior =
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        }
+        val prefs = getSharedPreferences("settings", MODE_PRIVATE)
+        setContent {
+            val darkTheme = remember { prefs.getBoolean("dark_theme", true) }
+            AddonThemed(darkTheme = darkTheme) {
+                Surface(modifier = Modifier.fillMaxSize()) {
+                    ViewerContent()
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun ViewerContent() {
+        var prepared by remember { mutableStateOf(false) }
+        var error by remember { mutableStateOf<String?>(null) }
+        LaunchedEffect(Unit) {
+            runCatching {
+                withContext(Dispatchers.IO) { WaylandManager.ensureHost(this@WaylandActivity) }
+            }.onSuccess { prepared = true }
+                .onFailure {
+                    if (it is CancellationException) throw it
+                    error = it.message ?: it.toString()
+                }
+        }
+        if (error != null) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text(error!!)
+            }
+            return
+        }
+        if (!prepared) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator()
+            }
+            return
+        }
+        Box(modifier = Modifier.fillMaxSize()) {
+            AndroidView(
+                factory = { context -> WaylandView(context) },
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+    }
+}

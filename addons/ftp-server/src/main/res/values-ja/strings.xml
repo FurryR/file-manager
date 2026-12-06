@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ftp_notification_title">FTP サーバー</string>
+    <string name="ftp_notification_text">ftp://%1$s:%2$d/ · %3$s</string>
+    <string name="ftp_notification_channel">FTP サーバー</string>
+    <string name="ftp_notification_stop">停止</string>
+    <string name="addon_name">FTP サーバー</string>
+    <string name="addon_description">選択したフォルダーを、読み書き可能な匿名 FTP サーバーで共有します。</string>
+    <string name="ftp_server_title">FTP サーバー</string>
+    <string name="ftp_server_folder">フォルダー</string>
+    <string name="ftp_server_no_folder">フォルダー未選択</string>
+    <string name="ftp_server_address">ftp://%1$s:%2$d/</string>
+    <string name="ftp_server_help">選択したフォルダーをローカルネットワークで読み書き可能な状態で公開します。同じネットワーク上の誰でも変更できます。</string>
+    <string name="ftp_server_start">開始</string>
+    <string name="ftp_server_restart">再起動</string>
+    <string name="ftp_server_stop">停止</string>
+    <string name="toast_copied">%1$s をコピーしました</string>
+    <string name="cancel">キャンセル</string>
+    <string name="drawer_tool_ftp_server">FTP サーバー</string>
+    <string name="drawer_tool_ftp_server_desc">ローカルネットワークでフォルダーを共有</string>
+</resources>

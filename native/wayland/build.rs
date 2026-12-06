@@ -64,10 +64,11 @@ fn main() {
     assert!(status.success(), "compiling libeglshim.so failed");
 
     // Package the shim next to the compositor so `System.loadLibrary("eglshim")`
-    // finds it. The app module owns jniLibs.
-    let jni = manifest.join("../../app/src/main/jniLibs").join(abi);
-    if jni.is_dir() {
-        if let Err(error) = std::fs::copy(&shim, jni.join("libeglshim.so")) {
+    // finds it. The Wayland plugin owns this directory; build-android.sh
+    // creates it before cargo runs.
+    let owner = manifest.join("../../build/owners/wayland").join(abi);
+    if owner.is_dir() {
+        if let Err(error) = std::fs::copy(&shim, owner.join("libeglshim.so")) {
             println!("cargo:warning=cannot stage libeglshim.so: {error}");
         }
     }

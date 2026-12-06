@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="addon_name">常駐程式</string>
+    <string name="addon_description">執行檔案系統操作和指令執行的原生後端，支援 root 和 Shizuku。</string>
+    <string name="startup">啟動</string>
+    <string name="root_enabled">要求 root 權限</string>
+    <string name="root_enabled_desc">以 root 權限執行 daemon</string>
+    <string name="shell_enabled">要求 Shell 權限</string>
+    <string name="shell_enabled_desc">在無 root 權限時嘗試要求 Shizuku 權限</string>
+    <string name="custom_su">自訂 su 命令</string>
+    <string name="custom_su_desc">自動偵測的 su 命令不會被儲存</string>
+    <string name="su_path">su 路徑</string>
+    <string name="confirm">確定</string>
+    <string name="cancel">取消</string>
+    <string name="permission_change_close_terminals">套用此變更會關閉所有終端機，並停止其中執行的命令。是否繼續？</string>
+    <string name="daemon_runtime_summary">%1$d 個容器</string>
+</resources>

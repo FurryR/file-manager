@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="pulse_settings_category">容器</string>
+    <string name="pulse_settings_enabled">容器音訊（PulseAudio）</string>
+    <string name="pulse_settings_enabled_desc">為容器提供常駐 PulseAudio 音訊服務</string>
+    <string name="pulse_settings_mic">容器麥克風</string>
+    <string name="pulse_settings_mic_desc">啟用時允許容器使用本機麥克風錄音</string>
+    <string name="pulse_settings_buffer">音訊緩衝區</string>
+    <string name="addon_name">音訊服務</string>
+    <string name="addon_description">為 Linux 容器提供 PulseAudio 音訊播放和可選的麥克風輸入。</string>
+    <string name="pulse_mic_channel">麥克風</string>
+    <string name="pulse_mic_active">麥克風使用中</string>
+</resources>

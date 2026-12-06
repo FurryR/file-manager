@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="addon_name">フォルダー</string>
+    <string name="addon_description">フォルダーを閲覧し、選択、コピー、移動、削除などの操作でファイルを管理できます。</string>
+</resources>

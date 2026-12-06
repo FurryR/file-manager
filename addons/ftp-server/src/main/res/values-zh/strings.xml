@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ftp_notification_title">FTP 服务器</string>
+    <string name="ftp_notification_text">ftp://%1$s:%2$d/ · %3$s</string>
+    <string name="ftp_notification_channel">FTP 服务器</string>
+    <string name="ftp_notification_stop">停止</string>
+    <string name="addon_name">FTP 服务器</string>
+    <string name="addon_description">通过匿名 FTP 服务器共享所选文件夹，允许读取和写入。</string>
+    <string name="ftp_server_title">FTP 服务器</string>
+    <string name="ftp_server_folder">文件夹</string>
+    <string name="ftp_server_no_folder">未选择文件夹</string>
+    <string name="ftp_server_address">ftp://%1$s:%2$d/</string>
+    <string name="ftp_server_help">在局域网共享所选文件夹，可读写，同网络任何人都能修改。</string>
+    <string name="ftp_server_start">启动</string>
+    <string name="ftp_server_restart">重启</string>
+    <string name="ftp_server_stop">停止</string>
+    <string name="toast_copied">已复制 %1$s</string>
+    <string name="cancel">取消</string>
+    <string name="drawer_tool_ftp_server">FTP 服务器</string>
+    <string name="drawer_tool_ftp_server_desc">在局域网中共享一个文件夹</string>
+</resources>

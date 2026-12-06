@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Install xkeyboard-config data into app/src/main/assets/xkb.
+# Install xkeyboard-config data into native/build/owners/wayland/xkb.
 #
 # libxkbcommon (statically linked into libwayland_compositor.so) reads keymap
 # definitions from XKB_CONFIG_ROOT. The compositor cannot read APK assets, so
@@ -15,7 +15,7 @@ set -euo pipefail
 VERSION="${XKEYBOARD_CONFIG_VERSION:-2.44}"
 XKEYBOARD_CONFIG_SHA256="b617b23234bc75cd838c9fee8b5101cbf81d57a1851dc7fbeadabc11ba6d254e"
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-DEST_DIR="$ROOT_DIR/app/src/main/assets/xkb"
+DEST_DIR="$ROOT_DIR/native/build/owners/wayland/xkb"
 CACHE_DIR="$ROOT_DIR/cache/file-manager"
 CACHE_TARBALL="$CACHE_DIR/xkeyboard-config-$VERSION.tar.gz"
 STATE="$CACHE_DIR/xkeyboard-config-$VERSION.installed"

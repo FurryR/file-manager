@@ -12,6 +12,11 @@ daemon. Package name: `io.furryr.file`.
 - Terminal, in-app browser, userscripts, ad blocking and a Chrome DevTools tab.
 - Optional AI agent with user-configured OpenAI-compatible providers.
 
+Local storage comes from the Local addon. Without root or Shizuku access, open
+a local folder and use **Allow storage access** to grant Android storage access.
+Returning from the permission screen retries the folder; protected system
+folders may still require root or Shizuku.
+
 ## Build
 
 Requirements:
@@ -57,6 +62,28 @@ needs them.
 The flake at `flake.nix` provides the complete development environment on
 NixOS (`nix develop`). F-Droid itself builds on Debian with the metadata in
 `fdroid/`; it does not use Nix.
+
+### Addon signing
+
+Build an addon with `./gradlew :addons:<name>:packageAddon`. The output is
+`addons/<name>/build/outputs/addon/addon.apk`; the host stages these signed
+APKs under `assets/addons`. The loader requires a valid APK v2/v3 integrity
+signature, including for built-in addons. Third-party authors can sign with
+their own certificate; addons do not need the host's signing key.
+
+For distribution, configure a release key in the root `keystore.properties`
+with `storeFile`, `storePassword`, `keyAlias` and `keyPassword`, or set
+`ANDROID_KEYSTORE`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and
+`ANDROID_KEY_PASSWORD`. The properties file takes precedence over the
+environment. Relative keystore paths resolve from the project root. Keep
+credentials out of version control. An incomplete custom configuration fails
+the build.
+
+Without custom signing configuration, AGP creates and uses its default debug
+keystore. Use that key only for local development and sideloading, not formal
+releases. `-PskipPostprocess` skips host signing but still signs the embedded
+addons. Run `./gradlew verifyAddonPackaging` to check addon integrity and the
+staged index, including the producer/consumer fixtures.
 
 ## F-Droid
 

@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ftp_notification_title">FTP server</string>
+    <string name="ftp_notification_text">ftp://%1$s:%2$d/ · %3$s</string>
+    <string name="ftp_notification_channel">FTP server</string>
+    <string name="ftp_notification_stop">Stop</string>
+    <string name="addon_name">FTP server</string>
+    <string name="addon_description">Share a chosen folder over an anonymous read-write FTP server.</string>
+    <string name="ftp_server_title">FTP server</string>
+    <string name="ftp_server_folder">Folder</string>
+    <string name="ftp_server_no_folder">No folder selected</string>
+    <string name="ftp_server_address">ftp://%1$s:%2$d/</string>
+    <string name="ftp_server_help">Shares the chosen folder over the local network, read-write. Anyone on the network can change it.</string>
+    <string name="ftp_server_start">Start</string>
+    <string name="ftp_server_restart">Restart</string>
+    <string name="ftp_server_stop">Stop</string>
+    <string name="toast_copied">Copied %1$s</string>
+    <string name="cancel">Cancel</string>
+    <string name="drawer_tool_ftp_server">FTP server</string>
+    <string name="drawer_tool_ftp_server_desc">Share a folder over the local network</string>
+</resources>

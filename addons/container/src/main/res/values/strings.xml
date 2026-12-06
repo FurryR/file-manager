@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="container_settings_category">Container</string>
+    <string name="container_settings_docker_url">Docker Hub address</string>
+    <string name="container_settings_docker_url_desc">Default: https://registry-1.docker.io</string>
+    <string name="container_settings_docker_key">Docker Hub key</string>
+    <string name="container_settings_docker_key_desc">Optional token for Docker Hub registry authentication</string>
+    <string name="container_settings_disable_selinux">Disable SELinux protection</string>
+    <string name="container_settings_disable_selinux_desc">Disables the SELinux isolation protection recommended for containers</string>
+    <string name="addon_name">Containers</string>
+    <string name="addon_description">Create and run Linux containers with file access and terminal sessions.</string>
+    <string name="wizard_create">Create container</string>
+    <string name="wizard_pull_desc">Enter a Docker image reference to create a container.</string>
+    <string name="wizard_name_label">Container name</string>
+    <string name="wizard_image_label">Docker image</string>
+    <string name="wizard_backend_label">Container backend</string>
+    <string name="wizard_backend_chroot">chroot (root)</string>
+    <string name="wizard_backend_chroot_desc">Runs as root. Requires root access.</string>
+    <string name="wizard_backend_proot">proot (app user)</string>
+    <string name="wizard_backend_proot_desc">Runs as the app user without root.</string>
+    <string name="wizard_backend_no_root">No root access detected.</string>
+    <string name="wizard_create_button">Create</string>
+    <string name="wizard_creating">Creating</string>
+    <string name="cancel">Cancel</string>
+    <string name="confirm">Confirm</string>
+    <string name="drawer_group_container">Containers</string>
+    <string name="drawer_new_container">New container</string>
+    <string name="container_state_running">Running</string>
+    <string name="container_state_stopped">Stopped</string>
+    <string name="container_state_creating">Creating</string>
+    <string name="container_state_failed">Failed</string>
+    <string name="container_state_deleted">Deleted</string>
+    <string name="container_backend_chroot">chroot</string>
+    <string name="container_backend_proot">proot</string>
+</resources>

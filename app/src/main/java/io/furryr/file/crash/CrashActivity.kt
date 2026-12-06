@@ -9,7 +9,7 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
-import androidx.activity.result.contract.ActivityResultContracts
+import io.furryr.file.addon.api.HostPicker
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -62,7 +62,7 @@ import java.io.File
  * Crash report viewer. It is started by [CrashReporter] from the crashing
  * process, or by [MainActivity] on the next launch when the immediate start
  * did not happen. The report is plain text; the screen only offers sharing
- * paths (copy, share, SAF export) and a clean restart.
+ * paths (copy, share, file export) and a clean restart.
  */
 class CrashActivity : ComponentActivity() {
 
@@ -151,7 +151,7 @@ private fun CrashScreen(
         reportFile?.name ?: CrashReporter.suggestedFileName()
     }
     val exportLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument("text/plain")
+        HostPicker.CreateDocument("text/plain")
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {

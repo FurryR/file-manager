@@ -1,26 +1,21 @@
 package io.furryr.file.ui.util
 
-import android.content.Context
+import io.furryr.file.addon.api.SearchProvider
 import io.furryr.file.core.FileWorld
 import io.furryr.file.core.Path
 import io.furryr.file.core.VFolder
 import io.furryr.file.core.VNode
 import io.furryr.file.home.HomeEntry
 import io.furryr.file.home.HomeEntryKind
-import org.json.JSONArray
-import org.json.JSONObject
-import org.json.JSONTokener
-import java.net.HttpURLConnection
-import java.net.URL
 import java.util.Locale
 
 /** Where a path-bar suggestion came from. */
-enum class SuggestionSource { PATH, BOOKMARK, RECENT, INTERNET }
+enum class SuggestionSource { PATH, BOOKMARK, RECENT, SEARCH }
 
 /**
  * One row in the address-bar overlay. [target] is what selecting the row
  * navigates to: an address under the typed folder, a stored location for a
- * bookmark/recent entry, or the search term for an internet suggestion.
+ * bookmark/recent entry, or a complete target contributed by a search provider.
  */
 data class PathSuggestion(
     val source: SuggestionSource,
@@ -48,15 +43,13 @@ interface PathSuggestionSource {
  * Local and remote address-bar suggestions.
  *
  * Bookmarks and recent locations are filtered from the same lists the home
- * page shows, so nothing here owns persistence. Internet suggestions use the
- * selected search engine's completion endpoint; an address-like query never
- * leaves the device, matching a browser's behaviour.
+ * page shows, so nothing here owns persistence. Plugins contribute search
+ * results; an address-like query is never sent to a search provider.
  */
 object PathSuggestions {
     private const val MAX_PATH = 8
     private const val MAX_LOCAL = 8
     private const val MAX_REMOTE = 8
-    private const val TIMEOUT_MS = 1500
 
     fun local(
         query: String,
@@ -164,82 +157,27 @@ object PathSuggestions {
         }
     }
 
-    suspend fun remote(context: Context, query: String): List<PathSuggestion> {
+    suspend fun remote(query: String, providers: List<SearchProvider>): List<PathSuggestion> {
         val text = query.trim()
-        if (text.isEmpty()) return emptyList()
-        if (!SearchSettings.suggestionsEnabled(context)) return emptyList()
-        // A legal address keeps the overlay local, exactly like a browser.
-        if (isAddress(text)) return emptyList()
-        val engine = SearchEngines.current(context)
-        val url = SearchEngines.suggestionUrl(context, text) ?: return emptyList()
-        val body = fetch(url) ?: return emptyList()
-        return parse(body)
-            .map { it.trim() }
-            .filter { it.isNotEmpty() && it != text }
-            .distinct()
-            .take(MAX_REMOTE)
-            .map {
-                PathSuggestion(
-                    source = SuggestionSource.INTERNET,
-                    title = it,
-                    subtitle = engine.label,
-                    target = it,
+        if (text.isEmpty() || isAddress(text)) return emptyList()
+        val results = ArrayList<PathSuggestion>()
+        val targets = HashSet<String>()
+        for (provider in providers) {
+            for (result in provider.suggest(text)) {
+                if (!targets.add(result.target)) continue
+                results += PathSuggestion(
+                    source = SuggestionSource.SEARCH,
+                    title = result.title,
+                    subtitle = result.subtitle,
+                    target = result.target,
                 )
+                if (results.size == MAX_REMOTE) return results
             }
+        }
+        return results
     }
 
     private fun isAddress(text: String): Boolean =
         text.startsWith('/') || text.contains("://") || BrowseAddress.normalize(text) != null
 
-    private fun fetch(url: String): String? = runCatching {
-        val connection = URL(url).openConnection() as HttpURLConnection
-        try {
-            connection.connectTimeout = TIMEOUT_MS
-            connection.readTimeout = TIMEOUT_MS
-            connection.requestMethod = "GET"
-            connection.setRequestProperty("Accept", "application/json, text/javascript, */*")
-            connection.setRequestProperty("User-Agent", "Mozilla/5.0 (Android) FileManager")
-            if (connection.responseCode !in 200..299) return@runCatching null
-            connection.inputStream.bufferedReader().use { it.readText() }
-        } finally {
-            connection.disconnect()
-        }
-    }.getOrNull()
-
-    /**
-     * Accept the suggestion shapes real engines return:
-     * OpenSearch `["query", ["row", ...]]`, DuckDuckGo `[{"phrase": "..."}]`,
-     * Baidu `{"g":[{"q": "..."}]}` and a plain string array. User engines may
-     * use any of them.
-     */
-    private fun parse(body: String): List<String> = runCatching {
-        when (val root = JSONTokener(body).nextValue()) {
-            is JSONObject -> objectSuggestions(root)
-            is JSONArray -> arraySuggestions(root)
-            else -> emptyList()
-        }
-    }.getOrDefault(emptyList())
-
-    private fun objectSuggestions(value: JSONObject): List<String> =
-        value.optJSONArray("g")?.let(::rowSuggestions)
-            ?: value.optJSONArray("suggestions")?.let(::rowSuggestions)
-            ?: emptyList()
-
-    private fun arraySuggestions(value: JSONArray): List<String> {
-        value.optJSONArray(1)?.let { return rowSuggestions(it) }
-        return (0 until value.length()).mapNotNull { index ->
-            suggestionText(value.opt(index))
-        }
-    }
-
-    private fun rowSuggestions(rows: JSONArray): List<String> =
-        (0 until rows.length()).mapNotNull { index -> suggestionText(rows.opt(index)) }
-
-    private fun suggestionText(value: Any?): String? = when (value) {
-        is String -> value.takeIf { it.isNotEmpty() }
-        is JSONObject -> value.optString("phrase").takeIf { it.isNotEmpty() }
-            ?: value.optString("q").takeIf { it.isNotEmpty() }
-        is JSONArray -> value.optString(0).takeIf { it.isNotEmpty() }
-        else -> null
-    }
 }

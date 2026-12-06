@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ftp_notification_title">FTP 伺服器</string>
+    <string name="ftp_notification_text">ftp://%1$s:%2$d/ · %3$s</string>
+    <string name="ftp_notification_channel">FTP 伺服器</string>
+    <string name="ftp_notification_stop">停止</string>
+    <string name="addon_name">FTP 伺服器</string>
+    <string name="addon_description">透過匿名 FTP 伺服器共用所選資料夾，允許讀取和寫入。</string>
+    <string name="ftp_server_title">FTP 伺服器</string>
+    <string name="ftp_server_folder">資料夾</string>
+    <string name="ftp_server_no_folder">未選擇資料夾</string>
+    <string name="ftp_server_address">ftp://%1$s:%2$d/</string>
+    <string name="ftp_server_help">在區域網路共享所選資料夾，可讀寫，同網路任何人都能修改。</string>
+    <string name="ftp_server_start">啟動</string>
+    <string name="ftp_server_restart">重新啟動</string>
+    <string name="ftp_server_stop">停止</string>
+    <string name="toast_copied">已複製 %1$s</string>
+    <string name="cancel">取消</string>
+    <string name="drawer_tool_ftp_server">FTP 伺服器</string>
+    <string name="drawer_tool_ftp_server_desc">在區域網路中共享一個資料夾</string>
+</resources>

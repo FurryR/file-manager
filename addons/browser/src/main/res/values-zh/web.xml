@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="drawer_group_network">网络</string>
+    <string name="web_wizard_title">网页</string>
+    <string name="web_wizard_desc">将 http(s) 地址作为网页打开。</string>
+    <string name="web_wizard_name">名称</string>
+    <string name="web_wizard_url">URL</string>
+    <string name="web_wizard_url_required">网页位置需要受支持的 URL 协议和主机</string>
+</resources>

@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="addon_name">APK パッケージ</string>
+    <string name="addon_description">APK の詳細表示とインストール、インストール済みアプリの閲覧とエクスポートができます。</string>
+    <string name="apk_info">アプリパッケージ</string>
+    <string name="apk_cannot_launch">このアプリには起動できる画面がありません</string>
+    <string name="apk_exported">APK をエクスポートしました</string>
+    <string name="apk_first_install">初回インストール</string>
+    <string name="apk_invalid">この APK を読み取れません</string>
+    <string name="apk_last_update">最終更新</string>
+    <string name="apk_package_name">パッケージ名</string>
+    <string name="apk_size">APK サイズ</string>
+    <string name="installed_apps">インストール済みアプリ</string>
+    <string name="installed_apps_desc">インストール済みアプリの表示・起動・抽出</string>
+    <string name="installed_apps_count">%1$d 個のアプリ</string>
+    <string name="installed_apps_search">アプリを検索</string>
+    <string name="installed_apps_sort">並べ替え</string>
+    <string name="installed_apps_system">システム</string>
+    <string name="installed_apps_user">ユーザー</string>
+    <string name="name_label">名前</string>
+    <string name="ok">OK</string>
+    <string name="warning">警告</string>
+    <string name="apk_version_code">バージョンコード</string>
+    <string name="apk_target_sdk">対象 SDK</string>
+    <string name="apk_min_sdk">最小 SDK</string>
+    <string name="apk_internal_dir">内部ディレクトリ</string>
+    <string name="apk_external_dir">外部ディレクトリ</string>
+    <string name="apk_path">アプリのパス</string>
+    <string name="apk_actions">操作</string>
+    <string name="apk_launch">起動</string>
+    <string name="apk_details">アプリ情報</string>
+    <string name="apk_uninstall">アンインストール</string>
+    <string name="apk_extract">抽出</string>
+    <string name="apk_browse">閲覧</string>
+    <string name="apk_install">インストール</string>
+    <string name="open_with_title">開く方法</string>
+</resources>

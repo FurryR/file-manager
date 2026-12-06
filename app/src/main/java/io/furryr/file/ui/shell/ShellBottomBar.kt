@@ -4,10 +4,10 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onGloballyPositioned
-import io.furryr.file.clipboard.ClipboardState
+import io.furryr.file.addon.api.ClipboardState
 import io.furryr.file.clipboard.ClipboardStore
 import io.furryr.file.model.FileTab
-import io.furryr.file.render.RendererBase
+import io.furryr.file.addon.api.RendererBase
 import io.furryr.file.ui.components.BottomToolbar
 import io.furryr.file.ui.components.VerticalToolbar
 

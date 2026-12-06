@@ -500,6 +500,16 @@ object Icons {
                 }
             }
         }
+        val PlayArrow: ImageVector by lazy {
+            icon("PlayArrow", autoMirror = false) {
+                path {
+                    moveTo(8f, 5f)
+                    verticalLineToRelative(14f)
+                    lineToRelative(11f, -7f)
+                    close()
+                }
+            }
+        }
         val ExpandLess: ImageVector by lazy {
             icon("ExpandLess", autoMirror = false) {
                 path {

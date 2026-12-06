@@ -8,6 +8,7 @@ import io.furryr.file.core.model.ProviderStat
 import io.furryr.file.core.source.FileSource
 import io.furryr.file.core.source.OpenMode
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 
 /**
  * Unified interface for file system operations, abstracting over
@@ -26,6 +27,9 @@ interface FileProvider {
 
     val label: String
     val features: Set<ProviderFeature>
+
+    /** Content, capabilities or contributed locations changed; observers should reload. */
+    val changes: Flow<Unit> get() = emptyFlow()
 
     /**
      * True when the provider addresses its files by the full URI instead of an
@@ -105,12 +109,14 @@ interface FileProvider {
     fun isAvailable(): Boolean
     suspend fun connect(): Result<Unit>
     suspend fun disconnect()
+
+
 }
 
 /**
  * One capability a provider may advertise.
  *
- * This is an open value type, not an enum: a plugin provider can name a
+ * This is an open value type, not an enum: a addon provider can name a
  * capability the app has never heard of without a core release. The companion
  * constants are the ones the app itself reads; anything else is preserved and
  * ignored by callers that do not understand it.

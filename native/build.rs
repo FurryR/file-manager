@@ -1,10 +1,10 @@
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     // The proto lives outside this crate; without this, the explicit
     // rerun-if-changed directives below stop cargo from watching it.
-    println!("cargo:rerun-if-changed=../proto/src/main/proto/file_daemon.proto");
+    println!("cargo:rerun-if-changed=../addons/daemon/api/proto/src/main/proto/file_daemon.proto");
     prost_build::compile_protos(
-        &["../proto/src/main/proto/file_daemon.proto"],
-        &["../proto/src/main/proto"],
+        &["../addons/daemon/api/proto/src/main/proto/file_daemon.proto"],
+        &["../addons/daemon/api/proto/src/main/proto"],
     )?;
 
     // libsepol is cross-compiled by `native/build-libsepol.sh` and linked

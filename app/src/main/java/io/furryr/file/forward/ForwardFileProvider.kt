@@ -15,15 +15,16 @@ import android.system.ErrnoException
 import android.system.OsConstants
 import android.util.Log
 import android.webkit.MimeTypeMap
+import android.system.Os
 import io.furryr.file.AppRuntime
-import io.furryr.file.FileWorlds
+import io.furryr.file.addon.api.FileWorlds
 import io.furryr.file.ForwardProviderAuthority
 import io.furryr.file.core.ContentTypes
 import io.furryr.file.core.Path
 import io.furryr.file.core.VFile
 import io.furryr.file.core.source.FileSource
 import io.furryr.file.core.source.OpenMode
-import io.furryr.file.daemon.source.FdFileSource
+import io.furryr.file.addon.api.source.DescriptorSource
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -98,10 +99,9 @@ class ForwardFileProvider : ContentProvider() {
             throw FileNotFoundException("Cannot open ${target.label()}: ${e.message}")
         }
 
-        if (source is FdFileSource) {
-            // Zero-copy: hand the caller the daemon's real, seekable descriptor.
+        if (source is DescriptorSource) {
             try {
-                return ParcelFileDescriptor.dup(source.fileDescriptor)
+                return source.duplicateDescriptor()
             } finally {
                 runCatching { source.close() }
             }

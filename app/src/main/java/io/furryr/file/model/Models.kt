@@ -1,10 +1,10 @@
 package io.furryr.file.model
+
+import io.furryr.file.addon.api.PageIcon
 import android.content.Context
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.vector.ImageVector
 import io.furryr.file.R
 import io.furryr.file.isHomePath
 import io.furryr.file.ui.icons.Icons
@@ -14,11 +14,6 @@ import io.furryr.file.core.DirectoryStats
 import io.furryr.file.core.Path
 import io.furryr.file.core.VFolder
 
-/** The exact leading image a renderer supplies for one page. */
-sealed interface PageIcon {
-    data class Vector(val image: ImageVector) : PageIcon
-    data class Bitmap(val image: ImageBitmap) : PageIcon
-}
 
 /**
  * One page of a tab: an address plus the renderer that owns its live session.
@@ -34,7 +29,7 @@ class Page(
     /** Structural stop: the tab's location, not an overlay page. */
     location: Boolean = false,
     title: String? = null,
-    pathInfo: io.furryr.file.render.RendererPath? = null,
+    pathInfo: io.furryr.file.addon.api.RendererPath? = null,
     /** Exact icon supplied when the page is minted; the UI never infers it. */
     icon: PageIcon = PageIcon.Vector(Icons.Default.Folder),
 ) {
@@ -54,13 +49,19 @@ class Page(
     var title: String? by mutableStateOf(title)
 
     /** Last path-bar projection reported by the renderer. */
-    var pathInfo: io.furryr.file.render.RendererPath? by mutableStateOf(pathInfo)
+    var pathInfo: io.furryr.file.addon.api.RendererPath? by mutableStateOf(pathInfo)
 
     /** True while this page's renderer is being rebuilt. */
     var restoring: Boolean = false
 
+    /** Consumed once this committed page has a successfully loaded entry. */
+    var recordVisit: Boolean = true
+
     /** The renderer that owns this page's session; null until first opened. */
-    var renderer: io.furryr.file.render.RendererBase<*>? by mutableStateOf(null)
+    var renderer: io.furryr.file.addon.api.RendererBase<*>? by mutableStateOf(null)
+
+    /** Shell façade bound to this page; null once the page is released. */
+    var context: io.furryr.file.addon.api.RendererContext? = null
 
     /** Drop views; the next render rebuilds them from the session. */
     fun reset() {
@@ -69,6 +70,7 @@ class Page(
 
     /** Final close: release the renderer and its session. */
     fun close() {
+        context = null
         val current = renderer ?: return
         renderer = null
         current.dispose()
@@ -170,10 +172,5 @@ fun DirectoryStats.summary(context: Context): String =
  * the source is always a [VNode] and the destination is another node
  * (`VFolder.destination`) handed to `NodeOps.copyTo`.
  */
-data class OperationProgress(
-    val totalBytes: Long,
-    val copiedBytes: Long,
-    val currentName: String,
-    val isCopy: Boolean,
-    val speedBytesPerSec: Long = 0L
-)
+
+typealias OperationProgress = io.furryr.file.addon.api.OperationProgress

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="addon_name">終端工具</string>
+    <string name="addon_description">提供 run0、here 和 agent 命令列工具，用於存取 shell、定位檔案和 AI 對話。</string>
+</resources>

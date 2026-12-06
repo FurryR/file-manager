@@ -17,32 +17,23 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import io.furryr.file.daemon.DaemonManager
-import io.furryr.file.hub.Hub
-import io.furryr.file.container.ContainerManager
+import io.furryr.file.AddonHost
 import io.furryr.file.crash.CrashActivity
 import io.furryr.file.crash.CrashReporter
 import io.furryr.file.open.IncomingOpen
 import io.furryr.file.open.OpenRequest
-import io.furryr.file.pulse.PulseManager
+import io.furryr.file.open.RevealRequest
+import io.furryr.file.addon.api.HostPages
 import io.furryr.file.ui.theme.FileManagerTheme
 import io.furryr.file.ui.util.OperationNotification
-import io.furryr.file.ui.util.ContainerNotification
 
 class MainActivity : ComponentActivity() {
     companion object {
         const val ACTION_OPEN_TERMINAL = "io.furryr.file.action.OPEN_TERMINAL"
-        const val EXTRA_OPEN_PATH = "open_path"
-
-        /** Install [EXTRA_OPEN_PATH] in a new tab instead of the current one. */
-        const val EXTRA_OPEN_NEW_TAB = "open_path_new_tab"
         var pendingReopenOperation = false
     }
 
     internal var terminalOpenRequest by mutableIntStateOf(0)
-        private set
-
-    internal var containerErrorRequest by mutableStateOf<String?>(null)
         private set
 
     /** A file or link another app asked this one to show. */
@@ -58,10 +49,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        runCatching { PulseManager.ensureResident(applicationContext) }
-            .onFailure { Log.w("FileManager", "PulseAudio listener pre-start failed", it) }
-        runCatching { ContainerManager.startResolverWatch(applicationContext) }
-            .onFailure { Log.w("FileManager", "resolver watch registration failed", it) }
         if (AppLocale.current(this) != appliedLanguage) recreate()
     }
 
@@ -73,40 +60,15 @@ class MainActivity : ComponentActivity() {
             return
         }
         OperationNotification.createChannel(this)
-        ContainerNotification.createChannel(this)
         handleIntent(intent)
         if (intent?.getBooleanExtra("show_operation", false) == true) {
             pendingReopenOperation = true
         }
 
         val prefs = getSharedPreferences("settings", MODE_PRIVATE)
-        // chrome://inspect over adb; the in-app DevTools tab serves the
-        // official frontend from a loopback bridge over the same socket.
+        // chrome://inspect over adb.
         WebView.setWebContentsDebuggingEnabled(true)
         val world = AppRuntime.appWorld(this)
-
-        // A terminal inherits HUB_SOCKET when its PTY is spawned, so the hub
-        // must be listening before the shell can be opened.
-        runCatching { Hub.start(applicationContext, world.files) }
-            .onFailure { Log.w("FileManager", "hub start failed", it) }
-
-        // Bind the resident PulseAudio listener as early as possible. It binds its
-        // socket immediately, so a container launch only reuses an existing
-        // socket; the audio core itself is started later, on demand.
-        runCatching { PulseManager.ensureResident(applicationContext) }
-            .onFailure { Log.w("FileManager", "PulseAudio listener pre-start failed", it) }
-
-        // Pre-start the daemon off the main thread. Failure is logged and
-        // observable via DaemonManager.status; the lazy-init in
-        // DaemonManager will retry on the next API call.
-        lifecycleScope.launch(Dispatchers.IO) {
-            try {
-                DaemonManager.warmUp().getOrThrow()
-                Log.i("FileManager", "Daemon pre-start complete")
-            } catch (e: Exception) {
-                Log.w("FileManager", "Daemon pre-start failed (will retry on first operation)", e)
-            }
-        }
 
         setContent {
             var darkTheme by remember { mutableStateOf(prefs.getBoolean("dark_theme", true)) }
@@ -117,7 +79,6 @@ class MainActivity : ComponentActivity() {
                         world = world,
                         darkTheme = darkTheme,
                         terminalOpenRequest = terminalOpenRequest,
-                        containerErrorRequest = containerErrorRequest,
                         openRequest = openRequest,
                         onToggleTheme = {
                             darkTheme = !darkTheme
@@ -147,18 +108,21 @@ class MainActivity : ComponentActivity() {
      */
     private fun handleIntent(intent: android.content.Intent?) {
         if (intent == null) return
-        containerErrorRequest = intent.getStringExtra("container_error")
         if (intent.action == ACTION_OPEN_TERMINAL) terminalOpenRequest++
-        val explicitPath = intent.getStringExtra(EXTRA_OPEN_PATH)?.takeIf { it.isNotBlank() }
+        val explicitPath = intent.getStringExtra(HostPages.EXTRA_OPEN_PATH)?.takeIf { it.isNotBlank() }
         val newTab = explicitPath != null &&
-            intent.getBooleanExtra(EXTRA_OPEN_NEW_TAB, false)
-        if (explicitPath != null) {
-            intent.removeExtra(EXTRA_OPEN_PATH)
-            intent.removeExtra(EXTRA_OPEN_NEW_TAB)
-        }
-        val addresses = IncomingOpen.addresses(intent) + listOfNotNull(explicitPath)
-        if (addresses.isEmpty()) return
-        openRequest = OpenRequest(++openRequestId, addresses, newTab)
+            intent.getBooleanExtra(HostPages.EXTRA_OPEN_NEW_TAB, false)
+        val reveal = if (explicitPath != null && intent.action == HostPages.ACTION_REVEAL) {
+            RevealRequest(explicitPath, intent.getStringExtra(HostPages.EXTRA_REVEAL_PATH))
+        } else null
+        val addresses = if (reveal == null) {
+            (IncomingOpen.addresses(intent) + listOfNotNull(explicitPath)).distinct()
+        } else emptyList()
+        intent.removeExtra(HostPages.EXTRA_OPEN_PATH)
+        intent.removeExtra(HostPages.EXTRA_OPEN_NEW_TAB)
+        intent.removeExtra(HostPages.EXTRA_REVEAL_PATH)
+        if (addresses.isEmpty() && reveal == null) return
+        openRequest = OpenRequest(++openRequestId, addresses, newTab, reveal)
         intent.data = null
         intent.clipData = null
         intent.removeExtra(android.content.Intent.EXTRA_STREAM)

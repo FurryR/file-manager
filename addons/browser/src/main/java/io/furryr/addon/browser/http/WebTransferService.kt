@@ -40,11 +40,9 @@ class WebTransferService : AddonService {
         private const val IDLE_STOP_MS = 900L
         private const val NOTIFY_INTERVAL_MS = 500L
 
-        @Volatile
-        var app: App? = null
+        var app: App? by io.furryr.file.addon.api.AddonSlot(null)
 
-        @Volatile
-        var resources: Resources? = null
+        var resources: Resources? by io.furryr.file.addon.api.AddonSlot(null)
     }
 
     private var context: Context? = null

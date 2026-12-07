@@ -71,6 +71,13 @@ APKs under `assets/addons`. The loader requires a valid APK v2/v3 integrity
 signature, including for built-in addons. Third-party authors can sign with
 their own certificate; addons do not need the host's signing key.
 
+The bundled index records each APK's digest. Unchanged installed payloads are
+reused without copying or updating the catalog; enabled packages are verified
+once when loaded. Only installation, selection and enablement are persisted.
+Startup progress and failures stay in memory and logs, so a failed launch does
+not quarantine plugins on the next launch. Private services receive the live
+package snapshot from the host instead of reading a persisted startup record.
+
 For distribution, configure a release key in the root `keystore.properties`
 with `storeFile`, `storePassword`, `keyAlias` and `keyPassword`, or set
 `ANDROID_KEYSTORE`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and
@@ -84,6 +91,22 @@ keystore. Use that key only for local development and sideloading, not formal
 releases. `-PskipPostprocess` skips host signing but still signs the embedded
 addons. Run `./gradlew verifyAddonPackaging` to check addon integrity and the
 staged index, including the producer/consumer fixtures.
+
+### Addon data migrations
+
+Host and addon data use the shared executor in `:addon-api`. An addon declares
+`override val migrations: List<DataMigration>` on its `Addon` entry; each
+`DataMigration(version = 1) { context -> ... }` converts that owner's data
+before `register()` opens stores. Versions are positive and strictly increasing,
+independent of APK `versionCode`; keep published steps unchanged and append new
+ones. No Manifest `schema` field is needed. Backup format versions are separate.
+
+Migration discovery must not open stores. Steps run on an IO dispatcher and must
+handle absent data and retries after partial failure. Each successful step is
+checkpointed durably; an unfinished step prevents older code from opening the
+data. Missing history starts at baseline 0, including existing installations.
+Pending migrations require a process restart instead of a live addon reload.
+Changing APKs does not roll data back.
 
 ## F-Droid
 

@@ -1,5 +1,7 @@
 package io.furryr.addon.container.api
 
+import io.furryr.file.addon.api.AddonSlot
+
 /**
  * Seam for the platform-side daemon registry. Container management uses this
  * to report whether a container's own daemon is alive, without depending on
@@ -8,6 +10,5 @@ package io.furryr.addon.container.api
  * without terminals is still alive as long as its daemon is.
  */
 object ContainerRuntime {
-    @Volatile
-    var isRunning: (String) -> Boolean = { false }
+    var isRunning: (String) -> Boolean by AddonSlot({ false })
 }

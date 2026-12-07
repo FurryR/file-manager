@@ -27,6 +27,11 @@ class Vfs(
         check(providers.putIfAbsent(key, provider) == null) {
             "A provider is already registered for scheme '$scheme'"
         }
+        WorldMutations.record {
+            synchronized(this) {
+                if (providers[key] === provider) providers.remove(key)
+            }
+        }
     }
 
     @Synchronized
@@ -51,7 +56,10 @@ class Vfs(
 
     @Synchronized
     fun setDefault(provider: FileProvider) {
-        default = provider
+        val previous = synchronized(this) { default.also { default = provider } }
+        WorldMutations.record {
+            synchronized(this) { if (default === provider) default = previous }
+        }
     }
 
     /** Route a parsed [Path] to its provider. View levels never reach a provider. */

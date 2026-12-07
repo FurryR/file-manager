@@ -36,6 +36,7 @@
             android:name="androidx.core.content.FileProvider"
             android:authorities="io.furryr.file.provider"
             android:exported="false"
+            android:process=":crash"
             android:grantUriPermissions="true">
             <meta-data
                 android:name="android.support.FILE_PROVIDER_PATHS"
@@ -85,6 +86,7 @@
             android:enableOnBackInvokedCallback="true"
             android:excludeFromRecents="true"
             android:exported="false"
+            android:process=":crash"
             android:theme="@style/Theme.FileManager" />
 
         <activity

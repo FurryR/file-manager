@@ -1,5 +1,6 @@
 package io.furryr.file.agent
 
+import io.furryr.file.addon.api.AddonSlot
 import io.furryr.file.core.FileWorld
 import io.furryr.addon.daemon.api.DaemonTarget
 import io.furryr.file.proto.hub.RemoteMcpCall
@@ -20,6 +21,5 @@ interface AgentBackend {
 
 /** Process-wide handle published by the agent addon. */
 object AgentRuntime {
-    @Volatile
-    var backend: AgentBackend? = null
+    var backend: AgentBackend? by AddonSlot(null)
 }

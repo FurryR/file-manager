@@ -1,6 +1,7 @@
 package io.furryr.file.settings
 
 import android.content.Context
+import android.os.Build
 import android.util.Base64
 import android.webkit.CookieManager
 import io.furryr.file.home.HomeEntryKind
@@ -45,7 +46,7 @@ object SettingsBackup {
         val root = JSONObject(text)
         // The document names the versionCode that exported it; anything from an
         // older release is merged with the same readers.
-        require(root.getInt("version") in 1..versionCode(context)) { "Unsupported configuration version" }
+        require(root.getLong("version") in 1L..versionCode(context)) { "Unsupported configuration version" }
         val prefsJson = root.getJSONObject("prefs")
         for (name in PREF_FILES) {
             val values = prefsJson.optJSONObject(name) ?: continue
@@ -86,8 +87,15 @@ object SettingsBackup {
         HomeStore.reload()
     }
 
-    private fun versionCode(context: Context): Int =
-        io.furryr.file.store.migrations.AppDataMigrations.versionCode(context)
+    @Suppress("DEPRECATION")
+    private fun versionCode(context: Context): Long {
+        val info = context.packageManager.getPackageInfo(context.packageName, 0)
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            info.longVersionCode
+        } else {
+            info.versionCode.toLong()
+        }
+    }
 
     // ── Browsing cookies ──────────────────────────────────────────────
 

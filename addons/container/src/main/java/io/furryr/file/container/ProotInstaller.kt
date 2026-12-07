@@ -17,8 +17,7 @@ object ProotInstaller {
     private const val TAG = "ProotInstaller"
 
     /** Extracted `assets/lib/<abi>/` directory published by the addon runtime. */
-    @Volatile
-    var binaryDir: File? = null
+    var binaryDir: File? by io.furryr.file.addon.api.AddonSlot(null)
 
     private fun dirOf(context: Context): File =
         binaryDir ?: File(context.applicationContext.applicationInfo.nativeLibraryDir)

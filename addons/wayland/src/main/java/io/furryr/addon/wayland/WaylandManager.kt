@@ -35,12 +35,7 @@ import java.util.concurrent.TimeUnit
  */
 object WaylandManager {
     private const val TAG = "WaylandManager"
-    private const val PLUGIN_ID = "io.furryr.addon.wayland"
-    private const val SERVICE_CLASS = "io.furryr.addon.wayland.WaylandService"
-    private const val PRIVATE_STUB =
-        "io.furryr.file.addon.runtime.AddonPrivateProcessServiceStub"
-    private const val EXTRA_PLUGIN_ID = "io.furryr.file.addon.id"
-    private const val EXTRA_PLUGIN_CLASS = "io.furryr.file.addon.class"
+    internal var serviceIntent: (() -> Intent)? by io.furryr.file.addon.api.AddonSlot(null)
 
     /** The compositor binds `wayland-0` inside its runtime directory. */
     const val SOCKET_NAME = "wayland-0"
@@ -121,6 +116,21 @@ object WaylandManager {
         }
     }
 
+    fun close(context: Context) {
+        val connection = synchronized(lock) {
+            val connection = binding
+            binding = null
+            serviceIntent = null
+            host?.detach()
+            host = null
+            viewerSurface = null
+            hostConnection.completeExceptionally(IllegalStateException("Wayland host stopped"))
+            hostConnection = CompletableFuture()
+            connection
+        }
+        if (connection != null) context.applicationContext.unbindService(connection)
+    }
+
     private fun bindHost(context: Context) {
         synchronized(lock) {
             if (binding != null) return
@@ -143,18 +153,21 @@ object WaylandManager {
 
                 override fun onServiceDisconnected(name: ComponentName?) {
                     synchronized(lock) {
+                        if (binding !== this) return
                         host = null
                         hostConnection = CompletableFuture()
                     }
                 }
 
                 override fun onBindingDied(name: ComponentName?) {
+                    synchronized(lock) { if (binding !== this) return }
                     clearBinding("Wayland host binding died")
                     context.unbindService(this)
                     bindHost(context)
                 }
 
                 override fun onNullBinding(name: ComponentName?) {
+                    synchronized(lock) { if (binding !== this) return }
                     clearBinding("Wayland host refused binding")
                     context.unbindService(this)
                 }
@@ -173,10 +186,8 @@ object WaylandManager {
             binding = connection
             try {
                 check(context.bindService(
-                    Intent()
-                        .setClassName(context.applicationInfo.packageName, PRIVATE_STUB)
-                        .putExtra(EXTRA_PLUGIN_ID, PLUGIN_ID)
-                        .putExtra(EXTRA_PLUGIN_CLASS, SERVICE_CLASS), connection, Context.BIND_AUTO_CREATE,
+                    checkNotNull(serviceIntent) { "Wayland service is not installed" }.invoke(),
+                    connection, Context.BIND_AUTO_CREATE,
                 )) { "Cannot bind Wayland host" }
             } catch (error: Exception) {
                 binding = null

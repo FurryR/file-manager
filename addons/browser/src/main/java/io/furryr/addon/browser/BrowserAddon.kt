@@ -10,7 +10,6 @@ import io.furryr.file.addon.ConfigField
 import io.furryr.file.addon.ConfigType
 import io.furryr.file.addon.api.BookmarkAccess
 import io.furryr.file.addon.api.FactoryBinding
-import io.furryr.file.addon.api.FactoryCatalog
 import io.furryr.file.addon.api.RendererMenuItem
 import io.furryr.file.adblock.AdBlockEngine
 import io.furryr.file.adblock.AdBlockSettings
@@ -23,7 +22,6 @@ import io.furryr.file.userscript.UserScriptStore
 import io.furryr.addon.browser.http.HttpProvider
 import io.furryr.addon.browser.http.WebLabels
 import io.furryr.addon.browser.http.WebTransferService
-import io.furryr.file.addon.api.TransferAccess
 import io.furryr.file.addon.api.location.LocationStore
 import io.furryr.file.provider.ProviderSchemes
 import android.webkit.WebView
@@ -48,11 +46,11 @@ class BrowserAddon : Addon {
         }
         WebTransferService.app = app
         WebTransferService.resources = app.resources
-        TransferAccess.ensureRunning = {
+        app.transfers {
             app.startService(WebTransferService::class.java)
         }
         for (mime in listOf("text/html", "application/xhtml+xml")) {
-            FactoryCatalog.register(
+            app.factory(
                 FactoryBinding(
                     mime = mime,
                     bind = { world: FileWorld ->
@@ -61,11 +59,15 @@ class BrowserAddon : Addon {
                 ),
             )
         }
-        BrowserAccess.host = AddonBrowserHost(app)
+        app.binding(BrowserHost::class.java, AddonBrowserHost(app))
         app.backup(BrowserBackup)
-        // Load the serialized engine once per process; the request path checks
-        // the enabled preference and falls through while the build runs.
-        AdBlockEngine.install(context)
+        app.lifecycle(
+            start = { AdBlockEngine.install(context, app.scope) },
+            stop = {
+                app.stopService(WebTransferService::class.java)
+                AdBlockEngine.clear()
+            },
+        )
         BrowserSiteData.bookmarks = app.require(BookmarkAccess::class.java)
         app.category("browse", { app.text("settings_browse") }, priority = 600)
         app.settingsAction(

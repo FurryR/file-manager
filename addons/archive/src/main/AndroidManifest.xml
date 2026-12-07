@@ -10,6 +10,6 @@
         <meta-data android:name="io.furryr.file.addon.format" android:value="1" />
         <meta-data android:name="io.furryr.file.addon.sdk" android:value="1" />
         <meta-data android:name="io.furryr.file.addon.entry" android:value="io.furryr.addon.archive.ArchiveAddon" />
-        <meta-data android:name="io.furryr.file.addon.schema" android:value="1" />
+        <meta-data android:name="io.furryr.file.addon.hotReload" android:value="true" />
     </application>
 </manifest>

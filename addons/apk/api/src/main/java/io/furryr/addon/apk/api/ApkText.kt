@@ -1,6 +1,7 @@
 package io.furryr.addon.apk.api
 
 import android.content.res.Resources
+import io.furryr.file.addon.api.AddonSlot
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalConfiguration
@@ -19,14 +20,10 @@ import java.util.Locale
  * host package is only a fallback for keys this addon deliberately shares.
  */
 object ApkText {
-    @Volatile
-    private var addonResources: Resources? = null
-    @Volatile
-    private var addonPackage: String? = null
-    @Volatile
-    private var hostResources: Resources? = null
-    @Volatile
-    private var hostPackage: String? = null
+    private var addonResources: Resources? by AddonSlot(null)
+    private var addonPackage: String? by AddonSlot(null)
+    private var hostResources: Resources? by AddonSlot(null)
+    private var hostPackage: String? by AddonSlot(null)
 
     internal val locale: Locale
         get() = checkNotNull(addonResources).configuration.locales[0]

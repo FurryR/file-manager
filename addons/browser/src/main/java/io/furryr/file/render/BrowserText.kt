@@ -8,13 +8,11 @@ import androidx.compose.ui.platform.LocalContext
 
 /** The browser addon's own resource table, for keys only the addon ships. */
 internal object BrowserStrings {
-    @Volatile
-    var resources: android.content.res.Resources? = null
+    var resources: android.content.res.Resources? by io.furryr.file.addon.api.AddonSlot(null)
 
-    @Volatile
-    var packageName: String = ""
+    var packageName: String by io.furryr.file.addon.api.AddonSlot("")
 
-    lateinit var assets: android.content.res.AssetManager
+    var assets: android.content.res.AssetManager? by io.furryr.file.addon.api.AddonSlot(null)
 }
 
 /**

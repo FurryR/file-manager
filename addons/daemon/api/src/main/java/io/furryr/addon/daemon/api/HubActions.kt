@@ -1,5 +1,6 @@
 package io.furryr.addon.daemon.api
 
+import io.furryr.file.addon.api.AddonSlot
 import java.io.Closeable
 
 /** App-owned actions exposed through the hub, without app/provider dependencies. */
@@ -8,34 +9,28 @@ object HubActions {
      * Invoked on the hub's IO thread. [containerId] is `host`, `app`, or
      * `container-<name>`. Throw to return a failure to the client.
      */
-    @Volatile
-    var resolveRoot: ((String) -> HubCallerRoot)? = null
+    var resolveRoot: ((String) -> HubCallerRoot)? by AddonSlot(null)
 
     /** Resolve a caller-relative path to a path in the selected target. */
-    @Volatile
-    var resolveCwd: ((HubCallerRoot, String, String) -> String)? = null
+    var resolveCwd: ((HubCallerRoot, String, String) -> String)? by AddonSlot(null)
 
     /** Reveal [path], expressed in the caller's namespace. */
-    @Volatile
-    var onHere: ((String, HubCallerRoot) -> Unit)? = null
+    var onHere: ((String, HubCallerRoot) -> Unit)? by AddonSlot(null)
 
     /**
      * Every container id known to the app (`container-<name>`), including
      * stopped ones. The hub merges this with live daemons for ListTargets.
      */
-    @Volatile
-    var containerIds: (() -> List<String>)? = null
+    var containerIds: (() -> List<String>)? by AddonSlot(null)
 
     /**
      * Every user-visible file location (FTP, SFTP, SAF, AList, ...) exposed by
      * the app. File tools address these by their canonical root URI.
      */
-    @Volatile
-    var locationTargets: (() -> List<HubLocation>)? = null
+    var locationTargets: (() -> List<HubLocation>)? by AddonSlot(null)
 
     /** A lease for the foreground run0 target; closing it restores its parent. */
-    @Volatile
-    var onTerminalTarget: ((String, String) -> Closeable)? = null
+    var onTerminalTarget: ((String, String) -> Closeable)? by AddonSlot(null)
 }
 
 data class HubCallerRoot(val containerName: String?, val hostPath: String)

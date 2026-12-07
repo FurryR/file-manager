@@ -19,11 +19,14 @@ import androidx.compose.ui.Modifier
 import io.furryr.file.AppLocale
 import io.furryr.file.addon.api.HostPicker
 import io.furryr.file.AppRuntime
+import io.furryr.file.AddonHost
+import io.furryr.file.AddonShell
 import io.furryr.file.core.ContentTypes
 import io.furryr.file.core.VFile
 import io.furryr.file.core.VFolder
 import io.furryr.file.ui.theme.FileManagerTheme
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -58,8 +61,18 @@ class FilePickerActivity : ComponentActivity() {
             return
         }
         request = parsed
-        val world = AppRuntime.pickerWorld(this)
-        pickerWorldId = world.id
+        var worldId by mutableStateOf<String?>(null)
+        lifecycleScope.launch {
+            try {
+                val world = withContext(Dispatchers.IO) { AppRuntime.pickerWorld(this@FilePickerActivity) }
+                pickerWorldId = world.id
+                worldId = world.id
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                AddonHost.failStartup(failure)
+            }
+        }
         runCatching { PickerTokens.install(File(filesDir, "picker-token.bin")) }
 
         val prefs = getSharedPreferences("settings", MODE_PRIVATE)
@@ -67,19 +80,21 @@ class FilePickerActivity : ComponentActivity() {
             var darkTheme by remember { mutableStateOf(prefs.getBoolean("dark_theme", true)) }
             FileManagerTheme(darkTheme = darkTheme) {
                 Surface(modifier = Modifier.fillMaxSize()) {
-                    FilePickerApp(
-                        world = world,
-                        request = parsed,
-                        darkTheme = darkTheme,
-                        onToggleTheme = {
-                            darkTheme = !darkTheme
-                            prefs.edit().putBoolean("dark_theme", darkTheme).apply()
-                        },
-                        onCancel = { finishPicker(null) },
-                        onPickFiles = ::completeFiles,
-                        onPickFolder = ::completeFolder,
-                        onCreated = ::completeCreate,
-                    )
+                    AddonShell(worldId) { world ->
+                        FilePickerApp(
+                            world = world,
+                            request = parsed,
+                            darkTheme = darkTheme,
+                            onToggleTheme = {
+                                darkTheme = !darkTheme
+                                prefs.edit().putBoolean("dark_theme", darkTheme).apply()
+                            },
+                            onCancel = { finishPicker(null) },
+                            onPickFiles = ::completeFiles,
+                            onPickFolder = ::completeFolder,
+                            onCreated = ::completeCreate,
+                        )
+                    }
                 }
             }
         }

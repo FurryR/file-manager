@@ -13,8 +13,15 @@ import io.furryr.file.addon.Addon
  */
 class ArchiveAddon : Addon {
     override fun register(app: App) {
+        val proxies = mutableListOf<ArchiveProxy>()
+        app.onClose {
+            for (proxy in proxies) proxy.close()
+            proxies.clear()
+        }
         app.world { files ->
-            files.proxies.register("application/zip", ArchiveProxy(app.context.cacheDir))
+            val proxy = ArchiveProxy(app.context.cacheDir)
+            proxies += proxy
+            files.proxies.register("application/zip", proxy)
         }
     }
 }

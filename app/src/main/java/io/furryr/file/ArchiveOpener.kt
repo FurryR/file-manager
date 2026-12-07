@@ -1,6 +1,7 @@
 package io.furryr.file
 
 import io.furryr.file.addon.api.Factory
+import io.furryr.file.addon.AddonRegistry
 
 import io.furryr.file.core.FileWorld
 import io.furryr.file.addon.api.PageIcon
@@ -17,6 +18,7 @@ import io.furryr.file.core.VFile
  */
 internal class ArchiveOpener(
     private val files: FileWorld,
+    private val registry: AddonRegistry?,
     label: String,
 ) : Factory {
     override val option: FactoryMetadata =
@@ -26,7 +28,7 @@ internal class ArchiveOpener(
         val archive = files.proxies.forMime("application/zip")
             ?: return Result.failure(IllegalStateException("No archive view registered"))
         return archive.open(file).map { folder ->
-            requireNotNull(io.furryr.file.addon.api.FolderPages.create) {
+            requireNotNull(registry?.folderFactory) {
                 "folder renderer is not installed"
             }.invoke(files.vfs, folder)
         }

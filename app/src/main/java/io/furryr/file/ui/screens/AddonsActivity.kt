@@ -20,6 +20,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.DisableSelection
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -55,12 +57,17 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.furryr.file.AddonHost
+import io.furryr.file.AddonHostReloadRefused
 import io.furryr.file.AppLocale
 import io.furryr.file.R
+import io.furryr.file.ensureProcessServices
 import io.furryr.file.addon.api.HostPicker
+import io.furryr.file.addon.runtime.AddonEnablementChange
 import io.furryr.file.addon.runtime.AddonDescriptorParser
 import io.furryr.file.addon.runtime.AddonResourceFactory
 import io.furryr.file.addon.runtime.AddonRow
+import io.furryr.file.addon.runtime.AddonRuntime
+import io.furryr.file.addon.runtime.AddonUnavailable
 import io.furryr.file.apkformat.BinaryXmlAttribute
 import io.furryr.file.ui.icons.Icons
 import io.furryr.file.ui.theme.FileManagerTheme
@@ -69,7 +76,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
-/** Installs, enables and removes addon APKs; activation happens on next start. */
+/** Manages addon packages and confirms generation changes before applying them. */
 class AddonsActivity : ComponentActivity() {
     override fun attachBaseContext(newBase: Context) {
         super.attachBaseContext(AppLocale.wrap(newBase))
@@ -94,17 +101,33 @@ private fun AddonsPage(onBack: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var revision by remember { mutableIntStateOf(0) }
-    val runtime = if (AddonHost.isInstalled) AddonHost.runtime else null
+    var runtime by remember { mutableStateOf<AddonRuntime?>(null) }
     var rows by remember { mutableStateOf<List<AddonRow>>(emptyList()) }
     var builtinIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     val infoCache = remember(context) { mutableStateMapOf<AddonInfoKey, AddonInfo>() }
     var builtinsExpanded by rememberSaveable { mutableStateOf(false) }
     var selected by remember { mutableStateOf<AddonInfoKey?>(null) }
+    var pendingChange by remember { mutableStateOf<AddonEnablementChange?>(null) }
+    var pendingRefusal by remember { mutableStateOf<String?>(null) }
+    var changing by remember { mutableStateOf(false) }
+    var restartRequested by remember { mutableStateOf(false) }
+    var startupFailures by remember { mutableStateOf<List<AddonUnavailable>>(emptyList()) }
+    var startupFailure by remember { mutableStateOf<Throwable?>(null) }
 
     fun toast(text: String) = Toast.makeText(context, text, Toast.LENGTH_LONG).show()
     fun report(message: Int, failure: Throwable) {
         Log.w("AddonsActivity", context.getString(message, failure.message.orEmpty()), failure)
         toast(context.getString(message, failure.message ?: context.getString(R.string.addon_not_provided)))
+    }
+
+    LaunchedEffect(context) {
+        withContext(Dispatchers.IO) { runCatching { ensureProcessServices(context) } }
+            .onFailure {
+                startupFailure = it
+                report(R.string.addon_load_failed, it)
+            }
+        startupFailure = AddonHost.startupFailure ?: startupFailure
+        runtime = if (AddonHost.isInstalled) AddonHost.runtime else null
     }
 
     LaunchedEffect(runtime, revision, context) {
@@ -115,6 +138,8 @@ private fun AddonsPage(onBack: () -> Unit) {
         val (loadedRows, loadedBuiltins) = catalog.getOrNull() ?: return@LaunchedEffect
         builtinIds = loadedBuiltins
         rows = loadedRows.sortedWith(compareBy<AddonRow> { it.id !in loadedBuiltins }.thenBy { it.id })
+        startupFailures = runtime?.startupFailures.orEmpty()
+        startupFailure = AddonHost.startupFailure ?: startupFailure
     }
 
     val infoKeys = remember(rows) { rows.mapTo(mutableSetOf()) { it.infoKey() } }
@@ -128,61 +153,106 @@ private fun AddonsPage(onBack: () -> Unit) {
         }
     }
 
+    suspend fun applyChange(change: AddonEnablementChange, forceRestart: Boolean = false) {
+        val target = runtime ?: return
+        runCatching {
+            if (forceRestart || change.restartRequired.isNotEmpty()) {
+                withContext(Dispatchers.IO) { target.applyEnabledChange(change) }
+                AddonHost.restart(context)
+            } else {
+                AddonHost.applyChange(change)
+                toast(context.getString(
+                    if (change.activeReload) R.string.addon_changes_applied else R.string.addon_changes_saved,
+                ))
+            }
+        }.onFailure { failure ->
+            if (!forceRestart && failure is AddonHostReloadRefused) {
+                pendingRefusal = failure.message ?: context.getString(R.string.addon_reload_busy)
+                pendingChange = change
+            } else {
+                report(R.string.addon_update_failed, failure)
+            }
+        }
+        revision++
+    }
+
+    suspend fun prepareChange(plan: () -> AddonEnablementChange) {
+        val result = withContext(Dispatchers.IO) {
+            runCatching(plan)
+        }
+        result.onSuccess { change ->
+            if (change.restartRequired.isNotEmpty() || change.activeReload ||
+                change.changedIds.size > 1 || change.removedId != null
+            ) {
+                pendingChange = change
+            } else if (change.changedIds.isNotEmpty()) {
+                applyChange(change)
+            }
+        }.onFailure { report(R.string.addon_update_failed, it) }
+    }
+
     fun setEnabled(row: AddonRow, enabled: Boolean) {
         val target = runtime ?: return
+        if (changing || pendingChange != null || restartRequested) return
+        changing = true
         scope.launch {
-            withContext(Dispatchers.IO) { runCatching { target.setEnabled(row.id, enabled) } }
-                .onSuccess {
-                    toast(context.getString(R.string.addon_restart))
-                    revision++
-                }
-                .onFailure { report(R.string.addon_update_failed, it) }
+            try {
+                prepareChange { target.planEnabledChange(row.id, enabled) }
+            } finally {
+                changing = false
+            }
         }
     }
 
     fun remove(row: AddonRow) {
         val target = runtime ?: return
+        if (changing || pendingChange != null || restartRequested) return
+        changing = true
         scope.launch {
-            withContext(Dispatchers.IO) { runCatching { target.uninstall(row.id) } }
-                .onSuccess {
-                    toast(context.getString(R.string.addon_removed, row.id))
-                    revision++
-                }
-                .onFailure { report(R.string.addon_remove_failed, it) }
+            try {
+                prepareChange { target.planUninstall(row.id) }
+            } finally {
+                changing = false
+            }
         }
     }
 
     val importLauncher = rememberLauncherForActivityResult(HostPicker.OpenDocument()) { uri ->
         val target = runtime ?: return@rememberLauncherForActivityResult
         if (uri == null) return@rememberLauncherForActivityResult
+        if (changing || pendingChange != null || restartRequested) return@rememberLauncherForActivityResult
+        changing = true
         scope.launch {
-            val descriptor = withContext(Dispatchers.IO) {
-                runCatching {
-                    val copy = File(context.cacheDir, "addon-import.apk")
-                    try {
-                        context.contentResolver.openInputStream(uri)?.use { input ->
-                            copy.outputStream().use(input::copyTo)
-                        } ?: error("Cannot read addon")
-                        val imported = target.importApk(copy)
-                        target.select(imported.id, imported.sha256)
-                        target.setEnabled(imported.id, true)
-                        imported
-                    } finally {
-                        copy.delete()
+            try {
+                val descriptor = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val copy = File(context.cacheDir, "addon-import.apk")
+                        try {
+                            context.contentResolver.openInputStream(uri)?.use { input ->
+                                copy.outputStream().use(input::copyTo)
+                            } ?: error("Cannot read addon")
+                            val imported = target.importApk(copy)
+                            imported
+                        } finally {
+                            copy.delete()
+                        }
                     }
                 }
+                descriptor.onSuccess { addon ->
+                    toast(context.getString(R.string.addon_imported, addon.id))
+                    revision++
+                    prepareChange { target.planImportChange(addon) }
+                }.onFailure { report(R.string.addon_import_failed, it) }
+            } finally {
+                changing = false
             }
-            descriptor.onSuccess { addon ->
-                toast(context.getString(R.string.addon_imported, addon.id))
-                revision++
-            }.onFailure { report(R.string.addon_import_failed, it) }
         }
     }
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(stringResource(R.string.addons)) },
+                title = { SelectionContainer { Text(stringResource(R.string.addons)) } },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.addon_back))
@@ -190,7 +260,7 @@ private fun AddonsPage(onBack: () -> Unit) {
                 },
                 actions = {
                     TextButton(
-                        enabled = runtime != null,
+                        enabled = runtime != null && !changing && pendingChange == null && !restartRequested,
                         onClick = {
                             runCatching { importLauncher.launch(arrayOf("*/*")) }
                                 .onFailure { report(R.string.addon_import_failed, it) }
@@ -202,66 +272,207 @@ private fun AddonsPage(onBack: () -> Unit) {
             )
         },
     ) { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .verticalScroll(rememberScrollState()),
-        ) {
-            Text(
-                text = stringResource(R.string.addons_desc),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-            )
-            if (rows.any { it.id in builtinIds }) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable(
-                            role = Role.Button,
-                            onClickLabel = stringResource(
-                                if (builtinsExpanded) R.string.addon_collapse_built_in else R.string.addon_expand_built_in,
-                            ),
-                        ) { builtinsExpanded = !builtinsExpanded }
-                        .padding(16.dp),
-                ) {
-                    Text(
-                        stringResource(R.string.addon_built_in),
-                        style = MaterialTheme.typography.titleSmall,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Icon(
-                        if (builtinsExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
-                        contentDescription = null,
-                    )
+        SelectionContainer {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding)
+                    .verticalScroll(rememberScrollState()),
+            ) {
+                Text(
+                    text = stringResource(R.string.addons_desc),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                )
+                if (startupFailures.isNotEmpty() || startupFailure != null) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                    ) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.padding(16.dp),
+                        ) {
+                            Text(stringResource(R.string.addon_recovery_title), style = MaterialTheme.typography.titleSmall)
+                            Text(stringResource(R.string.addon_recovery_failed))
+                            startupFailures.forEach { failure ->
+                                Text("${failure.addonId}\n${failure.reason}", style = MaterialTheme.typography.bodySmall)
+                            }
+                            startupFailure?.let { failure ->
+                                Text(
+                                    failure.message ?: stringResource(R.string.addon_not_provided),
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
+                            DisableSelection {
+                                TextButton(
+                                    enabled = !changing && pendingChange == null && !restartRequested,
+                                    onClick = { restartRequested = true },
+                                ) {
+                                    Text(stringResource(R.string.addon_recovery_restart))
+                                }
+                            }
+                        }
+                    }
                 }
-            }
-            var externalHeadingShown = false
-            for (row in rows) {
-                val builtin = row.id in builtinIds
-                if (builtin && !builtinsExpanded) continue
-                if (!builtin && !externalHeadingShown) {
-                    Text(
-                        stringResource(R.string.addon_imported_section),
-                        style = MaterialTheme.typography.titleSmall,
-                        modifier = Modifier.padding(16.dp),
-                    )
-                    externalHeadingShown = true
+                if (rows.any { it.id in builtinIds }) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(
+                                role = Role.Button,
+                                onClickLabel = stringResource(
+                                    if (builtinsExpanded) R.string.addon_collapse_built_in else R.string.addon_expand_built_in,
+                                ),
+                            ) { builtinsExpanded = !builtinsExpanded }
+                            .padding(16.dp),
+                    ) {
+                        Text(
+                            stringResource(R.string.addon_built_in),
+                            style = MaterialTheme.typography.titleSmall,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Icon(
+                            if (builtinsExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                            contentDescription = null,
+                        )
+                    }
                 }
-                key(row.id) {
-                    AddonRowView(
-                        row = row,
-                        info = infoCache[row.infoKey()] ?: AddonInfo(row.id),
-                        builtin = builtin,
-                        onDetails = { selected = row.infoKey() },
-                        onEnabled = { setEnabled(row, it) },
-                        onRemove = { remove(row) },
-                    )
+                var externalHeadingShown = false
+                for (row in rows) {
+                    val builtin = row.id in builtinIds
+                    if (builtin && !builtinsExpanded) continue
+                    if (!builtin && !externalHeadingShown) {
+                        Text(
+                            stringResource(R.string.addon_imported_section),
+                            style = MaterialTheme.typography.titleSmall,
+                            modifier = Modifier.padding(16.dp),
+                        )
+                        externalHeadingShown = true
+                    }
+                    key(row.id) {
+                        AddonRowView(
+                            row = row,
+                            info = infoCache[row.infoKey()] ?: AddonInfo(row.id),
+                            builtin = builtin,
+                            controlsEnabled = runtime != null && !changing && pendingChange == null && !restartRequested,
+                            onDetails = { selected = row.infoKey() },
+                            onEnabled = { setEnabled(row, it) },
+                            onRemove = { remove(row) },
+                        )
+                    }
                 }
             }
         }
+    }
+
+    pendingChange?.let { change ->
+        val requiresRestart = pendingRefusal != null || change.restartRequired.isNotEmpty()
+        AlertDialog(
+            onDismissRequest = {
+                pendingChange = null
+                pendingRefusal = null
+            },
+            title = {
+                SelectionContainer {
+                    Text(stringResource(when {
+                        requiresRestart -> R.string.addon_restart_confirm
+                        change.removedId != null -> R.string.addon_remove_confirm
+                        change.enabled -> R.string.addon_enable_confirm
+                        else -> R.string.addon_disable_confirm
+                    }))
+                }
+            },
+            text = {
+                SelectionContainer {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.verticalScroll(rememberScrollState()),
+                    ) {
+                        change.removedId?.let { Text(stringResource(R.string.addon_remove_named, it)) }
+                        if (change.changedIds.size > 1) {
+                            Text(stringResource(if (change.enabled) R.string.addon_enable_dependencies else R.string.addon_disable_dependents))
+                        }
+                        change.changedIds.sorted().forEach { id ->
+                            val row = rows.firstOrNull { it.id == id }
+                            val label = row?.let { infoCache[it.infoKey()]?.label } ?: id
+                            Column {
+                                Text(label)
+                                if (label != id) Text(id, style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                        if (requiresRestart) {
+                            pendingRefusal?.let { Text(it) }
+                            Text(stringResource(R.string.addon_restart_warning))
+                        } else if (change.activeReload && change.hotAddIds.isEmpty() && change.hotRemoveIds.isEmpty()) {
+                            Text(stringResource(R.string.addon_reload_warning))
+                            Text(stringResource(R.string.addon_reload_busy))
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingChange = null
+                    val forceRestart = pendingRefusal != null
+                    pendingRefusal = null
+                    changing = true
+                    scope.launch {
+                        try {
+                            applyChange(change, forceRestart)
+                        } finally {
+                            changing = false
+                        }
+                    }
+                }) {
+                    Text(stringResource(
+                        if (requiresRestart) R.string.addon_recovery_restart else R.string.confirm,
+                    ))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    pendingChange = null
+                    pendingRefusal = null
+                }) { Text(stringResource(R.string.cancel)) }
+            },
+        )
+    }
+
+    if (restartRequested) {
+        AlertDialog(
+            onDismissRequest = { restartRequested = false },
+            title = {
+                SelectionContainer {
+                    Text(stringResource(R.string.addon_recovery_restart))
+                }
+            },
+            text = {
+                SelectionContainer {
+                    Text(stringResource(R.string.addon_recovery_restart_confirm))
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    restartRequested = false
+                    changing = true
+                    scope.launch {
+                        try {
+                            runCatching {
+                                AddonHost.restart(context)
+                            }.onFailure { report(R.string.addon_update_failed, it) }
+                        } finally {
+                            changing = false
+                        }
+                    }
+                }) { Text(stringResource(R.string.addon_recovery_restart)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { restartRequested = false }) { Text(stringResource(R.string.cancel)) }
+            },
+        )
     }
 
     rows.firstOrNull { it.infoKey() == selected }?.let { row ->
@@ -353,6 +564,7 @@ private fun AddonRowView(
     row: AddonRow,
     info: AddonInfo,
     builtin: Boolean,
+    controlsEnabled: Boolean,
     onDetails: () -> Unit,
     onEnabled: (Boolean) -> Unit,
     onRemove: () -> Unit,
@@ -377,14 +589,17 @@ private fun AddonRowView(
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        Switch(
-            checked = row.enabled,
-            onCheckedChange = onEnabled,
-            modifier = Modifier.semantics { contentDescription = enableDescription },
-        )
-        if (!builtin) {
-            IconButton(onClick = onRemove) {
-                Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.addon_remove_named, info.label))
+        DisableSelection {
+            Switch(
+                checked = row.enabled,
+                enabled = controlsEnabled,
+                onCheckedChange = onEnabled,
+                modifier = Modifier.semantics { contentDescription = enableDescription },
+            )
+            if (!builtin) {
+                IconButton(onClick = onRemove, enabled = controlsEnabled) {
+                    Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.addon_remove_named, info.label))
+                }
             }
         }
     }
@@ -401,31 +616,35 @@ private fun AddonDetailsDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         icon = { AddonIcon(info) },
-        title = { Text(info.label) },
+        title = { SelectionContainer { Text(info.label) } },
         text = {
-            Column(
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-            ) {
-                Text(row.id, style = MaterialTheme.typography.bodySmall)
-                AddonDetailField(stringResource(R.string.addon_description), info.description ?: notProvided)
-                AddonDetailField(
-                    stringResource(R.string.addon_detail_version),
-                    "${info.versionName ?: notProvided} (${row.versionCode})",
-                )
-                AddonDetailField(stringResource(R.string.addon_author), info.author ?: notProvided)
-                Column {
-                    Text(stringResource(R.string.addon_maintenance), style = MaterialTheme.typography.labelLarge)
-                    val maintenance = info.maintenance
-                    if (maintenance == null) {
-                        Text(notProvided, style = MaterialTheme.typography.bodyMedium)
-                    } else {
-                        TextButton(onClick = { onOpenLink(maintenance) }) {
-                            Text(maintenance)
+            SelectionContainer {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                ) {
+                    Text(row.id, style = MaterialTheme.typography.bodySmall)
+                    AddonDetailField(stringResource(R.string.addon_description), info.description ?: notProvided)
+                    AddonDetailField(
+                        stringResource(R.string.addon_detail_version),
+                        "${info.versionName ?: notProvided} (${row.versionCode})",
+                    )
+                    AddonDetailField(stringResource(R.string.addon_author), info.author ?: notProvided)
+                    Column {
+                        Text(stringResource(R.string.addon_maintenance), style = MaterialTheme.typography.labelLarge)
+                        val maintenance = info.maintenance
+                        if (maintenance == null) {
+                            Text(notProvided, style = MaterialTheme.typography.bodyMedium)
+                        } else {
+                            Text(
+                                text = maintenance,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.clickable { onOpenLink(maintenance) },
+                            )
                         }
                     }
+                    AddonDetailField(stringResource(R.string.addon_license), info.license ?: notProvided)
                 }
-                AddonDetailField(stringResource(R.string.addon_license), info.license ?: notProvided)
             }
         },
         confirmButton = {

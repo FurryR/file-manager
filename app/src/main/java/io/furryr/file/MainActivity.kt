@@ -16,7 +16,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.CancellationException
 import io.furryr.file.AddonHost
 import io.furryr.file.crash.CrashActivity
 import io.furryr.file.crash.CrashReporter
@@ -68,23 +70,37 @@ class MainActivity : ComponentActivity() {
         val prefs = getSharedPreferences("settings", MODE_PRIVATE)
         // chrome://inspect over adb.
         WebView.setWebContentsDebuggingEnabled(true)
-        val world = AppRuntime.appWorld(this)
+        lifecycleScope.launch {
+            var worldId: String? = null
+            try {
+                worldId = withContext(Dispatchers.IO) { AppRuntime.appWorld(this@MainActivity).id }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                AddonHost.failStartup(failure)
+            }
+            if (isFinishing || isDestroyed) return@launch
+            // The world is built under the launcher's splash screen. The
+            // activity draws its first frame only once that work is done, so
+            // startup never shows a spinner window of its own.
+            setContent {
+                var darkTheme by remember { mutableStateOf(prefs.getBoolean("dark_theme", true)) }
 
-        setContent {
-            var darkTheme by remember { mutableStateOf(prefs.getBoolean("dark_theme", true)) }
-
-            FileManagerTheme(darkTheme = darkTheme) {
-                Surface(modifier = Modifier.fillMaxSize()) {
-                    FileManagerApp(
-                        world = world,
-                        darkTheme = darkTheme,
-                        terminalOpenRequest = terminalOpenRequest,
-                        openRequest = openRequest,
-                        onToggleTheme = {
-                            darkTheme = !darkTheme
-                            prefs.edit().putBoolean("dark_theme", darkTheme).apply()
+                FileManagerTheme(darkTheme = darkTheme) {
+                    Surface(modifier = Modifier.fillMaxSize()) {
+                        AddonShell(worldId) { world ->
+                            FileManagerApp(
+                                world = world,
+                                darkTheme = darkTheme,
+                                terminalOpenRequest = terminalOpenRequest,
+                                openRequest = openRequest,
+                                onToggleTheme = {
+                                    darkTheme = !darkTheme
+                                    prefs.edit().putBoolean("dark_theme", darkTheme).apply()
+                                }
+                            )
                         }
-                    )
+                    }
                 }
             }
         }

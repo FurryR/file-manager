@@ -16,6 +16,8 @@ import io.furryr.file.addon.api.PageIcon
  */
 class WaylandAddon : Addon {
     override fun register(app: App) {
+        app.onClose { WaylandManager.close(app.context) }
+        WaylandManager.serviceIntent = { app.serviceIntent(WaylandService::class.java) }
         app.export(WaylandApi::class.java, object : WaylandApi {
             override fun ensureHost(context: Context) = WaylandManager.ensureHost(context)
 

@@ -100,10 +100,13 @@ fun FileDrawer(
     val configuration = LocalConfiguration.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val drawerContributions = remember {
+    // Registry contributions are re-read after an in-place addon change; a
+    // cached action from a disabled addon would keep a dead module alive.
+    val registryRevision = if (AddonHost.isInstalled) AddonHost.registryRevision else 0
+    val drawerContributions = remember(registryRevision) {
         if (AddonHost.isInstalled) AddonHost.runtime.registry.drawerSections() else emptyList()
     }
-    val toolActions = remember {
+    val toolActions = remember(registryRevision) {
         if (AddonHost.isInstalled) {
             AddonHost.runtime.registry.actions("drawer.tools")
         } else {

@@ -2,6 +2,9 @@ package io.furryr.file.adblock
 
 import android.content.Context
 import java.io.File
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 /**
  * Process-wide ad-blocking engine facade for the browser.
@@ -22,9 +25,11 @@ object AdBlockEngine {
     private var attempted = false
 
     private val loadLock = Any()
+    private lateinit var scope: CoroutineScope
 
     /** Start loading the cached engine when the app process starts. */
-    fun install(context: Context) {
+    fun install(context: Context, scope: CoroutineScope) {
+        this.scope = scope
         if (!AdBlockSettings.isEnabled(context)) return
         ensureLoaded(context.applicationContext, force = true)
     }
@@ -34,7 +39,7 @@ object AdBlockEngine {
 
     /**
      * Load the cache file, or compile the current lists when no usable cache
-     * exists. Runs on a daemon thread; at most one load is in flight.
+     * exists. Runs in the addon scope; at most one load is in flight.
      */
     fun ensureLoaded(context: Context, force: Boolean = false) {
         if (ready) return
@@ -46,15 +51,12 @@ object AdBlockEngine {
             loading = true
         }
         val app = context.applicationContext
-        Thread({
+        scope.launch(Dispatchers.IO) {
             try {
                 reloadNow(app)
             } finally {
                 loading = false
             }
-        }, "adblock-load").apply {
-            isDaemon = true
-            start()
         }
     }
 
@@ -104,12 +106,7 @@ object AdBlockEngine {
     /** Rebuild in the background, then report the result on the worker thread. */
     fun rebuildAsync(context: Context, onDone: (Result<Unit>) -> Unit = {}) {
         val app = context.applicationContext
-        Thread({
-            onDone(rebuildNow(app))
-        }, "adblock-rebuild").apply {
-            isDaemon = true
-            start()
-        }
+        scope.launch(Dispatchers.IO) { onDone(rebuildNow(app)) }
     }
 
     /** Drop the native engine (the user turned blocking off). */

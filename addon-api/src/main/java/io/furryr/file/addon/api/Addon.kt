@@ -9,6 +9,12 @@ import android.provider.OpenableColumns
 import io.furryr.file.addon.api.AppWorld
 import io.furryr.file.addon.api.AddonApis
 import io.furryr.file.addon.api.AddonApiScope
+import io.furryr.file.addon.api.FactoryBinding
+import io.furryr.file.addon.api.RendererBase
+import io.furryr.file.addon.api.TerminalApi
+import io.furryr.file.addon.api.TransferStarter
+import io.furryr.file.core.VFolder
+import io.furryr.file.core.Vfs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -19,7 +25,16 @@ import java.io.File
 
 /** One addon payload. Public no-arg class named by Manifest `io.furryr.file.addon.entry`. */
 interface Addon {
+    /** Append-only plan; evaluated before registration and before opening stores. */
+    val migrations: List<DataMigration> get() = emptyList()
+
     fun register(app: AddonContext)
+}
+
+/** Runtime resources are started only after registration and stopped in reverse order. */
+interface AddonLifecycle {
+    suspend fun start()
+    suspend fun stop()
 }
 
 /** The per-addon registration context under its short historical name. */
@@ -44,19 +59,41 @@ class AddonContext(
     private val apiScope: AddonApiScope,
     private val startServiceFn: (Class<out AddonService>) -> Result<Unit>,
     private val stopServiceFn: (Class<out AddonService>) -> Result<Unit>,
+    private val serviceIntentFn: (Class<out AddonService>) -> Intent,
     private val startActivityFn: (Context, Class<*>, (Intent) -> Unit) -> Result<Unit>,
 ) {
-    fun world(create: (AppWorld) -> Unit) {
-        registry.worlds += create
+    fun world(create: (AppWorld) -> Unit) = registry.declare { worlds += create }
+
+    fun factory(binding: FactoryBinding) = registry.declare { factoryBindings += binding }
+
+    fun folder(factory: (Vfs, VFolder) -> RendererBase<*>) = registry.declare {
+        check(localFolderFactory == null) { "Duplicate folder factory" }
+        localFolderFactory = factory
     }
+
+    /** Shared SDK contracts need no dependency API export and remain generation-owned. */
+    fun <T : Any> binding(type: Class<T>, value: T) = registry.addBinding(type, value)
+
+    fun terminal(api: TerminalApi) = binding(TerminalApi::class.java, api)
+
+    fun transfers(starter: () -> Unit) = binding(TransferStarter::class.java, TransferStarter(starter))
+
+    fun lifecycle(start: suspend () -> Unit, stop: suspend () -> Unit) = registry.declare {
+        managedLifecycles += object : AddonLifecycle {
+            override suspend fun start() = start.invoke()
+            override suspend fun stop() = stop.invoke()
+        }
+    }
+
+    fun onClose(stop: suspend () -> Unit) = lifecycle(start = {}, stop = stop)
 
     /** Higher priorities appear first; equal priorities retain registration order. */
     fun category(id: String, label: () -> String, icon: android.graphics.Bitmap? = null, priority: Int = 0) {
-        registry.categories.putIfAbsent(id, SettingsCategory(id, label, icon, priority))
+        registry.declare { categories.putIfAbsent(id, SettingsCategory(id, label, icon, priority)) }
     }
 
     fun drawerSection(id: String, label: () -> String, order: Int = 0) {
-        registry.drawerSections.putIfAbsent(id, DrawerSectionContribution(id, label, order))
+        registry.declare { drawerSections.putIfAbsent(id, DrawerSectionContribution(id, label, order)) }
     }
 
     fun config(
@@ -67,25 +104,21 @@ class AddonContext(
         registry.addConfig(this, categoryId, field, onChange)
     }
 
-    fun actions(slot: String, action: Action) {
-        registry.actions += slot to action
-    }
+    fun actions(slot: String, action: Action) = registry.declare { actions += slot to action }
 
     /** An action row inside a settings category (or a host settings section). */
     fun settingsAction(categoryId: String, action: Action, priority: Int = 0) {
         registry.addSettingsAction(categoryId, action, priority)
     }
 
-    fun search(provider: io.furryr.file.addon.api.SearchProvider) {
-        registry.searchProviders += provider
+    fun search(provider: io.furryr.file.addon.api.SearchProvider) = registry.declare {
+        searchProviders += provider
     }
 
-    fun runtime(work: io.furryr.file.addon.api.RuntimeWork) {
-        registry.runtimeWork += work
-    }
+    fun runtime(work: io.furryr.file.addon.api.RuntimeWork) = registry.addRuntime(work)
 
-    fun backup(backup: Backup) {
-        registry.backups += addonId to RegisteredBackup(this, backup)
+    fun backup(backup: Backup) = registry.declare {
+        backups += addonId to RegisteredBackup(this@AddonContext, backup)
     }
 
     fun configValue(key: String): String? = registry.configValue(addonId, key)
@@ -94,12 +127,17 @@ class AddonContext(
         registry.setConfigValue(addonId, key, value)
 
     fun text(key: String, vararg args: Any): String {
-        val id = resources.getIdentifier(key, "string", addonId)
-        if (id != 0) return resources.getString(id, *args)
-        return registry.text(key, *args)
+        // The module's resource table is closed when it leaves the generation.
+        // A callback that outlives the module still has to return text instead
+        // of throwing "AssetManager has been destroyed" mid-composition.
+        val resolved = runCatching {
+            val id = resources.getIdentifier(key, "string", addonId)
+            if (id != 0) resources.getString(id, *args) else null
+        }.getOrNull()
+        return resolved ?: registry.text(key, *args)
     }
 
-    fun <T : Any> export(type: Class<T>, impl: T) = registry.apis.put(apiScope, type, impl)
+    fun <T : Any> export(type: Class<T>, impl: T) = registry.declare { apis.put(apiScope, type, impl) }
 
     fun <T : Any> api(type: Class<T>): T? = registry.apis.get(apiScope, type)
 
@@ -114,6 +152,9 @@ class AddonContext(
     fun stopService(serviceClass: Class<out AddonService>): Result<Unit> =
         stopServiceFn(serviceClass)
 
+    /** Returns the runtime-selected service stub intent for this addon generation. */
+    fun serviceIntent(serviceClass: Class<out AddonService>): Intent = serviceIntentFn(serviceClass)
+
     fun startActivity(context: Context, activityClass: Class<*>): Result<Unit> =
         startActivityFn(context, activityClass) { }
 
@@ -125,14 +166,32 @@ class AddonContext(
 }
 
 /**
- * The process-wide registration store. Plain lists and maps, no per-entry
- * owner wrappers and no rollback: an addon that throws during activation stops
- * the activation instead of leaving a half-registered host.
+ * A root publishes immutable membership snapshots of committed, frozen addon modules.
+ * Forks are private staging areas: only their own declarations and parent exports
+ * are visible until commit succeeds. Replacing/removing an owner immediately removes
+ * its exports from parent lookup; snapshots already returned to callers stay valid.
  */
-class AddonRegistry(private val context: Context) {
-    private val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
-    private val configMutex = Mutex()
-    internal val apis = AddonApis()
+class AddonRegistry private constructor(
+    private val context: Context,
+    private val parent: AddonRegistry?,
+    private val owner: String?,
+    private val failure: ((owner: String, stage: String, error: Throwable) -> Unit)?,
+) {
+    constructor(
+        context: Context,
+        failure: (owner: String, stage: String, error: Throwable) -> Unit = { owner, stage, error ->
+            android.util.Log.e("AddonRegistry", "Addon $owner failed during $stage", error)
+        },
+    ) : this(context, null, null, failure)
+
+    private val lock: Any = parent?.lock ?: Any()
+    private val prefs: android.content.SharedPreferences = parent?.prefs ?: context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+    private val configMutex: Mutex = parent?.configMutex ?: Mutex()
+    @Volatile private var modules: List<AddonRegistry> = emptyList()
+    private var frozen = false
+    internal val apis: AddonApis = AddonApis { type ->
+        parent?.findExport(type, owner) ?: if (parent == null) findChildExport(type) else null
+    }
     internal val worlds = mutableListOf<(AppWorld) -> Unit>()
     internal val categories = LinkedHashMap<String, SettingsCategory>()
     internal val drawerSections = LinkedHashMap<String, DrawerSectionContribution>()
@@ -141,6 +200,161 @@ class AddonRegistry(private val context: Context) {
     internal val backups = mutableListOf<Pair<String, RegisteredBackup>>()
     internal val searchProviders = mutableListOf<io.furryr.file.addon.api.SearchProvider>()
     internal val runtimeWork = mutableListOf<io.furryr.file.addon.api.RuntimeWork>()
+    internal val factoryBindings = mutableListOf<FactoryBinding>()
+    internal var localFolderFactory: ((Vfs, VFolder) -> RendererBase<*>)? = null
+    internal val managedLifecycles = mutableListOf<AddonLifecycle>()
+    private val bindings = LinkedHashMap<Class<*>, Any>()
+
+    internal fun addRuntime(work: io.furryr.file.addon.api.RuntimeWork) = declare {
+        runtimeWork += GuardedRuntimeWork(work) { stage, error ->
+            reportFailure(requireNotNull(owner), stage, error)
+        }
+    }
+
+    private fun reportFailure(owner: String, stage: String, error: Throwable) {
+        if (parent != null) parent.reportFailure(owner, stage, error)
+        else requireNotNull(failure).invoke(owner, stage, error)
+    }
+
+    /** One stable wrapper is retained for listener identity and foreground service reads. */
+    private class GuardedRuntimeWork(
+        private val delegate: io.furryr.file.addon.api.RuntimeWork,
+        private val report: (stage: String, error: Throwable) -> Unit,
+    ) : io.furryr.file.addon.api.RuntimeWork {
+        override val count: Int get() = guarded("runtime.count", 0) { delegate.count }
+
+        override fun summary(count: Int): String = guarded("runtime.summary", "") { delegate.summary(count) }
+
+        override fun stop() = guarded("runtime.stop", Unit) { delegate.stop() }
+
+        override fun addChangeListener(listener: () -> Unit) = guarded("runtime.addChangeListener", Unit) {
+            delegate.addChangeListener(listener)
+        }
+
+        override fun removeChangeListener(listener: () -> Unit) = guarded("runtime.removeChangeListener", Unit) {
+            delegate.removeChangeListener(listener)
+        }
+
+        private inline fun <T> guarded(stage: String, fallback: T, action: () -> T): T = try {
+            action()
+        } catch (error: Throwable) {
+            var fatal: Throwable? = error
+            while (fatal != null) {
+                if (fatal is VirtualMachineError || fatal is ThreadDeath || fatal is CancellationException) throw fatal
+                fatal = if (fatal is java.lang.reflect.InvocationTargetException || fatal is ExceptionInInitializerError) {
+                    fatal.cause
+                } else null
+            }
+            report(stage, error)
+            fallback
+        }
+    }
+
+    /** Forks do not copy contributions or exports, and cannot themselves be forked. */
+    fun fork(owner: String): AddonRegistry {
+        check(parent == null) { "Only a root registry can fork" }
+        require(owner.isNotBlank()) { "An addon owner is required" }
+        return AddonRegistry(context, this, owner, null)
+    }
+
+    /** Validate the entire candidate before publishing; failure changes neither registry. */
+    fun commit(owner: String, child: AddonRegistry) = synchronized(lock) {
+        check(parent == null) { "Only a root registry can commit" }
+        require(child.parent === this && child.owner == owner) { "Foreign addon registry $owner" }
+        check(!child.frozen) { "Addon registry $owner is already committed" }
+        val candidate = modules.toMutableList()
+        val index = candidate.indexOfFirst { it.owner == owner }
+        if (index < 0) candidate += child else candidate[index] = child
+        validate(candidate)
+        child.frozen = true
+        modules = candidate
+    }
+
+    fun remove(owner: String) = synchronized(lock) {
+        check(parent == null) { "Only a root registry can remove" }
+        modules = modules.filterNot { it.owner == owner }
+    }
+
+    /** Lifecycle declarations remain available even after registration or commit fails. */
+    fun lifecycles(): List<AddonLifecycle> = synchronized(lock) { managedLifecycles.toList() }
+
+    internal fun declare(block: AddonRegistry.() -> Unit) = synchronized(lock) {
+        check(parent != null && !frozen) { "Declarations require an uncommitted addon registry" }
+        block()
+    }
+
+    internal fun <T : Any> addBinding(type: Class<T>, value: T) = declare {
+        require(type.isInstance(value)) { "Invalid binding ${type.name}" }
+        check(!bindings.containsKey(type)) { "Duplicate shared binding ${type.name}" }
+        bindings[type] = value
+    }
+
+    fun <T : Any> binding(type: Class<T>): T? {
+        val value = if (parent == null) {
+            modules.firstNotNullOfOrNull { it.bindings[type] }
+        } else bindings[type]
+        return value?.let(type::cast)
+    }
+
+    val folderFactory: ((Vfs, VFolder) -> RendererBase<*>)?
+        get() = if (parent == null) modules.firstNotNullOfOrNull { it.localFolderFactory }
+        else localFolderFactory
+
+    fun ownedWorlds(): List<Pair<String, (AppWorld) -> Unit>> = contributions()
+        .flatMap { module -> module.worlds.map { requireNotNull(module.owner) to it } }
+
+    fun factories(): List<Pair<String, FactoryBinding>> = contributions()
+        .flatMap { module -> module.factoryBindings.map { requireNotNull(module.owner) to it } }
+
+    private fun contributions(): List<AddonRegistry> = if (parent == null) modules else listOf(this)
+
+    private fun findChildExport(type: Class<*>): AddonApis.Export? =
+        modules.firstNotNullOfOrNull { it.apis.local(type) }
+
+    private fun findExport(type: Class<*>, excludingOwner: String?): AddonApis.Export? =
+        apis.local(type) ?: modules.firstNotNullOfOrNull {
+            if (it.owner == excludingOwner) null else it.apis.local(type)
+        }
+
+    private fun validate(candidate: List<AddonRegistry>) {
+        val exports = apis.types().mapTo(HashSet()) { it.name }
+        val slots = HashSet<String>()
+        val configs = HashSet<String>()
+        val actionIds = HashSet<Pair<String, String>>()
+        val settingsActionIds = HashSet<Pair<String, String>>()
+        val backupIds = HashSet<String>()
+        var hasFolder = false
+        for (module in candidate) {
+            for (type in module.apis.types()) {
+                check(exports.add(type.name)) { "Duplicate API export ${type.name}" }
+            }
+            for (type in module.bindings.keys) {
+                check(slots.add(type.name)) { "Duplicate shared binding ${type.name}" }
+            }
+            if (module.localFolderFactory != null) {
+                check(!hasFolder) { "Duplicate folder factory" }
+                hasFolder = true
+            }
+            for (item in module.settingsItems) {
+                when (item) {
+                    is ConfigItem -> {
+                        require(item.app.addonId == module.owner) { "Foreign config owner ${item.app.addonId}" }
+                        check(configs.add(item.field.key)) { "Duplicate config key ${item.field.key}" }
+                    }
+                    is ActionItem -> check(settingsActionIds.add(item.categoryId to item.action.id)) {
+                        "Duplicate settings action ${item.categoryId}.${item.action.id}"
+                    }
+                }
+            }
+            for ((slot, action) in module.actions) {
+                check(actionIds.add(slot to action.id)) { "Duplicate action $slot.${action.id}" }
+            }
+            for ((id, _) in module.backups) {
+                require(id == module.owner) { "Foreign backup owner $id" }
+                check(backupIds.add(id)) { "Duplicate backup $id" }
+            }
+        }
+    }
 
     private sealed interface SettingsItem {
         val categoryId: String
@@ -162,21 +376,21 @@ class AddonRegistry(private val context: Context) {
         override val priority: Int,
     ) : SettingsItem
 
-    internal fun addSettingsAction(categoryId: String, action: Action, priority: Int) {
+    internal fun addSettingsAction(categoryId: String, action: Action, priority: Int) = declare {
         settingsItems += ActionItem(categoryId, action, priority)
     }
 
-    private fun configItem(addonId: String, key: String): ConfigItem? =
-        settingsItems.firstOrNull {
-            it is ConfigItem && it.app.addonId == addonId && it.field.key == key
-        } as ConfigItem?
+    private fun configItem(addonId: String, key: String): ConfigItem? = contributions().asSequence()
+        .flatMap { it.settingsItems.asSequence() }
+        .filterIsInstance<ConfigItem>()
+        .firstOrNull { it.app.addonId == addonId && it.field.key == key }
 
     internal fun addConfig(
         app: AddonContext,
         categoryId: String,
         field: ConfigField,
         onChange: (suspend (AddonContext, String?) -> Unit)?,
-    ) {
+    ) = declare {
         require(configItem(app.addonId, field.key) == null) {
             "Duplicate config ${app.addonId}.${field.key}"
         }
@@ -189,13 +403,18 @@ class AddonRegistry(private val context: Context) {
         settingsItems += ConfigItem(app, categoryId, field, onChange)
     }
 
-    fun categories(): List<SettingsCategory> = categories.values.sortedByDescending { it.priority }
+    /** Shared category and drawer IDs deliberately coalesce in registration order. */
+    fun categories(): List<SettingsCategory> = contributions().asSequence()
+        .flatMap { it.categories.values.asSequence() }.distinctBy { it.id }
+        .sortedByDescending { it.priority }.toList()
 
-    fun drawerSections(): List<DrawerSectionContribution> =
-        drawerSections.values.sortedBy { it.order }
+    fun drawerSections(): List<DrawerSectionContribution> = contributions().asSequence()
+        .flatMap { it.drawerSections.values.asSequence() }.distinctBy { it.id }
+        .sortedBy { it.order }.toList()
 
     /** Config and action rows share one stable, descending priority order. */
-    fun settingsEntries(categoryId: String): List<SettingsEntry> = settingsItems.asSequence()
+    fun settingsEntries(categoryId: String): List<SettingsEntry> = contributions().asSequence()
+        .flatMap { it.settingsItems.asSequence() }
         .filter { it.categoryId == categoryId }
         .sortedByDescending { it.priority }
         .map { item ->
@@ -206,18 +425,30 @@ class AddonRegistry(private val context: Context) {
         }.toList()
 
     fun actions(slot: String): List<Action> =
-        actions.filter { it.first == slot }.map { it.second }
+        buildList {
+            for (module in contributions()) {
+                for ((registeredSlot, action) in module.actions) {
+                    if (registeredSlot == slot) add(action)
+                }
+            }
+        }
 
-    fun searchProviders(): List<io.furryr.file.addon.api.SearchProvider> = searchProviders.toList()
+    fun searchProviders(): List<io.furryr.file.addon.api.SearchProvider> =
+        contributions().flatMap { it.searchProviders }
 
-    fun runtimeWork(): List<io.furryr.file.addon.api.RuntimeWork> = runtimeWork.toList()
+    fun runtimeWork(): List<io.furryr.file.addon.api.RuntimeWork> =
+        contributions().flatMap { it.runtimeWork }
 
-    fun backups(): List<Pair<String, RegisteredBackup>> = backups.toList()
+    fun backups(): List<Pair<String, RegisteredBackup>> = contributions().flatMap { it.backups }
 
-    fun worlds(): List<(AppWorld) -> Unit> = worlds.toList()
-
-    /** Host exports are visible to addons; the host has no API lookup surface. */
-    fun <T : Any> export(type: Class<T>, impl: T) = apis.put(null, type, impl)
+    /** Host exports are installed on each new generation root before addon registration. */
+    fun <T : Any> export(type: Class<T>, impl: T) = synchronized(lock) {
+        check(parent == null) { "Host exports require a root registry" }
+        check(modules.none { module -> module.apis.types().any { it.name == type.name } }) {
+            "Duplicate API export ${type.name}"
+        }
+        apis.put(null, type, impl)
+    }
 
     suspend fun confirmConfig(addonId: String, key: String): String? {
         val item = configItem(addonId, key)

@@ -6,6 +6,7 @@ import android.content.Intent
 const val PLUGIN_EXTRA_ID = "io.furryr.file.addon.id"
 const val PLUGIN_EXTRA_CLASS = "io.furryr.file.addon.class"
 const val PLUGIN_EXTRA_LAUNCH_MODE = "io.furryr.file.addon.launchMode"
+const val PLUGIN_EXTRA_GENERATION = "io.furryr.file.addon.generation"
 
 /** Host manifest activity stubs, one per launch mode. */
 object AddonActivityStubs {
@@ -46,6 +47,7 @@ fun Intent.forAddon(addonPackage: String, hostPackage: String, launchMode: Strin
         .putExtra(PLUGIN_EXTRA_ID, addonPackage)
         .putExtra(PLUGIN_EXTRA_CLASS, target.className)
         .putExtra(PLUGIN_EXTRA_LAUNCH_MODE, launchMode)
+        .putExtra(PLUGIN_EXTRA_GENERATION, AddonComponentResolverHolder.resolver?.generation ?: 0L)
 }
 
 /**
@@ -60,9 +62,10 @@ fun Intent.forAddonService(addonPackage: String, hostPackage: String): Intent {
         if (target.packageName == hostPackage) return this
         error("Addon service ${target.className} is not started")
     }
-    return Intent(this).setClassName(hostPackage, AddonServices.stubFor(body.capability))
+    return Intent(this).setClassName(hostPackage, AddonServices.stubFor(body.capability, body.privateProcess))
         .putExtra(PLUGIN_EXTRA_ID, addonPackage)
         .putExtra(PLUGIN_EXTRA_CLASS, target.className)
+        .putExtra(PLUGIN_EXTRA_GENERATION, AddonComponentResolverHolder.resolver?.generation ?: 0L)
 }
 
 /**

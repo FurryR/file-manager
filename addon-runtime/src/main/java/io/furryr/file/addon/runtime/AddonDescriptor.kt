@@ -27,8 +27,9 @@ data class AddonManifestMetadata(
     val apiExports: List<String>,
     /** Services this addon runs; the host provides their component identity. */
     val services: List<String>,
-    val dataSchemaVersion: Int,
     val licenses: List<String>,
+    /** Opt-in: registration is declarative and every runtime resource has a managed stop. */
+    val hotReload: Boolean = false,
 )
 
 /** `io.furryr.file.addon.api` meta-data: `<class>` or `optional:<class>`. */
@@ -145,8 +146,14 @@ object AddonDescriptorParser {
                     )
                 },
             apiExports = manifest.metaDataValues("apiExport").flatMap { it.splitMetaValues() },
-            dataSchemaVersion = manifest.metaData("schema")?.toIntOrNull() ?: 0,
             licenses = manifest.metaDataValues("license"),
+            hotReload = manifest.metaData("hotReload")?.let { value ->
+                when (value) {
+                    "true", "-1", "1" -> true
+                    "false", "0" -> false
+                    else -> throw AddonDescriptorException("invalid hotReload value $value")
+                }
+            } ?: false,
         )
     }
 

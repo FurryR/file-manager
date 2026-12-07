@@ -3,7 +3,9 @@ package io.furryr.file.addon.api
 import io.furryr.file.addon.api.terminal.TerminalRegistry
 import io.furryr.file.core.FileWorld
 import io.furryr.file.core.Vfs
-import java.util.concurrent.ConcurrentHashMap
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 
 /**
  * One independent file-manager world.
@@ -51,7 +53,10 @@ class AppWorld(
  * worlds that are not live yet (a persisted document URI after process death).
  */
 object FileWorlds {
-    private val worlds = ConcurrentHashMap<String, AppWorld>()
+    private class Index(val byId: Map<String, AppWorld>) {
+        val all: List<AppWorld> = byId.values.toList()
+    }
+    private var index by mutableStateOf(Index(emptyMap()))
 
     @Volatile
     var defaultId: String = "app"
@@ -62,15 +67,28 @@ object FileWorlds {
 
     @Synchronized
     fun install(world: AppWorld, default: Boolean = false) {
-        worlds[world.id] = world
+        if (index.byId[world.id] !== world) index = Index(index.byId + (world.id to world))
         if (default) defaultId = world.id
     }
 
     fun find(id: String): AppWorld? {
-        worlds[id]?.let { return it }
-        val built = factory?.invoke(id) ?: return worlds[defaultId]
-        return synchronized(this) { worlds.getOrPut(id) { built } }
+        index.byId[id]?.let { return it }
+        val built = factory?.invoke(id) ?: return null
+        return synchronized(this) {
+            index.byId[id] ?: built.also { index = Index(index.byId + (id to it)) }
+        }
     }
 
     fun app(): AppWorld? = find(defaultId)
+
+    /** One immutable generation of world identities. */
+    fun snapshot(): List<AppWorld> = index.all
+
+    /** Publish every world together; readers never see a half-replaced generation. */
+    @Synchronized
+    fun replace(replacement: List<AppWorld>) {
+        val byId = replacement.associateBy { it.id }
+        require(byId.size == replacement.size)
+        index = Index(byId)
+    }
 }

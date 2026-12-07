@@ -17,6 +17,8 @@ import io.furryr.addon.container.api.ContainerApi
 import io.furryr.addon.container.api.ContainerSummary
 import io.furryr.addon.daemon.api.NamedDaemonLauncher
 import android.content.Context
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 /**
  * Container file/terminal provider and lifecycle seam.
@@ -29,20 +31,39 @@ class ContainerAddon : Addon {
     override fun register(app: App) {
         ContainerServices.daemon = app.require(DaemonApi::class.java)
         ContainerServices.integrations = ContainerIntegrations(app)
-        NamedDaemonLauncher.validate = { name ->
-            io.furryr.file.container.ContainerDaemonLauncher.validate(app.context, name)
-        }
-        NamedDaemonLauncher.launcher = { request ->
-            io.furryr.file.container.ContainerDaemonLauncher.command(app.context, request)
-        }
+        app.lifecycle(
+            start = {
+                NamedDaemonLauncher.validate = { name ->
+                    io.furryr.file.container.ContainerDaemonLauncher.validate(app.context, name)
+                }
+                NamedDaemonLauncher.launcher = { request ->
+                    io.furryr.file.container.ContainerDaemonLauncher.command(app.context, request)
+                }
+                ContainerRuntime.isRunning = { name -> ContainerServices.daemon.isNamedConnected(name) }
+                optionalIntegration {
+                    AgentEnvironment.namedTargetRoot = { name -> ContainerUris.forContainer(name) }
+                }
+                installHubActions(app.context)
+                ContainerManager.startResolverWatch(app.context)
+                app.scope.launch(Dispatchers.IO) { sweepRuntimes(app.context) }
+            },
+            stop = {
+                ContainerManager.stopResolverWatch()
+                NamedDaemonLauncher.validate = null
+                NamedDaemonLauncher.launcher = null
+                ContainerRuntime.isRunning = { false }
+                optionalIntegration { AgentEnvironment.namedTargetRoot = null }
+                io.furryr.addon.daemon.api.HubActions.resolveRoot = null
+                io.furryr.addon.daemon.api.HubActions.resolveCwd = null
+                io.furryr.addon.daemon.api.HubActions.containerIds = null
+                io.furryr.addon.daemon.api.HubActions.onTerminalTarget = null
+                io.furryr.addon.daemon.api.HubActions.onHere = null
+            },
+        )
         io.furryr.file.container.ProotInstaller.binaryDir = app.nativeDir()
         val containerProvider = ContainerAddonProvider(app.context) { key -> app.text(key) }
         app.world { files ->
             files.vfs.register(ContainerUris.SCHEME, containerProvider)
-        }
-        ContainerRuntime.isRunning = { name -> ContainerServices.daemon.isNamedConnected(name) }
-        optionalIntegration {
-            AgentEnvironment.namedTargetRoot = { name -> ContainerUris.forContainer(name) }
         }
         app.export(ContainerApi::class.java, Api(app.context))
         app.drawerSection("container", { app.text("drawer_group_container") }, order = 30)
@@ -58,11 +79,6 @@ class ContainerAddon : Addon {
                 return Result.success(Unit)
             }
         })
-        ContainerManager.startResolverWatch(app.context)
-        Thread {
-            runCatching { sweepRuntimes(app.context) }
-        }.apply { isDaemon = true }.start()
-        installHubActions(app.context)
         val prefs = app.context.getSharedPreferences("settings", Context.MODE_PRIVATE)
         app.category("container", { app.text("container_settings_category") }, priority = 400)
         app.config(

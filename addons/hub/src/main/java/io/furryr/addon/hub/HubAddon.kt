@@ -5,6 +5,7 @@ import io.furryr.file.addon.App
 import io.furryr.file.addon.Addon
 import io.furryr.addon.daemon.api.DaemonApi
 import io.furryr.addon.hub.api.HubApi
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
 /**
@@ -19,14 +20,18 @@ class HubAddon : Addon {
         val daemon = app.require(DaemonApi::class.java)
         Hub.daemon = daemon
         app.export(HubApi::class.java, Api(app))
-        app.world { world ->
-            app.scope.launch {
-                runCatching {
-                    daemon.ensureHost().getOrThrow()
-                    Hub.start(app.context, world.files)
+        var currentWorld: FileWorld? = null
+        app.world { world -> currentWorld = world.files }
+        app.lifecycle(
+            start = {
+                val world = checkNotNull(currentWorld)
+                app.scope.launch(Dispatchers.IO) {
+                    daemon.ensureHost().onSuccess { Hub.start(app.context, world) }
+                        .onFailure { android.util.Log.e("HubAddon", "Cannot start hub", it) }
                 }
-            }
-        }
+            },
+            stop = { Hub.stop() },
+        )
     }
 
     private class Api(private val app: App) : HubApi {

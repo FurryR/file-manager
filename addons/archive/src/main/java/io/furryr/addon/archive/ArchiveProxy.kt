@@ -55,6 +55,21 @@ class ArchiveProxy(
         ArchiveFolder(backing = file, source = source)
     }
 
+    suspend fun close() {
+        mutex.withLock {
+            var failure: Throwable? = null
+            for (source in sources.values) {
+                try {
+                    source.close()
+                } catch (error: Throwable) {
+                    if (failure == null) failure = error else failure.addSuppressed(error)
+                }
+            }
+            sources.clear()
+            failure?.let { throw it }
+        }
+    }
+
     private companion object {
         private const val MAX_MOUNTS = 4
     }

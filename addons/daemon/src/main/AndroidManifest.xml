@@ -10,7 +10,7 @@
         <meta-data android:name="io.furryr.file.addon.format" android:value="1" />
         <meta-data android:name="io.furryr.file.addon.sdk" android:value="1" />
         <meta-data android:name="io.furryr.file.addon.entry" android:value="io.furryr.addon.daemon.DaemonAddon" />
-        <meta-data android:name="io.furryr.file.addon.schema" android:value="1" />
+        <meta-data android:name="io.furryr.file.addon.hotReload" android:value="false" />
         <meta-data android:name="io.furryr.file.addon.apiExport" android:value="io.furryr.addon.daemon.api.DaemonApi" />
         <meta-data android:name="io.furryr.file.addon.api" android:value="optional:io.furryr.addon.utility.api.UtilityApi" />
     </application>

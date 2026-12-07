@@ -6,7 +6,6 @@ import io.furryr.file.addon.ConfigField
 import io.furryr.file.addon.ConfigFileStorage
 import io.furryr.file.addon.ConfigOption
 import io.furryr.file.addon.ConfigType
-import io.furryr.file.addon.api.TerminalAccess
 import io.furryr.file.addon.api.TerminalApi
 import io.furryr.addon.terminal.TerminalSchemeStore
 import io.furryr.file.addon.api.TerminalSpawnSpec
@@ -29,7 +28,8 @@ class TerminalAddon : Addon {
         TerminalStrings.packageName = app.addonId
         TerminalStrings.hostResources = app.context.resources
         TerminalStrings.hostPackageName = app.context.packageName
-        TerminalAccess.api = Api(app.require(ContainerApi::class.java))
+        app.terminal(Api(app.require(ContainerApi::class.java)))
+        app.onClose { SessionManager.destroyAll() }
         app.runtime(object : io.furryr.file.addon.api.RuntimeWork {
             override val count: Int
                 get() = SessionManager.getAllSessions().size

@@ -120,13 +120,14 @@ internal fun AddonSettingsSection(categoryId: String) {
         revision++
         onPauseOrDispose { }
     }
-    val entries = remember(revision, categoryId, context) {
+    val registryRevision = AddonHost.registryRevision
+    val entries = remember(revision, categoryId, context, registryRevision) {
         registry.settingsEntries(categoryId).filter {
             it !is SettingsActionEntry || it.action.state(ActionContext(context, scope)).visible
         }
     }
     if (entries.isEmpty()) return
-    val category = remember(categoryId) {
+    val category = remember(categoryId, registryRevision) {
         registry.categories().firstOrNull { it.id == categoryId }
     }
     SettingsSection(category?.label?.invoke() ?: categoryId)

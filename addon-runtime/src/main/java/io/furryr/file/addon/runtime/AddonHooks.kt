@@ -22,6 +22,8 @@ data class ComponentAttributes(
 
 /** Resolves a addon's loader, resource-wrapped context and service bodies. */
 interface AddonComponentResolver {
+    val generation: Long get() = 0L
+    fun failed(addonId: String, stage: String, failure: Throwable) {}
     fun loader(addonId: String): ClassLoader?
     fun context(addonId: String): Context?
 
@@ -51,19 +53,40 @@ interface AddonComponentResolver {
  */
 private class AddonInstrumentation(
     private val base: Instrumentation,
-    private val resolver: AddonComponentResolver,
+    private val initialResolver: AddonComponentResolver,
 ) : Instrumentation() {
+    private val resolver: AddonComponentResolver
+        get() = AddonComponentResolverHolder.resolver ?: initialResolver
     override fun newActivity(cl: ClassLoader?, className: String?, intent: Intent?): Activity {
         val id = intent?.getStringExtra(PLUGIN_EXTRA_ID)
         val real = intent?.getStringExtra(PLUGIN_EXTRA_CLASS)
         if (id != null && real != null) {
-            val loader = resolver.loader(id)
-            if (loader != null) return super.newActivity(loader, real, intent)
+            val expected = intent.getLongExtra(PLUGIN_EXTRA_GENERATION, resolver.generation)
+            val loader = if (expected == resolver.generation) resolver.loader(id) else null
+            if (loader != null) {
+                try {
+                    return super.newActivity(loader, real, intent)
+                } catch (failure: Throwable) {
+                    failure.rethrowFatal()
+                    resolver.failed(id, "activity construction", failure)
+                }
+            }
         }
         return super.newActivity(cl, className, intent)
     }
 
+    override fun onException(obj: Any?, failure: Throwable): Boolean {
+        failure.rethrowFatal()
+        val activity = obj as? Activity ?: return base.onException(obj, failure)
+        val id = activity.intent?.getStringExtra(PLUGIN_EXTRA_ID) ?: return base.onException(obj, failure)
+        resolver.failed(id, "activity lifecycle", failure)
+        activity.startActivity(Intent(activity, AddonRecoveryActivity::class.java).putExtra(PLUGIN_EXTRA_ID, id))
+        activity.finish()
+        return true
+    }
+
     override fun callActivityOnCreate(activity: Activity, icicle: Bundle?) {
+        activity.intent?.getStringExtra(PLUGIN_EXTRA_ID)?.let { AddonActivities.created(activity, it) }
         applyAttributes(activity)
         clearInheritedIcon(activity)
         base.callActivityOnCreate(activity, icicle)
@@ -102,7 +125,9 @@ private class AddonInstrumentation(
     override fun callActivityOnResume(activity: Activity) = base.callActivityOnResume(activity)
     override fun callActivityOnPause(activity: Activity) = base.callActivityOnPause(activity)
     override fun callActivityOnStop(activity: Activity) = base.callActivityOnStop(activity)
-    override fun callActivityOnDestroy(activity: Activity) = base.callActivityOnDestroy(activity)
+    override fun callActivityOnDestroy(activity: Activity) {
+        try { base.callActivityOnDestroy(activity) } finally { AddonActivities.destroyed(activity) }
+    }
     override fun callActivityOnStart(activity: Activity) = base.callActivityOnStart(activity)
     override fun callActivityOnRestart(activity: Activity) = base.callActivityOnRestart(activity)
     override fun callActivityOnUserLeaving(activity: Activity) = base.callActivityOnUserLeaving(activity)
@@ -143,6 +168,7 @@ fun installAddonInstrumentation(resolver: AddonComponentResolver) {
         val current = threadClass.getMethod("currentActivityThread").invoke(null) ?: return
         val field = threadClass.getDeclaredField("mInstrumentation").apply { isAccessible = true }
         val base = field.get(current) as? Instrumentation ?: return
+        if (base is AddonInstrumentation) return
         field.set(current, AddonInstrumentation(base, resolver))
     }
 }

@@ -85,6 +85,9 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.currentCoroutineContext
 
 /**
  * The picker shell.
@@ -115,6 +118,7 @@ fun FilePickerApp(
     var rendererContent by remember(world) { mutableStateOf<RendererContent?>(null) }
     var rendererHost by remember(world) { mutableStateOf<RendererContext?>(null) }
     var popupContent by remember(world) { mutableStateOf<(@Composable () -> Unit)?>(null) }
+    var renderingJob by remember(world) { mutableStateOf<Job?>(null) }
     var path by rememberSaveable { mutableStateOf(request.initialPath) }
     var triedFallback by rememberSaveable { mutableStateOf(false) }
     var loadRevision by remember { mutableIntStateOf(0) }
@@ -125,7 +129,7 @@ fun FilePickerApp(
     // through the folder listing.
     var directFile by remember { mutableStateOf<VFile?>(null) }
     val drawerState = rememberDrawerState(DrawerValue.Closed)
-    val locations = rememberLocationCollections()
+    val locations = rememberLocationCollections(world)
 
     // Back/Forward are the picker's folder history. It is deliberately kept
     // local to the shell: a picker is one folder view, not a tab.
@@ -145,7 +149,31 @@ fun FilePickerApp(
     val sideBarWidth = if (landscape) with(density) { sideBarWidthPx.toDp() } else 0.dp
 
     DisposableEffect(world) {
-        onDispose { activeRenderer?.dispose() }
+        // Picker results and edits capture nodes. Keep this activity's selection
+        // intact instead of pretending those resources can migrate generations.
+        val detach = io.furryr.file.AddonHost.attachShell(
+            check = { throw io.furryr.file.AddonHostReloadRefused(context.getString(R.string.addon_reload_busy)) },
+            stop = {
+                locations.stop()
+                renderingJob?.cancelAndJoin()
+                scope.coroutineContext[Job]?.cancelAndJoin()
+                activeRenderer?.dispose()
+                activeRenderer = null
+                rendererContent = null
+                rendererHost = null
+                select = null
+                directFile = null
+            },
+        )
+        onDispose {
+            detach()
+            activeRenderer?.dispose()
+            activeRenderer = null
+            rendererContent = null
+            rendererHost = null
+            directFile = null
+            select = null
+        }
     }
 
     val entryFilter: (FileEntry) -> Boolean = remember(request.mode, request.mimeTypes) {
@@ -273,6 +301,11 @@ fun FilePickerApp(
     // Compose the renderer's committed view, just like the main shell. Only
     // entry filtering and selection belong to the picker.
     LaunchedEffect(path, world, loadRevision) {
+        val job = currentCoroutineContext()[Job]
+        renderingJob = job
+        job?.invokeOnCompletion {
+            if (renderingJob === job) renderingJob = null
+        }
         select = null
         rendererContent = null
         rendererHost = null

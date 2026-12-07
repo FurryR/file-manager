@@ -38,10 +38,9 @@ interface TerminalApi {
     fun trackTerminalTarget(sessionId: String, target: String): java.io.Closeable
 }
 
-/** Process-wide handle published by the terminal addon on activation. */
+/** Read-only terminal binding from the published addon generation. */
 object TerminalAccess {
-    @Volatile
-    var api: TerminalApi? = null
+    val api: TerminalApi? get() = AddonBindings.get(TerminalApi::class.java)
 }
 
 /** The terminal sheet the shell draws; no addon contributes this any more. */

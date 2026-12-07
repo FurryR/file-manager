@@ -20,8 +20,17 @@ class AddonComponentFactory : AppComponentFactory() {
         val id = intent?.getStringExtra(PLUGIN_EXTRA_ID)
         val real = intent?.getStringExtra(PLUGIN_EXTRA_CLASS)
         if (id != null && real != null) {
-            val loader = AddonComponentResolverHolder.resolver?.loader(id)
-            if (loader != null) return super.instantiateActivity(loader, real, intent)
+            val resolver = AddonComponentResolverHolder.resolver
+            val expected = intent.getLongExtra(PLUGIN_EXTRA_GENERATION, resolver?.generation ?: 0L)
+            val loader = if (resolver != null && expected == resolver.generation) resolver.loader(id) else null
+            if (loader != null) {
+                try {
+                    return super.instantiateActivity(loader, real, intent)
+                } catch (failure: Throwable) {
+                    failure.rethrowFatal()
+                    resolver?.failed(id, "activity construction", failure)
+                }
+            }
         }
         return super.instantiateActivity(cl, className, intent)
     }

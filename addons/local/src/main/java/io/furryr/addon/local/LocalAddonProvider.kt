@@ -56,9 +56,11 @@ class LocalAddonProvider(
     private val invalidations = kotlinx.coroutines.flow.MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     override val changes: Flow<Unit> get() = invalidations
 
-    init {
-        daemon.addHostConnectionListener { invalidations.tryEmit(Unit) }
-    }
+    private val connectionListener: () -> Unit = { invalidations.tryEmit(Unit) }
+
+    fun start() = daemon.addHostConnectionListener(connectionListener)
+
+    fun close() = daemon.removeHostConnectionListener(connectionListener)
 
     private val appPrivateRoots by lazy {
         // Compare resolved paths on both sides: aliases and traversal must not

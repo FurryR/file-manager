@@ -15,6 +15,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.cancelChildren
+import kotlinx.coroutines.joinAll
 
 private const val TAG = "TerminalRegistry"
 
@@ -27,10 +29,6 @@ private const val TAG = "TerminalRegistry"
  * which addon minted a tab: Termux and DevTools tabs are the same contract.
  */
 class TerminalRegistry {
-    init {
-        Unit
-    }
-
     val tabs = mutableStateListOf<TerminalTab>()
 
     var activeId by mutableStateOf<String?>(null)
@@ -60,6 +58,28 @@ class TerminalRegistry {
                 Log.w(TAG, "cannot reset terminal tab", error)
             }
         }
+    }
+
+    /** Drain enter jobs and close every tab; an empty registry can be reused on rollback. */
+    suspend fun close() {
+        val children = scope.coroutineContext[Job]?.children?.toList().orEmpty()
+        scope.coroutineContext.cancelChildren()
+        children.joinAll()
+        enterJobs.clear()
+        drawerOpener = null
+        val closing = tabs.toList()
+        tabs.clear()
+        contents.clear()
+        activeId = null
+        var failure: Exception? = null
+        closing.forEach { tab ->
+            try {
+                try { tab.blur() } finally { tab.dispose() }
+            } catch (caught: Exception) {
+                if (failure == null) failure = caught else failure!!.addSuppressed(caught)
+            }
+        }
+        failure?.let { throw it }
     }
 
     fun open(tab: TerminalTab) {

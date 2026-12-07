@@ -53,7 +53,7 @@ import kotlinx.coroutines.withContext
 
 /** Bookmark and history access installed by [BrowserAddon] at registration time. */
 internal object BrowserSiteData {
-    lateinit var bookmarks: BookmarkAccess
+    var bookmarks: BookmarkAccess? by io.furryr.file.addon.api.AddonSlot(null)
 }
 
 /** Cookies stored for one origin. */
@@ -391,7 +391,8 @@ private fun sanitizeCookieName(raw: String): String =
 
 private fun knownOrigins(context: Context): List<String> {
     val urls = linkedSetOf<String>()
-    for (entry in BrowserSiteData.bookmarks.recent() + BrowserSiteData.bookmarks.bookmarks()) {
+    val bookmarks = BrowserSiteData.bookmarks ?: return emptyList()
+    for (entry in bookmarks.recent() + bookmarks.bookmarks()) {
         if (entry.kind == HomeEntryKind.WEB) urls.add(entry.location)
     }
     val provider = FileWorlds.app()?.files?.vfs?.provider("https")

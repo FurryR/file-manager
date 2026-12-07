@@ -5,8 +5,7 @@ package io.furryr.addon.remote
  * failures and host-key approval. The addon registers its own resource lookup.
  */
 internal object RemoteStrings {
-    @Volatile
-    private var lookup: ((String, Array<out Any>) -> String)? = null
+    private var lookup: ((String, Array<out Any>) -> String)? by io.furryr.file.addon.api.AddonSlot(null)
 
     fun install(text: (String, Array<out Any>) -> String) {
         lookup = text

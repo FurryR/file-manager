@@ -24,7 +24,14 @@ class Proxies {
     @Synchronized
     fun register(mime: MimeType, proxy: Proxy) {
         val key = requireNotNull(ContentTypes.normalizeMime(mime)) { "invalid MIME: $mime" }
-        entries[key] = proxy
+        val previous = synchronized(this) { entries.put(key, proxy) }
+        WorldMutations.record {
+            synchronized(this) {
+                if (entries[key] === proxy) {
+                    if (previous == null) entries.remove(key) else entries[key] = previous
+                }
+            }
+        }
     }
 
     @Synchronized

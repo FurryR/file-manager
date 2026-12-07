@@ -10,7 +10,6 @@ import io.furryr.file.addon.ConfigFileStorage
 import io.furryr.file.addon.ConfigType
 import io.furryr.file.addon.DescribedAction
 import io.furryr.file.addon.api.FactoryBinding
-import io.furryr.file.addon.api.FactoryCatalog
 import io.furryr.addon.daemon.api.DaemonApi
 import io.furryr.file.core.ContentKind
 import io.furryr.file.core.ContentTypes
@@ -37,7 +36,7 @@ class EditorAddon : Addon {
             if (ContentTypes.isHtmlMime(mime)) continue
             val kind = ContentTypes.kindOf(mime, "")
             if (kind != ContentKind.TEXT && kind != ContentKind.CODE) continue
-            FactoryCatalog.register(
+            app.factory(
                 FactoryBinding(
                     mime = mime,
                     bind = { world -> EditorFactory(world, EditorText.get("open_with_editor")) },

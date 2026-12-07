@@ -6,8 +6,10 @@ import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.os.Build
 import android.os.Process
+import android.util.AtomicFile
 import android.util.Log
 import java.io.File
+import java.io.FileNotFoundException
 import java.io.PrintWriter
 import java.io.StringWriter
 import java.text.SimpleDateFormat
@@ -36,7 +38,6 @@ object CrashReporter {
 
     private const val Tag = "FileManager"
     private const val PrefsName = "crash"
-    private const val KeyPending = "pending_report"
     private const val KeyLastLaunch = "last_launch"
     private const val MaxReports = 10
 
@@ -65,11 +66,15 @@ object CrashReporter {
 
     /** The report that has not been shown yet, if any. */
     fun pendingReport(context: Context): File? {
-        val prefs = prefs(context)
-        val path = prefs.getString(KeyPending, null) ?: return null
+        val marker = pendingMarker(context)
+        val path = try {
+            marker.openRead().bufferedReader().use { it.readText() }
+        } catch (_: FileNotFoundException) {
+            return null
+        }
         val file = File(path)
         if (!file.isFile) {
-            prefs.edit().remove(KeyPending).commit()
+            marker.delete()
             return null
         }
         return file
@@ -77,9 +82,27 @@ object CrashReporter {
 
     /** The crash screen now owns the report; do not show it on next launch. */
     fun markShown(context: Context, report: File) {
-        val prefs = prefs(context)
-        if (prefs.getString(KeyPending, null) == report.absolutePath) {
-            prefs.edit().remove(KeyPending).commit()
+        if (pendingReport(context)?.absolutePath == report.absolutePath) {
+            pendingMarker(context).delete()
+        }
+    }
+
+    /** This process must never initialize the stores whose failure it reports. */
+    internal fun isRecoveryProcess(context: Context): Boolean =
+        currentProcessName() == "${context.packageName}:crash"
+
+    private fun pendingMarker(context: Context): AtomicFile =
+        AtomicFile(File(File(context.filesDir, ReportDirName), "pending-report"))
+
+    private fun rememberReport(context: Context, report: File) {
+        val marker = pendingMarker(context)
+        val output = marker.startWrite()
+        try {
+            output.write(report.absolutePath.toByteArray(Charsets.UTF_8))
+            marker.finishWrite(output)
+        } catch (failure: Throwable) {
+            marker.failWrite(output)
+            throw failure
         }
     }
 
@@ -100,9 +123,7 @@ object CrashReporter {
             val text = buildReport(context, thread, error)
             val report = writeReport(context, text)
             if (report != null) {
-                prefs(context).edit()
-                    .putString(KeyPending, report.absolutePath)
-                    .commit()
+                rememberReport(context, report)
             }
             val mainProcess = isMainProcess(context)
             if (mainProcess && mayLaunch(context)) {
@@ -166,7 +187,7 @@ object CrashReporter {
             appendLine("=================")
             appendLine()
             appendLine("Time       : ${formatTime()}")
-            appendLine("Process    : ${currentProcessName(context)}")
+            appendLine("Process    : ${currentProcessName()}")
             appendLine("Thread     : ${thread.name} (id=${thread.id})")
             appendLine("Application: ${appVersion(context)}")
             appendLine("Package    : ${context.packageName}")
@@ -277,22 +298,17 @@ object CrashReporter {
         return "$label ${info.versionName ?: "?"} ($code)$debug"
     }
 
-    private fun currentProcessName(context: Context): String {
+    private fun currentProcessName(): String {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            runCatching { Application.getProcessName() }.getOrNull()
-                ?.takeIf { it.isNotEmpty() }
-                ?.let { return it }
+            return Application.getProcessName()
         }
-        val fallback = context.applicationInfo.processName ?: context.packageName
-        return runCatching {
-            val bytes = File("/proc/self/cmdline").readBytes()
-            val end = bytes.indexOf(0)
-            String(bytes, 0, if (end >= 0) end else bytes.size, Charsets.UTF_8)
-        }.getOrNull()?.takeIf { it.isNotEmpty() } ?: fallback
+        return File("/proc/self/cmdline").bufferedReader().use {
+            it.readText().substringBefore('\u0000')
+        }
     }
 
     private fun isMainProcess(context: Context): Boolean {
         val main = context.applicationInfo.processName ?: context.packageName
-        return currentProcessName(context) == main
+        return currentProcessName() == main
     }
 }

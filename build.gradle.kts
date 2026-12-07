@@ -51,7 +51,7 @@ val moduleDependencies: Map<String, Set<String>> = mapOf(
     ":addons:utility" to setOf(":core", ":addon-api", ":addons:utility-api"),
     ":addons:wayland" to setOf(":core", ":addon-api", ":addons:wayland-api"),
     ":addons:agent-api" to setOf(":core", ":addon-api", ":proto", ":addons:daemon-api"),
-    ":addons:apk-api" to emptySet(),
+    ":addons:apk-api" to setOf(":addon-api"),
     ":addons:folder" to setOf(":core", ":addon-api", ":addons:remote-api"),
     ":addons:browser" to setOf(":core", ":addon-api"),
     ":addons:apk" to setOf(":apk-format", ":core", ":addon-api", ":addons:apk-api"),
@@ -65,6 +65,7 @@ val moduleDependencies: Map<String, Set<String>> = mapOf(
 val packageOwners: Map<String, Set<String>> = buildMap {
     listOf("uds", "core", "proto")
         .forEach { put("io.furryr.file.$it", setOf(":$it")) }
+    put("io.furryr.file.migrations", setOf(":addon-api"))
     put("io.furryr.file.apkformat", setOf(":apk-format"))
     put("io.furryr.file.addon.runtime", setOf(":addon-runtime"))
     // Registration contract for plugin entries.

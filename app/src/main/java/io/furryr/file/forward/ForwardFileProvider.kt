@@ -77,9 +77,8 @@ class ForwardFileProvider : ContentProvider() {
 
     override fun onCreate(): Boolean {
         val ctx = context?.applicationContext ?: return false
-        // A provider may be created before the activity (e.g. a previously
-        // granted URI is reopened), so build the default world here too.
-        AppRuntime.appWorld(ctx)
+        // Provider creation precedes Application.onCreate; only the host key is needed here.
+        ShareToken.install(java.io.File(ctx.filesDir, "share-token.bin"))
         return true
     }
 
@@ -87,6 +86,9 @@ class ForwardFileProvider : ContentProvider() {
 
     override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
         val target = targetOf(uri)?.target ?: throw FileNotFoundException("Invalid URI: $uri")
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper() &&
+            FileWorlds.snapshot().none { it.id == target.worldId }
+        ) throw FileNotFoundException("Open the file manager before accessing this file on the main thread")
         if (!mode.contains('r')) {
             throw FileNotFoundException("ForwardFileProvider is read-only: ${target.label()}")
         }
@@ -255,9 +257,11 @@ class ForwardFileProvider : ContentProvider() {
     // One provider lookup whatever the address is. The signed referer only
     // changes anything for a live file, which is a capability of the node.
     private suspend fun openSource(target: Target): FileSource {
-        val vfs = FileWorlds.find(target.worldId)?.vfs
+        io.furryr.file.ensureProcessServices(requireNotNull(context))
+        io.furryr.file.AddonHost.externalAccess()
+        val world = FileWorlds.find(target.worldId)
             ?: throw FileNotFoundException("world '${target.worldId}' is not available")
-        val node = vfs.node(target.path).getOrThrow()
+        val node = world.vfs.node(target.path).getOrThrow()
         val file = node as? VFile ?: throw FileNotFoundException("not a file: ${target.path}")
         return file.withReferer(target.referer).open(OpenMode.READ).getOrThrow()
     }

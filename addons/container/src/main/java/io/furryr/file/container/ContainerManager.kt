@@ -413,7 +413,7 @@ object ContainerManager {
      * and a chroot `mount --bind` pins the inode but sees in-place writes.
      * VPN switches surface as link-property changes on (new) networks.
      */
-    private var resolverWatchRegistered = false
+    private var resolverWatch: Pair<ConnectivityManager, ConnectivityManager.NetworkCallback>? = null
 
     fun startResolverWatch(context: Context) {
         val appContext = context.applicationContext
@@ -421,37 +421,41 @@ object ContainerManager {
         // a previous instance may have left a stale resolver behind.
         ProotRunner.refreshResolverFromActive(appContext)
         synchronized(this) {
-            if (resolverWatchRegistered) return
-            resolverWatchRegistered = true
+            if (resolverWatch != null) return
+            val manager = appContext.getSystemService(ConnectivityManager::class.java) ?: return
+            val callback = object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    ProotRunner.refreshResolverFromActive(appContext)
+                }
+
+                override fun onLost(network: Network) {
+                    ProotRunner.refreshResolverFromActive(appContext)
+                }
+
+                override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
+                    ProotRunner.refreshResolverFromActive(appContext)
+                }
+
+                override fun onCapabilitiesChanged(
+                    network: Network,
+                    networkCapabilities: NetworkCapabilities,
+                ) {
+                    ProotRunner.refreshResolverFromActive(appContext)
+                }
+            }
+            runCatching {
+                manager.registerDefaultNetworkCallback(callback)
+                resolverWatch = manager to callback
+            }.onFailure { error -> Log.w(TAG, "cannot watch network changes", error) }
         }
-        val manager = appContext.getSystemService(ConnectivityManager::class.java) ?: return
-        runCatching {
-            // Default-network callbacks (not a per-network request): a VPN
-            // going up or down replaces the active network, and the physical
-            // network that takes over does not fire a new onAvailable.
-            manager.registerDefaultNetworkCallback(
-                object : ConnectivityManager.NetworkCallback() {
-                    override fun onAvailable(network: Network) {
-                        ProotRunner.refreshResolverFromActive(appContext)
-                    }
+    }
 
-                    override fun onLost(network: Network) {
-                        ProotRunner.refreshResolverFromActive(appContext)
-                    }
-
-                    override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
-                        ProotRunner.refreshResolverFromActive(appContext)
-                    }
-
-                    override fun onCapabilitiesChanged(
-                        network: Network,
-                        networkCapabilities: NetworkCapabilities,
-                    ) {
-                        ProotRunner.refreshResolverFromActive(appContext)
-                    }
-                },
-            )
-        }.onFailure { error -> Log.w(TAG, "cannot watch network changes", error) }
+    fun stopResolverWatch() {
+        synchronized(this) {
+            val (manager, callback) = resolverWatch ?: return
+            manager.unregisterNetworkCallback(callback)
+            resolverWatch = null
+        }
     }
 
     /**

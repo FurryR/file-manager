@@ -43,6 +43,55 @@ data class AddonGeneration(
  * (anything that needs it), and everything unrelated keeps working.
  */
 class AddonGenerationResolver {
+    /** Plans state changes using the same required edges as activation. */
+    fun enabledChanges(
+        selected: Collection<AddonDescriptor>,
+        enabledIds: Set<String>,
+        id: String,
+        enabled: Boolean,
+    ): Set<String> {
+        val nodes = selected.associateBy { it.id }
+        val affected = linkedSetOf(id)
+        if (enabled) {
+            val owners = selected.flatMap { node -> node.metadata.apiExports.map { it to node.id } }
+                .groupBy({ it.first }, { it.second })
+            val pending = ArrayDeque<String>()
+            pending.add(id)
+            while (pending.isNotEmpty()) {
+                val next = pending.removeFirst()
+                val node = nodes[next] ?: error("missing dependency $next")
+                val required = node.metadata.dependencies.filter { !it.optional }.mapTo(mutableListOf()) { it.id }
+                for (imported in node.metadata.apiImports.filter { !it.optional }) {
+                    val candidates = owners[imported.className].orEmpty()
+                    val active = candidates.filter { it in enabledIds || it in affected }
+                    val owner = if (active.size == 1) active.single() else candidates.singleOrNull()
+                    require(owner != null) { "missing or ambiguous API ${imported.className}" }
+                    if (owner != node.id) required += owner
+                }
+                required.forEach { if (affected.add(it)) pending.add(it) }
+            }
+            val proposed = selected.filter { it.id in enabledIds || it.id in affected }
+            val resolved = resolve(proposed, 0)
+            require(id in resolved.byId) {
+                resolved.unavailable.firstOrNull { it.addonId == id }?.reason ?: "Addon $id is unavailable"
+            }
+        } else {
+            val active = selected.filter { it.id in enabledIds || it.id == id }
+            val providers = active.flatMap { node -> node.metadata.apiExports.map { it to node.id } }.toMap()
+            var changed: Boolean
+            do {
+                changed = false
+                active.forEach { node ->
+                    if (node.id !in affected && requiredOf(node, providers).any { it in affected }) {
+                        affected.add(node.id)
+                        changed = true
+                    }
+                }
+            } while (changed)
+        }
+        return affected.filterTo(sortedSetOf()) { (it in enabledIds) != enabled }
+    }
+
     fun resolve(selected: Collection<AddonDescriptor>, generation: Long): AddonGeneration {
         val nodes = selected.associateBy { it.id }
         val unavailable = LinkedHashMap<String, String>()

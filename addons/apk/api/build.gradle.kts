@@ -19,6 +19,7 @@ android {
 // APK facts, the shared details dialog and its action set. The app's installed
 // app browser and the APK opener plugin both render this one dialog.
 dependencies {
+    compileOnly(project(":addon-api"))
     compileOnly(platform("androidx.compose:compose-bom:2024.10.00"))
     compileOnly("androidx.compose.foundation:foundation")
     compileOnly("androidx.compose.material3:material3")

@@ -1,5 +1,7 @@
 package io.furryr.addon.daemon.api
 
+import io.furryr.file.addon.api.AddonSlot
+
 /**
  * Named-daemon launcher published by whoever owns the backend (containers).
  *
@@ -9,9 +11,7 @@ package io.furryr.addon.daemon.api
  */
 object NamedDaemonLauncher {
     /** Required before every named connection lookup, including cached connections. */
-    @Volatile
-    var validate: ((String) -> Unit)? = null
+    var validate: ((String) -> Unit)? by AddonSlot(null)
 
-    @Volatile
-    var launcher: ((DaemonLaunchRequest) -> DaemonCommand?)? = null
+    var launcher: ((DaemonLaunchRequest) -> DaemonCommand?)? by AddonSlot(null)
 }

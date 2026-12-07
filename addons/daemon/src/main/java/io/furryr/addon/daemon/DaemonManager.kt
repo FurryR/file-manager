@@ -67,7 +67,7 @@ object DaemonManager {
     private lateinit var appContext: Context
     private var executableFile: File? = null
     private val executableDeployer by lazy { DaemonExecutableDeployer() }
-    internal lateinit var utilityBinaryDir: () -> String?
+    internal var utilityBinaryDir: () -> String? by io.furryr.file.addon.api.AddonSlot({ null })
 
     private val lock = Any()
     @Volatile private var primary: DaemonConnection? = null

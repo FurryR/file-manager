@@ -65,6 +65,7 @@ class Page(
 
     /** Drop views; the next render rebuilds them from the session. */
     fun reset() {
+        context = null
         renderer?.reset()
     }
 

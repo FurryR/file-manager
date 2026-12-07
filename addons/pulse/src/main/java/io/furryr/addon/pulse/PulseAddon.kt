@@ -19,16 +19,20 @@ import java.io.File
 class PulseAddon : Addon {
     override fun register(app: App) {
         app.export(PulseApi::class.java, Api)
-        // The listener is a process resource: start it with the addon instead
-        // of making the shell remember to warm it on every activity resume.
-        runCatching { PulseManager.ensureResident(app.context) }
         val prefs = app.context.getSharedPreferences("settings", Context.MODE_PRIVATE)
-        PulseManager.configure(
-            prefs.getBoolean("pulse_enabled", true),
-            prefs.getBoolean("pulse_mic_enabled", false),
-            prefs.getInt("pulse_buffer_ms", PulseApi.DEFAULT_BUFFER_MS)
-                .coerceIn(PulseApi.MIN_BUFFER_MS, PulseApi.MAX_BUFFER_MS),
+        app.lifecycle(
+            start = {
+                PulseManager.configure(
+                    prefs.getBoolean("pulse_enabled", true),
+                    prefs.getBoolean("pulse_mic_enabled", false),
+                    prefs.getInt("pulse_buffer_ms", PulseApi.DEFAULT_BUFFER_MS)
+                        .coerceIn(PulseApi.MIN_BUFFER_MS, PulseApi.MAX_BUFFER_MS),
+                )
+                PulseManager.ensureResident(app.context)
+            },
+            stop = { PulseManager.close() },
         )
+        PulseManager.serviceIntent = { app.serviceIntent(PulseService::class.java) }
         app.category("container", { app.text("pulse_settings_category") }, priority = 400)
         app.config(
             "container",

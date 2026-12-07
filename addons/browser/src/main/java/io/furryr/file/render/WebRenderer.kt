@@ -219,7 +219,7 @@ internal class WebRendererSession(
                 up = up,
                 terminal = TerminalFactory {
                     devToolsTab?.takeUnless { it.isDisposed }
-                        ?: WebDevToolsTab(this, { devToolsLabel() }, BrowserStrings.assets)
+                        ?: WebDevToolsTab(this, { devToolsLabel() }, BrowserStrings.assets ?: it.assets)
                             .also { devToolsTab = it }
                 },
             )

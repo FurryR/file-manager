@@ -23,8 +23,13 @@ import io.furryr.addon.agent.R
 class AgentAddon : Addon {
     override fun register(app: App) {
         AgentServices.daemon = app.require(DaemonApi::class.java)
-        AgentSettings.install(app.context, app.resources)
-        AgentRuntime.backend = Backend
+        app.lifecycle(
+            start = {
+                AgentSettings.install(app.context, app.resources)
+                AgentRuntime.backend = Backend
+            },
+            stop = { AgentRuntime.backend = null },
+        )
         val addonResources = app.resources
         app.backup(AgentBackup)
         app.settingsAction(

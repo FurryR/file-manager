@@ -54,9 +54,7 @@ class PickerDocumentsProvider : DocumentsProvider() {
 
     override fun onCreate(): Boolean {
         val ctx = context?.applicationContext ?: return false
-        // A provider may be the first component in the process; install the
-        // process services and the persistent id key before any lookup.
-        io.furryr.file.ensureProcessServices(ctx)
+        // Never execute plugin code from ContentProvider.onCreate on the main thread.
         runCatching { PickerTokens.install(File(ctx.filesDir, "picker-token.bin")) }
         return true
     }
@@ -115,6 +113,8 @@ class PickerDocumentsProvider : DocumentsProvider() {
      * connections instead of only the local `/` tree.
      */
     private fun locationRoots(): List<RootSpec> {
+        requireReadyOnMain(FileWorlds.defaultId)
+        io.furryr.file.AddonHost.externalAccess()
         val roots = mutableListOf(
             RootSpec(
                 id = "vfs",
@@ -266,17 +266,29 @@ class PickerDocumentsProvider : DocumentsProvider() {
         val flags: Int,
     )
 
-    private fun world(doc: PickerDoc) =
-        FileWorlds.find(doc.worldId)
+    private fun world(doc: PickerDoc): io.furryr.file.addon.api.AppWorld {
+        io.furryr.file.ensureProcessServices(requireNotNull(context))
+        io.furryr.file.AddonHost.externalAccess()
+        return FileWorlds.find(doc.worldId)
             ?: error("Unknown document world: ${doc.worldId}")
+    }
 
     private fun resolve(doc: PickerDoc): VNode = runBlocking(Dispatchers.IO) {
         world(doc).vfs.node(Path.parse(doc.path)).getOrThrow()
     }
 
-    private fun decode(documentId: String): PickerDoc =
-        PickerTokens.verify(documentId)
+    private fun decode(documentId: String): PickerDoc {
+        val doc = PickerTokens.verify(documentId)
             ?: throw FileNotFoundException("Invalid document id")
+        requireReadyOnMain(doc.worldId)
+        return doc
+    }
+
+    private fun requireReadyOnMain(worldId: String) {
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper() &&
+            FileWorlds.snapshot().none { it.id == worldId }
+        ) throw FileNotFoundException("Open the file manager before accessing this document on the main thread")
+    }
 
     private fun requireWritable(documentId: String): PickerDoc {
         val doc = decode(documentId)

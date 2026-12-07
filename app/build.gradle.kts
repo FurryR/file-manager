@@ -1,5 +1,6 @@
 import org.gradle.api.tasks.Exec
 import org.gradle.api.tasks.PathSensitivity
+import java.security.MessageDigest
 
 plugins {
     id("com.android.application")
@@ -316,16 +317,31 @@ val stageAddons = tasks.register<Sync>("stageAddons") {
     builtinAddons.forEach { name ->
         from(rootProject.layout.projectDirectory.dir("addons/$name/build/outputs/addon")) {
             include("addon.apk")
-            rename { "io.furryr.addon.$name.apk" }
+            rename {
+                val android = project(":addons:$name").extensions
+                    .getByType<com.android.build.api.dsl.ApplicationExtension>()
+                "${requireNotNull(android.defaultConfig.applicationId)}.apk"
+            }
         }
     }
     doLast {
-        val names = addonPayloadDir.get().asFile.listFiles().orEmpty()
+        val apks = addonPayloadDir.get().asFile.listFiles().orEmpty()
             .filter { it.extension == "apk" }
-            .map { it.name }
-            .sorted()
-        addonPayloadDir.get().asFile.resolve("index.json")
-            .writeText(names.joinToString(prefix = "[", postfix = "]", separator = ",") { "\"$it\"" })
+            .sortedBy { it.name }
+        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+        val index = apks.joinToString(prefix = "[", postfix = "]", separator = ",") { apk ->
+            val digest = MessageDigest.getInstance("SHA-256")
+            apk.inputStream().use { input ->
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    digest.update(buffer, 0, count)
+                }
+            }
+            val sha256 = digest.digest().joinToString("") { "%02x".format(it) }
+            "{\"id\":\"${apk.name.removeSuffix(".apk")}\",\"sha256\":\"$sha256\"}"
+        }
+        addonPayloadDir.get().asFile.resolve("index.json").writeText(index)
     }
 }
 

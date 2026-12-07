@@ -11,6 +11,8 @@ import io.furryr.file.addon.api.location.LocationStore
 import io.furryr.file.core.FileProvider
 import io.furryr.addon.remote.api.RemoteLocation
 import io.furryr.addon.remote.api.RemoteProviderApi
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * Remote file providers: FTP and SFTP over the app's server records, AList and
@@ -22,6 +24,16 @@ import io.furryr.addon.remote.api.RemoteProviderApi
 class RemoteAddon : Addon {
     override fun register(app: App) {
         val store = app.require(LocationStore::class.java)
+        val worldProviders = mutableListOf<FileProvider>()
+        app.onClose {
+            withContext(Dispatchers.IO) {
+                for (provider in worldProviders) provider.disconnect()
+                worldProviders.clear()
+                SshControls.closeAll()
+                SshWorkers.closeAll()
+                SshConnections.disconnectAll()
+            }
+        }
         RemoteStrings.install { key, args -> app.text(key, *args) }
         RemoteSecrets.configure(app.context, store)
         app.export(RemoteProviderApi::class.java, Api(app, store))
@@ -48,6 +60,7 @@ class RemoteAddon : Addon {
                 FtpProvider(store, cacheDir),
                 SftpProvider(store, cacheDir),
             ) + RemoteProviders.providers(cacheDir, store)
+            worldProviders += providers
             for (provider in providers) {
                 for (scheme in provider.schemes) files.vfs.register(scheme, provider)
             }

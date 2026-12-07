@@ -14,6 +14,9 @@ import io.furryr.file.uds.UdsEndpoint
 import io.furryr.file.uds.UdsFdServer
 import java.io.File
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * PulseAudio host control and container wiring.
@@ -36,13 +39,7 @@ object PulseManager {
     private const val SOCKET_NAME = "pulse"
     private const val MAX_PENDING_CLIENTS = 64
 
-    /** The addon's own id and body class, and the host's private-process stub. */
-    private const val PLUGIN_ID = "io.furryr.addon.pulse"
-    private const val SERVICE_CLASS = "io.furryr.addon.pulse.PulseService"
-    private const val PRIVATE_STUB =
-        "io.furryr.file.addon.runtime.AddonPrivateProcessServiceStub"
-    private const val EXTRA_PLUGIN_ID = "io.furryr.file.addon.id"
-    private const val EXTRA_PLUGIN_CLASS = "io.furryr.file.addon.class"
+    internal var serviceIntent: (() -> Intent)? by io.furryr.file.addon.api.AddonSlot(null)
 
     /** Sink latency bounds in milliseconds; the default matches the old fixed cap. */
     const val DEFAULT_BUFFER_MS = 200
@@ -62,6 +59,15 @@ object PulseManager {
     private var listener: UdsFdServer? = null
     private val pendingClients = ArrayDeque<ParcelFileDescriptor>()
     private var deliveryScheduled = false
+    private var acceptThread: Thread? = null
+    private var closed = false
+
+    private fun dispatch(task: Runnable) {
+        synchronized(lock) {
+            if (closed) return
+            control.execute(task)
+        }
+    }
 
     // Supplied by the app through configure()/setters. The module never reads
     // preferences, and the context-free [environment] sees the current value.
@@ -122,8 +128,8 @@ object PulseManager {
      * simply reads the current settings.
      */
     private fun restartCore() {
-        control.execute {
-            val target = synchronized(lock) { messenger } ?: return@execute
+        dispatch {
+            val target = synchronized(lock) { messenger } ?: return@dispatch
             runCatching { target.send(coreMessage(PulseService.MSG_RESTART_CORE)) }
                 .onFailure { error -> Log.w(TAG, "cannot restart PulseAudio core", error) }
         }
@@ -150,14 +156,14 @@ object PulseManager {
         if (!enabled) return
         val appContext = context.applicationContext
         synchronized(lock) {
-            if (!enabled || listener != null) return
+            if (closed || !enabled || listener != null) return
             val path = socketPath(appContext).absolutePath
             File(path).delete()
             val server = UdsFdServer.listen(UdsEndpoint.Path(path), MAX_PENDING_CLIENTS)
             try {
                 Os.chmod(path, 0x1b6)
                 listener = server
-                Thread({ acceptClients(appContext, server) }, "pulse-accept").apply {
+                acceptThread = Thread({ acceptClients(appContext, server) }, "pulse-accept").apply {
                     isDaemon = true
                     start()
                 }
@@ -203,7 +209,7 @@ object PulseManager {
                         false
                     }
                 }
-                if (needsBinding) control.execute { bindHost(context) }
+                if (needsBinding) dispatch { bindHost(context) }
             }
         } catch (error: Throwable) {
             synchronized(lock) {
@@ -225,10 +231,10 @@ object PulseManager {
     private fun scheduleDelivery() {
         if (deliveryScheduled || messenger == null || pendingClients.isEmpty()) return
         deliveryScheduled = true
-        control.execute {
+        dispatch {
             val (target, clients) = synchronized(lock) {
                 deliveryScheduled = false
-                val target = messenger ?: return@execute
+                val target = messenger ?: return@dispatch
                 target to pendingClients.toList().also { pendingClients.clear() }
             }
             clients.forEach { sendClient(target, it) }
@@ -256,6 +262,25 @@ object PulseManager {
         while (pendingClients.isNotEmpty()) closeClient(pendingClients.removeFirst())
     }
 
+    suspend fun close() {
+        synchronized(lock) {
+            if (closed) return
+            closed = true
+            enabled = false
+        }
+        withContext(Dispatchers.IO) {
+            try {
+                control.submit { releaseHost() }.get()
+            } finally {
+                control.shutdown()
+                control.awaitTermination(Long.MAX_VALUE, TimeUnit.NANOSECONDS)
+                acceptThread?.join()
+                acceptThread = null
+                serviceIntent = null
+            }
+        }
+    }
+
     /** Disable audio: close the app listener, drop queued clients and unbind the core. */
     private fun releaseHost() {
         val stopped = synchronized(lock) {
@@ -270,10 +295,8 @@ object PulseManager {
             if (connection != null && context != null) connection to context else null
         }
         if (stopped != null) {
-            control.execute {
-                runCatching { stopped.second.unbindService(stopped.first) }
-                    .onFailure { error -> Log.w(TAG, "cannot stop PulseAudio host", error) }
-            }
+            runCatching { stopped.second.unbindService(stopped.first) }
+                .onFailure { error -> Log.w(TAG, "cannot stop PulseAudio host", error) }
         }
     }
 
@@ -285,16 +308,16 @@ object PulseManager {
                 override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
                     if (service == null) return
                     val target = Messenger(service)
-                    control.execute {
-                        synchronized(lock) { if (binding !== this) return@execute }
+                    dispatch {
+                        synchronized(lock) { if (binding !== this) return@dispatch }
                         runCatching { target.send(coreMessage(PulseService.MSG_CONFIGURE)) }
                             .onFailure {
                                 Log.w(TAG, "cannot configure PulseAudio core", it)
                                 synchronized(lock) { if (binding === this) closePendingClients() }
-                                return@execute
+                                return@dispatch
                             }
                         synchronized(lock) {
-                            if (binding !== this) return@execute
+                            if (binding !== this) return@dispatch
                             messenger = target
                             scheduleDelivery()
                         }
@@ -304,13 +327,14 @@ object PulseManager {
                 override fun onServiceDisconnected(name: ComponentName?) {
                     // The binding is still registered; the system recreates the
                     // service and calls onServiceConnected again.
-                    control.execute {
+                    dispatch {
                         synchronized(lock) { if (binding === this) messenger = null }
                     }
                 }
 
                 override fun onBindingDied(name: ComponentName?) {
                     synchronized(lock) {
+                        if (closed) return
                         if (binding === this) {
                             binding = null
                             boundContext = null
@@ -318,7 +342,7 @@ object PulseManager {
                             closePendingClients()
                         }
                     }
-                    control.execute {
+                    dispatch {
                         runCatching { appContext.unbindService(this) }
                             .onFailure { Log.w(TAG, "cannot unbind dead audio service", it) }
                     }
@@ -326,6 +350,7 @@ object PulseManager {
 
                 override fun onNullBinding(name: ComponentName?) {
                     synchronized(lock) {
+                        if (closed) return
                         if (binding === this) {
                             binding = null
                             boundContext = null
@@ -333,7 +358,7 @@ object PulseManager {
                             closePendingClients()
                         }
                     }
-                    control.execute {
+                    dispatch {
                         runCatching { appContext.unbindService(this) }
                             .onFailure { Log.w(TAG, "cannot unbind unavailable audio service", it) }
                     }
@@ -345,10 +370,7 @@ object PulseManager {
         }
         val bound = try {
             appContext.bindService(
-                Intent()
-                    .setClassName(appContext.packageName, PRIVATE_STUB)
-                    .putExtra(EXTRA_PLUGIN_ID, PLUGIN_ID)
-                    .putExtra(EXTRA_PLUGIN_CLASS, SERVICE_CLASS),
+                checkNotNull(serviceIntent) { "Pulse service is not installed" }.invoke(),
                 connection,
                 Context.BIND_AUTO_CREATE,
             )

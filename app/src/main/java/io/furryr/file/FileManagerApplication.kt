@@ -3,6 +3,8 @@ package io.furryr.file
 import android.app.Application
 import io.furryr.file.crash.CrashReporter
 import io.furryr.file.picker.PickerTokens
+import io.furryr.file.store.migrations.AppDataMigrations
+import kotlinx.coroutines.runBlocking
 import java.io.File
 
 /**
@@ -15,9 +17,11 @@ import java.io.File
 class FileManagerApplication : Application() {
     override fun onCreate() {
         super.onCreate()
-        // Run format/data migrations before any store reads persisted files.
-        runCatching { io.furryr.file.store.migrations.AppDataMigrations.runIfNeeded(this) }
-        runCatching { PickerTokens.install(File(filesDir, "picker-token.bin")) }
         CrashReporter.install(this)
+        // The report viewer and its file provider must work even when migration fails.
+        if (CrashReporter.isRecoveryProcess(this)) return
+        // Failure aborts application startup before ordinary stores can open.
+        runBlocking { AppDataMigrations.runIfNeeded(this@FileManagerApplication) }
+        runCatching { PickerTokens.install(File(filesDir, "picker-token.bin")) }
     }
 }

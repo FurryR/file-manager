@@ -16,7 +16,7 @@ import java.io.File
 internal class AddonLoaderTrain(
     val generation: Long,
     val contractLoader: ClassLoader,
-    private val addonLoaders: Map<String, ClassLoader>,
+    internal val addonLoaders: Map<String, AddonClassLoader>,
 ) {
     fun loader(addonId: String): ClassLoader = addonLoaders[addonId]
         ?: error("Addon loader is not active: $addonId")
@@ -32,22 +32,79 @@ internal object AddonLoaderFactory {
         require(optimizedDir.mkdirs() || optimizedDir.isDirectory)
         val contractLoader = context.classLoader
         val loaderOfAddon = HashMap<String, AddonClassLoader>()
-        val addonLoaders = LinkedHashMap<String, ClassLoader>()
+        val addonLoaders = LinkedHashMap<String, AddonClassLoader>()
         generation.active.forEach { descriptor ->
-            val loader = AddonClassLoader(
-                descriptor.apkPath.absolutePath,
-                File(optimizedDir, descriptor.id).apply { mkdirs() }.absolutePath,
-                nativeDirs[descriptor.id],
-                contractLoader,
-                descriptor.id,
-                generation.apiPackages,
-                loaderOfAddon,
-                generation.apiScope(descriptor.id),
-            )
-            addonLoaders[descriptor.id] = loader
-            loaderOfAddon[descriptor.id] = loader
+            try {
+                val loader = AddonClassLoader(
+                    descriptor.apkPath.absolutePath,
+                    File(optimizedDir, "${descriptor.id}/${descriptor.sha256}").apply { mkdirs() }.absolutePath,
+                    nativeDirs[descriptor.id],
+                    contractLoader,
+                    descriptor.id,
+                    generation.apiPackages,
+                    loaderOfAddon,
+                    generation.apiScope(descriptor.id),
+                )
+                addonLoaders[descriptor.id] = loader
+                loaderOfAddon[descriptor.id] = loader
+            } catch (failure: Throwable) {
+                failure.rethrowFatal()
+                throw AddonPreparationException(descriptor.id, failure)
+            }
         }
+        prune(optimizedDir, generation.active)
         return AddonLoaderTrain(generation.generation, contractLoader, addonLoaders)
+    }
+
+    /**
+     * Adds one addon to a live train without redefining classes the running
+     * modules already hold. Only the new loader sees itself in the owner map;
+     * existing loaders keep the owners they were built with.
+     */
+    fun extend(
+        train: AddonLoaderTrain,
+        descriptor: AddonDescriptor,
+        optimizedDir: File,
+        nativeDir: File?,
+        generation: AddonGeneration,
+    ): AddonLoaderTrain {
+        val addonLoaders = LinkedHashMap(train.addonLoaders)
+        val loader = AddonClassLoader(
+            descriptor.apkPath.absolutePath,
+            File(optimizedDir, "${descriptor.id}/${descriptor.sha256}").apply { mkdirs() }.absolutePath,
+            nativeDir,
+            train.contractLoader,
+            descriptor.id,
+            generation.apiPackages,
+            addonLoaders,
+            generation.apiScope(descriptor.id),
+        )
+        addonLoaders[descriptor.id] = loader
+        return AddonLoaderTrain(generation.generation, train.contractLoader, addonLoaders)
+    }
+
+    /**
+     * Drops one owner from a live train. Every other loader keeps the Class
+     * identity the running modules already hold.
+     */
+    fun without(train: AddonLoaderTrain, addonId: String): AddonLoaderTrain {
+        val addonLoaders = LinkedHashMap(train.addonLoaders).apply { remove(addonId) }
+        return AddonLoaderTrain(train.generation, train.contractLoader, addonLoaders)
+    }
+
+    /** Keeps one directory per live addon version and removes everything older. */
+    private fun prune(root: File, active: Collection<AddonDescriptor>) {
+        val versions = active.associate { it.id to it.sha256 }
+        root.listFiles()?.forEach { entry ->
+            val sha256 = versions[entry.name]
+            if (sha256 == null) {
+                entry.deleteRecursively()
+            } else {
+                entry.listFiles()?.forEach { version ->
+                    if (version.name != sha256) version.deleteRecursively()
+                }
+            }
+        }
     }
 }
 
@@ -60,7 +117,7 @@ internal object AddonLoaderFactory {
  * resolves it through that owner only when its immutable dependency scope
  * permits access, preserving one Class identity without exposing sibling APIs.
  */
-private class AddonClassLoader(
+internal class AddonClassLoader(
     dexPath: String,
     optimizedDirectory: String,
     private val nativeDir: File?,

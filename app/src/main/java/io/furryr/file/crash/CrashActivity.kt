@@ -1,15 +1,17 @@
 package io.furryr.file.crash
 
+import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
-import io.furryr.file.addon.api.HostPicker
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -36,6 +38,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -48,11 +51,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
-import io.furryr.file.AppLocale
 import io.furryr.file.MainActivity
 import io.furryr.file.ProviderAuthority
 import io.furryr.file.R
-import io.furryr.file.ui.theme.FileManagerTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -88,10 +89,6 @@ class CrashActivity : ComponentActivity() {
     private var reportFile: File? = null
     private var reportText: String = ""
 
-    override fun attachBaseContext(newBase: Context) {
-        super.attachBaseContext(AppLocale.wrap(newBase))
-    }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val report = intent.getStringExtra(EXTRA_REPORT_PATH)
@@ -104,10 +101,9 @@ class CrashActivity : ComponentActivity() {
             ?: getString(R.string.crash_report_missing)
         if (report != null) CrashReporter.markShown(this, report)
 
-        val prefs = getSharedPreferences("settings", MODE_PRIVATE)
         setContent {
-            val darkTheme = remember { prefs.getBoolean("dark_theme", true) }
-            FileManagerTheme(darkTheme = darkTheme) {
+            // Recovery must not depend on the settings formats being migrated.
+            MaterialTheme(colorScheme = darkColorScheme()) {
                 Surface(modifier = Modifier.fillMaxSize()) {
                     CrashScreen(
                         reportText = reportText,
@@ -150,10 +146,23 @@ private fun CrashScreen(
     val exportName = remember(reportFile) {
         reportFile?.name ?: CrashReporter.suggestedFileName()
     }
+    val exportIntent = remember(context, exportName) {
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TITLE, exportName)
+        }
+        // Never route recovery through our own picker, which needs ordinary stores.
+        val target = context.packageManager
+            .queryIntentActivities(intent, PackageManager.MATCH_SYSTEM_ONLY)
+            .firstOrNull { it.activityInfo.packageName != context.packageName }
+        target?.let { intent.setClassName(it.activityInfo.packageName, it.activityInfo.name) }
+    }
     val exportLauncher = rememberLauncherForActivityResult(
-        HostPicker.CreateDocument("text/plain")
-    ) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode != Activity.RESULT_OK) return@rememberLauncherForActivityResult
+        val uri = result.data?.data ?: return@rememberLauncherForActivityResult
         scope.launch {
             val saved = withContext(Dispatchers.IO) {
                 runCatching {
@@ -256,7 +265,13 @@ private fun CrashScreen(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Button(
-                    onClick = { exportLauncher.launch(exportName) },
+                    onClick = {
+                        if (exportIntent == null) {
+                            Toast.makeText(context, R.string.crash_export_failed, Toast.LENGTH_SHORT).show()
+                        } else {
+                            exportLauncher.launch(exportIntent)
+                        }
+                    },
                     modifier = Modifier.weight(1f),
                 ) {
                     Icon(

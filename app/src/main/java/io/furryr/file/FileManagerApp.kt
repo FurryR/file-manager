@@ -152,6 +152,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.cancelAndJoin
 
 /**
  * How long an optimistic page waits for the server's type before the browser
@@ -262,16 +263,17 @@ fun FileManagerApp(
         if (showTerminalSheet) showPages = false
     }
     DisposableEffect(Unit) {
+        val terminalApi = TerminalAccess.api
         val listener: () -> Unit = {
-            hasTerminalSessions = TerminalAccess.api?.hasSessions() == true
+            hasTerminalSessions = terminalApi?.hasSessions() == true
         }
-        TerminalAccess.api?.addSessionChangeListener(listener)
-        onDispose { TerminalAccess.api?.removeSessionChangeListener(listener) }
+        terminalApi?.addSessionChangeListener(listener)
+        onDispose { terminalApi?.removeSessionChangeListener(listener) }
     }
     var drawerSortMode by remember { mutableStateOf(false) }
 
 
-    val locations = rememberLocationCollections()
+    val locations = rememberLocationCollections(world)
 
 
     LaunchedEffect(operationHidden, operationJob) {
@@ -1934,11 +1936,29 @@ fun FileManagerApp(
         onDispose { if (world.pageHost === pageHost) world.pageHost = null }
     }
 
-    // Pages own their renderers. An Activity recreate resets every session's
-    // view; the model state stays and the next render rebuilds it.
-    DisposableEffect(Unit) {
+    // Configuration changes keep the model; generation disposal closes and drains it.
+    DisposableEffect(world) {
+        val detach = AddonHost.attachShell(
+            check = {
+                if (locations.isLoading || operationJob?.isActive == true || nodeOpenJob?.isActive == true ||
+                    pendingNavigations.isNotEmpty() || modalStack.isNotEmpty() ||
+                    allPages().any { !isHomePath(it.path) }
+                ) throw AddonHostReloadRefused(context.getString(R.string.addon_reload_busy))
+            },
+            stop = {
+                locations.stop()
+                scope.coroutineContext[Job]?.cancelAndJoin()
+                allPages().forEach(Page::close)
+                pageContents.clear()
+            },
+        )
         onDispose {
-            allPages().forEach(Page::reset)
+            detach()
+            if ((context as? Activity)?.isChangingConfigurations == true) {
+                allPages().forEach(Page::reset)
+            } else {
+                allPages().forEach(Page::close)
+            }
         }
     }
 

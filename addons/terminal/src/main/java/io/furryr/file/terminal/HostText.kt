@@ -8,14 +8,12 @@ import androidx.compose.ui.platform.LocalContext
 
 /** The terminal addon's own resource table, for keys only the addon ships. */
 internal object TerminalStrings {
-    @Volatile
-    var resources: android.content.res.Resources? = null
+    var resources: android.content.res.Resources? by io.furryr.file.addon.api.AddonSlot(null)
 
-    @Volatile
-    var packageName: String = ""
+    var packageName: String by io.furryr.file.addon.api.AddonSlot("")
 
-    lateinit var hostResources: android.content.res.Resources
-    lateinit var hostPackageName: String
+    var hostResources: android.content.res.Resources? by io.furryr.file.addon.api.AddonSlot(null)
+    var hostPackageName: String by io.furryr.file.addon.api.AddonSlot("")
 }
 
 /**
@@ -35,7 +33,7 @@ internal fun Context.hostText(name: String, vararg args: Any): String {
     // TerminalView uses addon-only Resources for Termux's selection handles.
     // Its Context cannot resolve host-only menu labels, even though it still
     // reports the host package name. Keep the actual host table separately.
-    val host = TerminalStrings.hostResources
+    val host = TerminalStrings.hostResources ?: return name
     val id = host.getIdentifier(name, "string", TerminalStrings.hostPackageName)
     return if (id != 0) host.getString(id, *args) else name
 }

@@ -24,8 +24,8 @@ class DaemonAddon : Addon {
                 null
             }
         }
-        val daemon = DaemonAdapter(app.context)
-        daemon.install(app.nativeDir()?.resolve("libfiledaemon.so")?.takeIf { it.isFile })
+        val daemon = DaemonAdapter(app.context, app.scope)
+        val binary = app.nativeDir()?.resolve("libfiledaemon.so")?.takeIf { it.isFile }
         app.runtime(object : io.furryr.file.addon.api.RuntimeWork {
             override val count: Int
                 get() = daemon.connectedNamedCount()
@@ -35,18 +35,29 @@ class DaemonAddon : Addon {
             override fun removeChangeListener(listener: () -> Unit) = daemon.removeNamedChangeListener(listener)
         })
         val prefs = app.context.getSharedPreferences("settings", Context.MODE_PRIVATE)
-        daemon.configure(
-            rootEnabled = prefs.getBoolean("root_enabled", false),
-            shellEnabled = prefs.getBoolean("shell_enabled", false),
-            suPath = prefs.getString("su_path", "") ?: "",
+        app.lifecycle(
+            start = {
+                daemon.install(binary)
+                daemon.configure(
+                    rootEnabled = prefs.getBoolean("root_enabled", false),
+                    shellEnabled = prefs.getBoolean("shell_enabled", false),
+                    suPath = prefs.getString("su_path", "") ?: "",
+                )
+            },
+            stop = { daemon.close() },
         )
-        installPermissionListener(app, daemon, prefs)
+        registerPermissionLifecycle(app, daemon, prefs)
         registerStartupSettings(app, daemon, prefs)
-        io.furryr.addon.daemon.api.HubActions.locationTargets = {
-            io.furryr.file.addon.api.FileWorlds.app()?.locationTargets?.invoke().orEmpty().map {
-                io.furryr.addon.daemon.api.HubLocation(it.kind, it.label, it.root)
-            }
-        }
+        app.lifecycle(
+            start = {
+                io.furryr.addon.daemon.api.HubActions.locationTargets = {
+                    io.furryr.file.addon.api.FileWorlds.app()?.locationTargets?.invoke().orEmpty().map {
+                        io.furryr.addon.daemon.api.HubLocation(it.kind, it.label, it.root)
+                    }
+                }
+            },
+            stop = { io.furryr.addon.daemon.api.HubActions.locationTargets = null },
+        )
         app.export(DaemonApi::class.java, daemon)
     }
 
@@ -132,9 +143,7 @@ class DaemonAddon : Addon {
         }
     }
 
-    private fun installPermissionListener(app: App, daemon: DaemonApi, prefs: SharedPreferences) {
-        if (permissionListenerInstalled) return
-        permissionListenerInstalled = true
+    private fun registerPermissionLifecycle(app: App, daemon: DaemonApi, prefs: SharedPreferences) {
         fun reconnectShell() {
             app.scope.launch(Dispatchers.IO) {
                 if (prefs.getBoolean("shell_enabled", false) && !daemon.isRootAvailable()) {
@@ -145,19 +154,28 @@ class DaemonAddon : Addon {
                 }
             }
         }
-        rikka.shizuku.Shizuku.addRequestPermissionResultListener { requestCode, grantResult ->
+        val permission = rikka.shizuku.Shizuku.OnRequestPermissionResultListener { requestCode, grantResult ->
             if (requestCode == SHIZUKU_REQUEST_CODE && grantResult == PackageManager.PERMISSION_GRANTED) {
                 reconnectShell()
             }
         }
-        rikka.shizuku.Shizuku.addBinderReceivedListenerSticky { reconnectShell() }
-        rikka.shizuku.Shizuku.addBinderDeadListener { reconnectShell() }
+        val received = rikka.shizuku.Shizuku.OnBinderReceivedListener { reconnectShell() }
+        val dead = rikka.shizuku.Shizuku.OnBinderDeadListener { reconnectShell() }
+        app.lifecycle(
+            start = {
+                rikka.shizuku.Shizuku.addRequestPermissionResultListener(permission)
+                rikka.shizuku.Shizuku.addBinderReceivedListenerSticky(received)
+                rikka.shizuku.Shizuku.addBinderDeadListener(dead)
+            },
+            stop = {
+                rikka.shizuku.Shizuku.removeRequestPermissionResultListener(permission)
+                rikka.shizuku.Shizuku.removeBinderReceivedListener(received)
+                rikka.shizuku.Shizuku.removeBinderDeadListener(dead)
+            },
+        )
     }
 
     private companion object {
         const val SHIZUKU_REQUEST_CODE = 100
-
-        @Volatile
-        var permissionListenerInstalled = false
     }
 }

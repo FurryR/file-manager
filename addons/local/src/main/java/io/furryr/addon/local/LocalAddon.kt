@@ -9,9 +9,10 @@ class LocalAddon : Addon {
     override fun register(app: App) {
         val daemon = app.require(DaemonApi::class.java)
         val store = app.require(LocationStore::class.java)
+        val local = LocalAddonProvider(app.context, daemon, store) { key -> app.text(key) }
+        app.lifecycle(start = { local.start() }, stop = { local.close() })
         app.drawerSection("local", { app.text("drawer_group_local") }, order = 10)
         app.world { files ->
-            val local = LocalAddonProvider(app.context, daemon, store) { key -> app.text(key) }
             files.vfs.register("file", local)
             files.vfs.setDefault(local)
         }

@@ -9,6 +9,7 @@ import io.furryr.file.addon.Addon
 
 class ProducerEntry : Addon {
     override fun register(app: App) {
+        app.onClose { app.stopService(ProducerService::class.java) }
         app.category("fixture", { "Fixture" })
         app.config(
             "fixture",

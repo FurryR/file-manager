@@ -23,8 +23,6 @@ import io.furryr.file.addon.api.execution.CommandSpec
 import io.furryr.file.addon.api.execution.PipeChannel
 import io.furryr.file.addon.api.execution.ProcessChannel
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 import java.util.concurrent.CopyOnWriteArraySet
@@ -36,16 +34,26 @@ import java.util.concurrent.CopyOnWriteArraySet
  * surface instead of importing `:daemon` themselves. The daemon socket, target
  * selection and the app-UID private daemon stay in the host layer it wraps.
  */
-internal class DaemonAdapter(private val appContext: Context) : DaemonApi {
+internal class DaemonAdapter(
+    private val appContext: Context,
+    private val scope: CoroutineScope,
+) : DaemonApi {
     private val hostListeners = CopyOnWriteArraySet<() -> Unit>()
     private val main = Handler(Looper.getMainLooper())
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var watchingStatus = false
 
     /** Prepare the host layer once: hidden API, binary, container launcher. */
     fun install(binary: java.io.File?) {
         DaemonManager.init(appContext, binary)
         DaemonManager.setLauncher { request -> NamedDaemonLauncher.launcher?.invoke(request) }
+    }
+
+    fun close() {
+        hostListeners.clear()
+        main.removeCallbacksAndMessages(null)
+        DaemonManager.reset()
+        DaemonManager.setLauncher(null)
+        DaemonManager.utilityBinaryDir = { null }
     }
 
     override fun init() {

@@ -8,6 +8,9 @@ import android.os.IBinder
 import io.furryr.file.addon.AddonService
 import io.furryr.file.addon.AddonServiceHost
 import io.furryr.file.addon.ServiceCapability
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeout
 
 const val PACKAGE = "io.furryr.file.addon.runtime"
 
@@ -31,6 +34,7 @@ object AddonServices {
 
     private val owners = HashMap<ServiceCapability, Owner>()
     private val bodies = HashMap<String, Owner>()
+    private val running = MutableStateFlow<Set<String>>(emptySet())
 
     /** Stub component for a capability; must match the host manifest. */
     fun stubFor(capability: ServiceCapability): String = when (capability) {
@@ -67,12 +71,14 @@ object AddonServices {
         val owner = Owner(addonId, className, body)
         owners[capability] = owner
         bodies[key] = owner
+        running.value = bodies.keys.toSet()
         Result.success(Unit)
     }
 
     fun release(addonId: String, className: String): Unit = synchronized(this) {
         val owner = bodies.remove("$addonId/$className") ?: return
         if (owners[owner.body.capability] === owner) owners.remove(owner.body.capability)
+        running.value = bodies.keys.toSet()
     }
 
     /** The body a capability's stub drives, if the capability is claimed. */
@@ -83,8 +89,30 @@ object AddonServices {
     /** Called by the stub when its component is going away. */
     fun destroy(capability: ServiceCapability): Unit = synchronized(this) {
         val owner = owners.remove(capability) ?: return
-        owner.body.onDestroy()
-        bodies.remove("${owner.addonId}/${owner.className}")
+        try {
+            owner.body.onDestroy()
+        } finally {
+            bodies.remove("${owner.addonId}/${owner.className}")
+            running.value = bodies.keys.toSet()
+        }
+    }
+
+    suspend fun stopAll(context: Context) {
+        val snapshot = synchronized(this) { bodies.values.toList() }
+        snapshot.forEach { owner ->
+            val stopped = context.stopService(Intent().setClassName(context.packageName,
+                stubFor(owner.body.capability, owner.body.privateProcess)))
+            if (!stopped || owner.body.privateProcess) release(owner.addonId, owner.className)
+        }
+        withTimeout(10_000) { running.first { it.isEmpty() } }
+    }
+
+    fun accepts(capability: ServiceCapability, intent: Intent?): Boolean = synchronized(this) {
+        val owner = owners[capability] ?: return false
+        val expected = AddonComponentResolverHolder.resolver?.generation ?: return false
+        intent?.getLongExtra(PLUGIN_EXTRA_GENERATION, -1L) == expected &&
+            intent.getStringExtra(PLUGIN_EXTRA_ID) == owner.addonId &&
+            intent.getStringExtra(PLUGIN_EXTRA_CLASS) == owner.className
     }
 }
 
@@ -117,11 +145,11 @@ abstract class AddonServiceStubBase(private val capability: ServiceCapability) :
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val target = body ?: return missing(intent, startId)
+        val target = body?.takeIf { AddonServices.accepts(capability, intent) } ?: return missing(intent, startId)
         return target.onStartCommand(intent, flags, startId)
     }
 
-    override fun onBind(intent: Intent): IBinder? = body?.onBind(intent)
+    override fun onBind(intent: Intent): IBinder? = body?.takeIf { AddonServices.accepts(capability, intent) }?.onBind(intent)
 
     override fun onUnbind(intent: Intent?): Boolean = body?.onUnbind(intent) ?: false
 

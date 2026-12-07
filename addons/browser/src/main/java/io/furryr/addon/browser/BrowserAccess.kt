@@ -2,6 +2,7 @@ package io.furryr.addon.browser
 
 import android.content.Context
 import android.webkit.WebView
+import io.furryr.file.addon.api.AddonBindings
 
 /** What the browser policy says about an address or a server-declared type. */
 enum class BrowserPageVerdict { PAGE, UNDECIDED, NOT_PAGE }
@@ -44,8 +45,7 @@ interface BrowserHost {
 
 /** Process-wide handle published by the browser addon while it is active. */
 object BrowserAccess {
-    @Volatile
-    var host: BrowserHost? = null
+    val host: BrowserHost? get() = AddonBindings.get(BrowserHost::class.java)
 
     fun likelyPage(address: String): Boolean = host?.likelyPage(address) ?: false
 

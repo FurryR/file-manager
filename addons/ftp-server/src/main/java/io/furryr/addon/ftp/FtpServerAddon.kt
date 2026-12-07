@@ -27,6 +27,10 @@ internal object FtpWorld {
 class FtpServerAddon : Addon {
     override fun register(app: App) {
         ServerApi.bind(app)
+        app.onClose {
+            ServerApi.stop()
+            FtpWorld.vfs = null
+        }
         app.export(FtpServerApi::class.java, ServerApi)
         app.world { files -> FtpWorld.vfs = files.vfs }
         app.actions("drawer.tools", object : io.furryr.file.addon.Action,

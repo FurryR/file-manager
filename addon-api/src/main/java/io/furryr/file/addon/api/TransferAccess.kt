@@ -29,7 +29,6 @@ object TransferAccess {
         state.value = transfers
     }
 
-    /** Addon-installed starter; null until the provider addon is active. */
-    @Volatile
-    var ensureRunning: (() -> Unit)? = null
+    /** Null until the provider addon is committed in the published generation. */
+    val ensureRunning: (() -> Unit)? get() = AddonBindings.get(TransferStarter::class.java)?.start
 }

@@ -2,7 +2,7 @@ package io.furryr.file
 
 import io.furryr.file.addon.api.RendererBase
 import io.furryr.file.addon.api.Factory
-import io.furryr.file.addon.api.FactoryCatalog
+import io.furryr.file.addon.AddonRegistry
 
 import io.furryr.file.core.ContentTypes
 import io.furryr.file.core.FileWorld
@@ -11,7 +11,8 @@ import io.furryr.file.core.Path
 import io.furryr.file.core.VFile
 import io.furryr.file.core.VFolder
 import io.furryr.file.core.VNode
-import io.furryr.file.addon.api.FolderPages
+import io.furryr.file.core.WorldMutations
+import io.furryr.file.addon.runtime.AddonWorldException
 import io.furryr.file.render.GenericRenderer
 import io.furryr.file.render.ErrorRenderer
 import io.furryr.file.render.HomeRenderer
@@ -36,6 +37,7 @@ import kotlin.coroutines.cancellation.CancellationException
  */
 class Opener(
     private val files: FileWorld,
+    private val registry: AddonRegistry? = null,
     private val addonFactories: Boolean = false,
 ) : io.furryr.file.addon.api.RendererRouter {
     private data class Entry(
@@ -57,12 +59,20 @@ class Opener(
 
     init {
         if (addonFactories) {
-            for (binding in FactoryCatalog.snapshot()) {
-                val factory = binding.bind(files)
-                if (binding.chooserOnly) registerChooserOnly(factory)
-                else binding.mime?.let { register(it, factory, binding.priority) }
+            for ((owner, binding) in registry?.factories().orEmpty()) {
+                files.contribute(owner) { bindAddonFactory(owner, binding) }
             }
         }
+    }
+
+    private fun bindAddonFactory(owner: String, binding: io.furryr.file.addon.api.FactoryBinding) {
+        val factory = try {
+            binding.bind(files)
+        } catch (failure: Throwable) {
+            if (failure is CancellationException) throw failure
+            throw AddonWorldException(owner, failure)
+        }
+        register(binding.mime, factory, binding.priority, binding.chooserOnly)
     }
 
     /** Read-only view of the table: each MIME's winning factory. */
@@ -96,12 +106,26 @@ class Opener(
     @Synchronized
     fun registerChooserOnly(factory: Factory) {
         chooserOnly += factory
+        WorldMutations.record {
+            synchronized(this) { chooserOnly.removeAll { it === factory } }
+        }
     }
 
     @Synchronized
-    fun register(mime: MimeType, factory: Factory, priority: Int = 0) {
+    override fun register(mime: MimeType?, factory: Factory, priority: Int, chooserOnly: Boolean) {
+        if (chooserOnly || mime == null) {
+            registerChooserOnly(factory)
+            return
+        }
         val key = requireNotNull(ContentTypes.normalizeMime(mime)) { "invalid MIME: $mime" }
-        byMime.getOrPut(key) { mutableListOf() } += Entry(factory, priority, nextOrder++)
+        val entry = Entry(factory, priority, nextOrder++)
+        byMime.getOrPut(key) { mutableListOf() } += entry
+        WorldMutations.record {
+            synchronized(this) {
+                byMime[key]?.removeAll { it === entry }
+                if (byMime[key]?.isEmpty() == true) byMime.remove(key)
+            }
+        }
     }
 
     @Synchronized
@@ -126,7 +150,7 @@ class Opener(
      */
     override suspend fun route(node: VNode, mimeHint: MimeType?): RendererBase<*> = when (node) {
         is VFile -> routeFile(node, mimeHint)
-        is VFolder -> requireNotNull(FolderPages.create) { "folder renderer is not installed" }
+        is VFolder -> requireNotNull(registry?.folderFactory) { "folder renderer is not installed" }
             .invoke(files.vfs, node)
         else -> error("unsupported node: ${node.path}")
     }
@@ -155,7 +179,7 @@ class Opener(
         // folder step, so an archive is registered once, not in this table.
         files.proxies.forMime(mime)?.let { proxy ->
             return try {
-                requireNotNull(FolderPages.create) { "folder renderer is not installed" }
+                requireNotNull(registry?.folderFactory) { "folder renderer is not installed" }
                     .invoke(files.vfs, proxy.open(file).getOrThrow())
             } catch (cancelled: CancellationException) {
                 throw cancelled

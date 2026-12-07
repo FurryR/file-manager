@@ -11,6 +11,9 @@ interface RendererRouter {
     suspend fun route(node: VNode, mimeHint: MimeType? = null): RendererBase<*>
     fun chooser(file: VFile): RendererBase<*>
     suspend fun archive(file: VFile): Result<VFolder>
+
+    /** Adds one open method; a null MIME or [chooserOnly] means "chooser only". */
+    fun register(mime: MimeType?, factory: Factory, priority: Int = 0, chooserOnly: Boolean = false)
 }
 
 interface Factory {

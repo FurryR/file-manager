@@ -128,7 +128,7 @@ configurations.configureEach {
 dependencies {
     // Base AndroidX types a Compose addon activity inherits through the host.
     add("compileOnly", "androidx.core:core-ktx:1.13.1")
-    add("compileOnly", "androidx.lifecycle:lifecycle-runtime-ktx:2.8.6")
+    add("compileOnly", "androidx.lifecycle:lifecycle-runtime-ktx:2.9.4")
 }
 
 // A release app builds every ABI through :app:buildNative; a debug build only

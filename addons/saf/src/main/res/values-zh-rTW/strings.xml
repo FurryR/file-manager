@@ -2,6 +2,7 @@
 <resources>
     <string name="addon_name">儲存存取架構</string>
     <string name="addon_description">使用已授予的權限存取透過 Android 系統檔案選擇器選定的資料夾。</string>
+    <string name="saf_provider_label">SAF 位置</string>
     <string name="saf_location_title">SAF 目錄</string>
     <string name="saf_location_desc">透過系統檔案選擇器授權的資料夾。</string>
     <string name="saf_location_name">名稱</string>

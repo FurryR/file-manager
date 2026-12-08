@@ -2,6 +2,10 @@
 <resources>
     <string name="addon_name">リモートファイルサーバー</string>
     <string name="addon_description">FTP、SFTP、SSH、AList サーバーにアクセスできます。SSH 鍵とホスト検証に対応しています。</string>
+    <string name="provider_ftp">FTP ロケーション</string>
+    <string name="provider_sftp">SFTP ロケーション</string>
+    <string name="provider_ssh">SSH ロケーション</string>
+    <string name="provider_alist">AList</string>
     <string name="drawer_group_network">ネットワーク</string>
     <string name="settings_remote">リモート</string>
     <string name="ssh_keys">認証情報</string>

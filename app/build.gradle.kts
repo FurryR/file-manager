@@ -1,6 +1,5 @@
 import org.gradle.api.tasks.Exec
 import org.gradle.api.tasks.PathSensitivity
-import java.security.MessageDigest
 
 plugins {
     id("com.android.application")
@@ -89,6 +88,13 @@ android {
         }
     }
 
+    // Builtin addon packages are loaded straight out of the host APK into an
+    // anonymous descriptor; storing them keeps that a plain read instead of an
+    // inflate at every process start.
+    androidResources {
+        noCompress += "apk"
+    }
+
     // HiddenApiBypass (LSPosed) is used to reach android.system.Os.recvmsg so we
     // can read SCM_RIGHTS frames ourselves. Play would reject that.
     dependenciesInfo {
@@ -153,6 +159,9 @@ android {
         // feature defaults). Nothing in the lite runtime loads it.
         resources.excludes.add("**/*.proto")
         resources.excludes.add("**/*.proto.bin")
+        // jsch and jspecify both ship a multi-release OSGi manifest at this
+        // path; merging refuses duplicate entries and nothing reads them.
+        resources.excludes.add("META-INF/versions/9/OSGI-INF/MANIFEST.MF")
     }
 
 
@@ -328,18 +337,8 @@ val stageAddons = tasks.register<Sync>("stageAddons") {
         val apks = addonPayloadDir.get().asFile.listFiles().orEmpty()
             .filter { it.extension == "apk" }
             .sortedBy { it.name }
-        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
         val index = apks.joinToString(prefix = "[", postfix = "]", separator = ",") { apk ->
-            val digest = MessageDigest.getInstance("SHA-256")
-            apk.inputStream().use { input ->
-                while (true) {
-                    val count = input.read(buffer)
-                    if (count < 0) break
-                    digest.update(buffer, 0, count)
-                }
-            }
-            val sha256 = digest.digest().joinToString("") { "%02x".format(it) }
-            "{\"id\":\"${apk.name.removeSuffix(".apk")}\",\"sha256\":\"$sha256\"}"
+            "{\"id\":\"${apk.name.removeSuffix(".apk")}\"}"
         }
         addonPayloadDir.get().asFile.resolve("index.json").writeText(index)
     }
@@ -360,7 +359,7 @@ dependencies {
     implementation(project(":apk-format"))
     implementation(project(":addon-runtime"))
     implementation(project(":core"))
-    implementation(platform("androidx.compose:compose-bom:2024.10.00"))
+    implementation(platform("androidx.compose:compose-bom:2025.10.00"))
     implementation("androidx.activity:activity-compose:1.9.3")
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.runtime:runtime")
@@ -370,8 +369,8 @@ dependencies {
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.documentfile:documentfile:1.0.1")
-    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.6")
-    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.6")
+    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.9.4")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.9.4")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("commons-net:commons-net:3.13.0")
     implementation("com.github.mwiede:jsch:2.28.5")

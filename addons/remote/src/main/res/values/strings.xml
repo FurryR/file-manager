@@ -2,6 +2,10 @@
 <resources>
     <string name="addon_name">Remote file servers</string>
     <string name="addon_description">Access FTP, SFTP, SSH and AList servers, with SSH keys and host verification.</string>
+    <string name="provider_ftp">FTP location</string>
+    <string name="provider_sftp">SFTP location</string>
+    <string name="provider_ssh">SSH location</string>
+    <string name="provider_alist">AList</string>
     <string name="drawer_group_network">Network</string>
     <string name="settings_remote">Remote</string>
     <string name="ssh_keys">Identities</string>

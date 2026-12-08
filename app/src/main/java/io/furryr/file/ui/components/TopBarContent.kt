@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
@@ -190,7 +189,9 @@ fun TitleBlock(
         verticalArrangement = Arrangement.Center,
         modifier = Modifier
             .fillMaxWidth()
-            .fillMaxHeight()
+            // Material3 1.4 grows the app bar to fit its title; filling the
+            // available height here would expand it to the whole window.
+            .heightIn(min = 64.dp)
             .onGloballyPositioned { onBounds(it.boundsInWindow()) }
             .clickable(enabled = !editing && editable) {
                 field = TextFieldValue(editText, selection = TextRange(0, editText.length))

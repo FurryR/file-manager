@@ -2,6 +2,10 @@
 <resources>
     <string name="addon_name">遠端檔案伺服器</string>
     <string name="addon_description">存取 FTP、SFTP、SSH 和 AList 伺服器，支援 SSH 金鑰和主機驗證。</string>
+    <string name="provider_ftp">FTP 位置</string>
+    <string name="provider_sftp">SFTP 位置</string>
+    <string name="provider_ssh">SSH 位置</string>
+    <string name="provider_alist">AList</string>
     <string name="drawer_group_network">網路</string>
     <string name="settings_remote">遠端</string>
     <string name="ssh_keys">身分</string>

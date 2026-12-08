@@ -34,7 +34,7 @@ dependencies {
     compileOnly(project(":core"))
     compileOnly(project(":apk-format"))
     implementation(project(":addons:apk-api"))
-    compileOnly(platform("androidx.compose:compose-bom:2024.10.00"))
+    compileOnly(platform("androidx.compose:compose-bom:2025.10.00"))
     compileOnly("androidx.compose.runtime:runtime")
     compileOnly("androidx.core:core-ktx:1.13.1")
     compileOnly("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")

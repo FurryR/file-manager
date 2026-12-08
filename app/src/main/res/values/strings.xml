@@ -204,7 +204,8 @@
     <string name="picker_name_exists">A file with this name already exists</string>
     <string name="warning">Warning</string>
     <string name="addons">Addons</string>
-    <string name="addons_desc">Addons extend the app. Compatible addons reload after confirmation; other changes require a restart. Canceling keeps the current addon selection unchanged.</string>
+    <string name="addons_desc">Install and manage extra features</string>
+    <string name="addons_intro">Enable built-in addons or import an APK.</string>
     <string name="addon_import">Import</string>
     <string name="addon_imported">Imported %1$s.</string>
     <string name="addon_import_failed">Cannot import addon: %1$s</string>

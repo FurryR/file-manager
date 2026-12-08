@@ -453,7 +453,12 @@ private fun FileRow(
             tint = fileIconTint(entry.name, isDir),
             modifier = if (selectionMode) {
                 Modifier
-            } else Modifier.dragAndDropSource {
+            // The single-argument lambda form is ambiguous in Compose 1.9
+            // (transfer-data callback vs. the legacy gesture block), and this
+            // row needs the gesture block: its `onDragEnd` is what tells the
+            // shell the drag finished, so an abandoned drag closes the
+            // terminal sheet instead of leaving it pinned open.
+            } else Modifier.dragAndDropSource(block = {
                 detectDragGestures(
                     onDragStart = {
                         // Files carry a tokenized content URI so other apps
@@ -482,7 +487,7 @@ private fun FileRow(
                     onDrag = { change, _ -> change.consume() },
                     onDragEnd = { currentOnFileDragEnd() },
                 )
-            },
+            }),
         )
         Spacer(Modifier.width(12.dp))
         Text(

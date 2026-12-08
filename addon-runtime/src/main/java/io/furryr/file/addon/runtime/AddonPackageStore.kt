@@ -4,44 +4,56 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import java.io.File
-import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.util.zip.ZipFile
 
-class AddonPackageStore(context: Context) {
+/**
+ * One installed package per addon id, at `filesDir/addons/<id>.apk`.
+ *
+ * Builtin addons have no package file at all: they are resolved from the host
+ * APK's assets in [AddonPackages]. Nothing the runtime derives from a package is
+ * stored beside it, so a cache clear only costs a re-extraction, never an addon.
+ */
+class AddonPackageStore(private val context: Context) {
     private val root = File(context.filesDir, "addons")
-    private val packages = File(root, "packages")
 
     init {
         require(root.mkdirs() || root.isDirectory) { "Cannot create addon root ${root.path}" }
-        require(packages.mkdirs() || packages.isDirectory) { "Cannot create addon package directory" }
     }
 
-    fun packageFile(id: String, sha256: String): File = File(File(packages, id), "$sha256/addon.apk")
+    fun packageFile(id: String): File = File(root, "$id.apk")
 
     fun remove(id: String) {
-        File(packages, id).deleteRecursively()
+        packageFile(id).delete()
+        File(root, id).deleteRecursively()
     }
 
-    /** Copies and validates one APK before publishing it under its immutable digest. */
-    fun importApk(input: File): AddonDescriptor {
-        require(input.isFile) { "Addon source is not a file: ${input.path}" }
-        return importPackage({ FileInputStream(input) }, "", null)
+    /**
+     * Drops every installed package that is no longer in the catalog. A
+     * directory under this root is a legacy extracted-dex tree (dex now lives
+     * in the cache), so it is removed as well.
+     */
+    fun prune(installed: Set<String>) {
+        root.listFiles()?.forEach { entry ->
+            when {
+                entry.isFile && entry.extension == "apk" && entry.nameWithoutExtension !in installed -> entry.delete()
+                entry.isDirectory -> entry.deleteRecursively()
+            }
+        }
     }
 
-    /** Host-generated asset digests identify builtins already published in immutable storage. */
-    fun importBuiltin(id: String, sha256: String, open: () -> InputStream): AddonDescriptor? {
-        if (packageFile(id, sha256).isFile) return null
-        return importPackage(open, sha256, id)
-    }
-
-    private fun importPackage(open: () -> InputStream, sha256: String, expectedId: String?): AddonDescriptor {
-        val stagingDir = File(root, "staging")
-        require(stagingDir.mkdirs() || stagingDir.isDirectory) { "Cannot create addon staging directory" }
-        val staging = File.createTempFile("addon-", ".apk", stagingDir)
+    /**
+     * Copies one APK into the addon's single package slot.
+     *
+     * The stream is written once: the temporary file used to learn the addon id
+     * is renamed over the slot, never copied a second time.
+     */
+    fun importApk(open: () -> InputStream): AddonDescriptor {
+        require(root.isDirectory)
+        val staging = File.createTempFile(".import-", ".tmp", root)
         try {
             open().use { source ->
                 FileOutputStream(staging).use { destination ->
@@ -50,23 +62,20 @@ class AddonPackageStore(context: Context) {
                 }
             }
             validateZip(staging)
-            val parsed = AddonDescriptorParser.parse(staging, sha256)
-            require(expectedId == null || parsed.id == expectedId) { "Builtin addon ID does not match $expectedId" }
-            val destination = packageFile(parsed.id, parsed.sha256)
-            if (!destination.exists()) {
-                require(destination.parentFile!!.mkdirs() || destination.parentFile!!.isDirectory) {
-                    "Cannot create immutable addon directory"
-                }
-                require(staging.setReadOnly()) { "Cannot make addon staging file read-only" }
-                try {
-                    Files.move(staging.toPath(), destination.toPath(), StandardCopyOption.ATOMIC_MOVE)
-                } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
-                    Files.move(staging.toPath(), destination.toPath())
-                }
-            } else if (expectedId == null) {
-                AddonSignatureVerifier.verify(destination, parsed.sha256)
+            val parsed = AddonDescriptorParser.parse(staging)
+            val destination = packageFile(parsed.id)
+            require(staging.setReadOnly()) { "Cannot make addon package read-only" }
+            try {
+                Files.move(staging.toPath(), destination.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
+                Files.move(staging.toPath(), destination.toPath(), StandardCopyOption.REPLACE_EXISTING)
             }
-            return parsed.copy(apkPath = destination)
+            // The slot is replaced in place; a payload extracted from the old
+            // bytes is stale, so its cache home goes with it. A directory here
+            // is a legacy extracted-dex tree from an earlier build.
+            AddonArtifacts.root(context, parsed.id).deleteRecursively()
+            File(root, parsed.id).deleteRecursively()
+            return parsed.copy(apkPath = destination, packageRef = destination.absolutePath)
         } finally {
             if (staging.exists()) staging.delete()
         }
@@ -93,114 +102,125 @@ class AddonCatalogDatabase(context: Context) : SQLiteOpenHelper(
     context.applicationContext,
     File(context.filesDir, "databases/addons.db").also { it.parentFile?.mkdirs() }.absolutePath,
     null,
-    3,
+    8,
 ) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("""
             CREATE TABLE addons (
-                id TEXT NOT NULL,
-                sha256 TEXT NOT NULL,
+                id TEXT NOT NULL PRIMARY KEY,
                 version_code INTEGER NOT NULL,
-                apk_path TEXT NOT NULL,
+                package_ref TEXT NOT NULL,
                 enabled INTEGER NOT NULL DEFAULT 1,
-                selected INTEGER NOT NULL DEFAULT 0,
-                PRIMARY KEY (id, sha256)
+                verified_size INTEGER NOT NULL DEFAULT 0,
+                verified_mtime INTEGER NOT NULL DEFAULT 0
             )
         """.trimIndent())
-        db.execSQL("CREATE INDEX addons_selected ON addons(id, selected)")
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        db.execSQL("ALTER TABLE addons RENAME TO addons_previous")
-        db.execSQL("DROP INDEX addons_selected")
+        if (oldVersion == 7) {
+            // v8 moved the dex completion stamp into the addon's cache
+            // (`.meta.json`). Keep installed rows; only the column goes.
+            db.execSQL("""
+                CREATE TABLE addons_v8 (
+                    id TEXT NOT NULL PRIMARY KEY,
+                    version_code INTEGER NOT NULL,
+                    package_ref TEXT NOT NULL,
+                    enabled INTEGER NOT NULL DEFAULT 1,
+                    verified_size INTEGER NOT NULL DEFAULT 0,
+                    verified_mtime INTEGER NOT NULL DEFAULT 0
+                )
+            """.trimIndent())
+            db.execSQL("""
+                INSERT INTO addons_v8 (id, version_code, package_ref, enabled, verified_size, verified_mtime)
+                SELECT id, version_code, package_ref, enabled, verified_size, verified_mtime FROM addons
+            """.trimIndent())
+            db.execSQL("DROP TABLE addons")
+            db.execSQL("ALTER TABLE addons_v8 RENAME TO addons")
+            return
+        }
+        // Older versions stored a package path, which a builtin addon no longer
+        // has; the catalog is rebuilt from the host assets and the package slots.
+        db.execSQL("DROP TABLE IF EXISTS addons")
         onCreate(db)
-        db.execSQL("""
-            INSERT INTO addons
-                (id, sha256, version_code, apk_path, enabled, selected)
-            SELECT id, sha256, version_code, apk_path, enabled, selected
-            FROM addons_previous
-        """.trimIndent())
-        db.execSQL("DROP TABLE addons_previous")
     }
 
+    /** The catalog is process-wide: the parser verifies packages outside the runtime. */
+    companion object {
+        @Volatile
+        private var shared: AddonCatalogDatabase? = null
+
+        fun shared(context: Context): AddonCatalogDatabase = shared ?: synchronized(this) {
+            shared ?: AddonCatalogDatabase(context.applicationContext).also { shared = it }
+        }
+    }
+
+    /**
+     * True when [apk] is the exact file a full signature pass already accepted.
+     * The record lives in this table, so verifying an imported package costs no
+     * extra file and survives a cache clear.
+     */
+    fun isVerified(id: String, apk: File): Boolean = readableDatabase.rawQuery(
+        "SELECT verified_size, verified_mtime FROM addons WHERE id=?",
+        arrayOf(id),
+    ).use { cursor ->
+        cursor.moveToFirst() && cursor.getLong(0) == apk.length() && cursor.getLong(1) == apk.lastModified()
+    }
+
+    fun markVerified(id: String, apk: File) {
+        writableDatabase.execSQL(
+            "UPDATE addons SET verified_size=?, verified_mtime=? WHERE id=?",
+            arrayOf<Any?>(apk.length(), apk.lastModified(), id),
+        )
+    }
+
+    /** One installed package per id; installing a new build replaces the row. */
     fun record(descriptor: AddonDescriptor, enabled: Boolean) {
-        writableDatabase.transaction {
-            execSQL(
-                """INSERT OR IGNORE INTO addons
-                    (id, sha256, version_code, apk_path, enabled, selected)
-                    VALUES (?, ?, ?, ?, COALESCE((SELECT enabled FROM addons WHERE id=? AND selected=1), ?), 0)""",
-                arrayOf(
-                    descriptor.id, descriptor.sha256, descriptor.versionCode, descriptor.apkPath.path,
-                    descriptor.id, if (enabled) 1 else 0,
-                ),
-            )
-            execSQL(
-                "UPDATE addons SET apk_path=?, version_code=? WHERE id=? AND sha256=?",
-                arrayOf(descriptor.apkPath.path, descriptor.versionCode,
-                    descriptor.id, descriptor.sha256),
-            )
-        }
+        writableDatabase.execSQL(
+            """INSERT OR REPLACE INTO addons (id, version_code, package_ref, enabled)
+                VALUES (?, ?, ?, COALESCE((SELECT enabled FROM addons WHERE id=?), ?))""",
+            arrayOf<Any?>(
+                descriptor.id, descriptor.versionCode, descriptor.packageRef,
+                descriptor.id, if (enabled) 1 else 0,
+            ),
+        )
     }
 
-    fun setSelected(id: String, sha256: String) {
-        writableDatabase.transaction {
-            // A version switch keeps the user's enablement, even for an APK seen before.
-            execSQL(
-                """UPDATE addons SET enabled=COALESCE(
-                    (SELECT enabled FROM addons WHERE id=? AND selected=1), enabled)
-                    WHERE id=? AND sha256=?""",
-                arrayOf(id, id, sha256),
-            )
-            execSQL("UPDATE addons SET selected=0 WHERE id=?", arrayOf(id))
-            execSQL("UPDATE addons SET selected=1 WHERE id=? AND sha256=?", arrayOf(id, sha256))
-        }
+    /** Registers a builtin package without touching its enabled state. */
+    fun ensure(id: String, packageRef: String) {
+        writableDatabase.execSQL(
+            "INSERT OR IGNORE INTO addons (id, version_code, package_ref, enabled) VALUES (?, 0, ?, 1)",
+            arrayOf<Any?>(id, packageRef),
+        )
     }
 
     fun setEnabled(change: AddonEnablementChange) {
         writableDatabase.transaction {
             require(selected() == change.catalog) { "Addon catalog changed; review the operation again" }
-            change.selection?.let { row ->
-                execSQL("UPDATE addons SET selected=0 WHERE id=?", arrayOf(row.id))
-                execSQL("UPDATE addons SET selected=1 WHERE id=? AND sha256=?", arrayOf(row.id, row.sha256))
-            }
             change.changedIds.forEach { id ->
                 execSQL("UPDATE addons SET enabled=? WHERE id=?", arrayOf<Any?>(if (change.enabled) 1 else 0, id))
             }
-            change.removedId?.let {
-                execSQL("UPDATE addons SET selected=0, enabled=0 WHERE id=?", arrayOf(it))
-            }
+            change.removedId?.let { execSQL("DELETE FROM addons WHERE id=?", arrayOf(it)) }
         }
     }
 
-    /** Roll back a publication failure without losing installed package versions. */
+    /** Roll back a publication failure without losing installed packages. */
     fun restore(rows: List<AddonRow>) {
         writableDatabase.transaction {
-            execSQL("UPDATE addons SET selected=0")
             rows.forEach { row ->
-                execSQL("UPDATE addons SET selected=1, enabled=? WHERE id=? AND sha256=?",
-                    arrayOf<Any?>(if (row.enabled) 1 else 0, row.id, row.sha256))
+                execSQL("UPDATE addons SET enabled=? WHERE id=?",
+                    arrayOf<Any?>(if (row.enabled) 1 else 0, row.id))
             }
-        }
-    }
-
-    fun collectRemoved(): List<String> {
-        val removed = "id NOT IN (SELECT id FROM addons WHERE selected=1)"
-        val ids = readableDatabase.rawQuery("SELECT DISTINCT id FROM addons WHERE $removed", null).use { cursor ->
-            buildList { while (cursor.moveToNext()) add(cursor.getString(0)) }
-        }
-        if (ids.isEmpty()) return ids
-        return writableDatabase.transactionResult {
-            ids.filter { id -> delete("addons", "id=? AND $removed", arrayOf(id)) > 0 }
         }
     }
 
     fun selected(): List<AddonRow> = readableDatabase.rawQuery(
-        "SELECT id, sha256, version_code, apk_path, enabled FROM addons WHERE selected=1",
+        "SELECT id, version_code, package_ref, enabled FROM addons",
         null,
     ).use { cursor -> buildList {
         while (cursor.moveToNext()) add(AddonRow(
-            cursor.getString(0), cursor.getString(1), cursor.getLong(2), File(cursor.getString(3)),
-            cursor.getInt(4) != 0,
+            cursor.getString(0), cursor.getLong(1), cursor.getString(2),
+            cursor.getInt(3) != 0,
         ))
     } }
 
@@ -211,9 +231,9 @@ class AddonCatalogDatabase(context: Context) : SQLiteOpenHelper(
 
 data class AddonRow(
     val id: String,
-    val sha256: String,
     val versionCode: Long,
-    val apkPath: File,
+    /** `builtin:<id>` for a host package, or the path of the imported APK. */
+    val packageRef: String,
     val enabled: Boolean,
 )
 
@@ -229,7 +249,6 @@ class AddonEnablementChange internal constructor(
     /** Removals that can leave the live generation without stopping anything else. */
     val hotRemoveIds: Set<String>,
     internal val catalog: List<AddonRow>,
-    internal val selection: AddonRow?,
     internal val target: List<AddonRow>,
     internal val baseGeneration: Long?,
 )
@@ -239,17 +258,6 @@ private fun SQLiteDatabase.transaction(block: SQLiteDatabase.() -> Unit) {
     try {
         block()
         setTransactionSuccessful()
-    } finally {
-        endTransaction()
-    }
-}
-
-private fun <T> SQLiteDatabase.transactionResult(block: SQLiteDatabase.() -> T): T {
-    beginTransaction()
-    try {
-        val result = block()
-        setTransactionSuccessful()
-        return result
     } finally {
         endTransaction()
     }

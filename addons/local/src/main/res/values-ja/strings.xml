@@ -2,6 +2,7 @@
 <resources>
     <string name="addon_name">ローカル</string>
     <string name="addon_description">ファイルシステムのバックエンドを通じて、端末内のファイルやストレージにアクセスします。</string>
+    <string name="local_provider_label">ローカルストレージ</string>
     <string name="drawer_group_local">ローカル</string>
     <string name="nav_home">内部ストレージ</string>
     <string name="nav_root">ルート /</string>

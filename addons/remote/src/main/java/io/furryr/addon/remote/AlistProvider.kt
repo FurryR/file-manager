@@ -29,7 +29,7 @@ internal class AlistProvider(
     private val store: LocationStore,
 ) : FileProvider, LocationSupport, io.furryr.file.addon.api.location.LocationEditing {
     override val schemes: Set<String> get() = setOf(RemoteSchemes.ALIST)
-    override val label: String get() = "AList"
+    override val label: String get() = RemoteStrings.text("provider_alist")
     override val features = setOf(
         ProviderFeature.LIST, ProviderFeature.STAT, ProviderFeature.OPEN,
         ProviderFeature.CREATE_FILE, ProviderFeature.CREATE_DIR,

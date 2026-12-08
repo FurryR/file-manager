@@ -76,6 +76,8 @@ object DaemonManager {
     private val named = mutableMapOf<String, DaemonConnection>()
     private val startingNamed = mutableSetOf<String>()
     private val namedChangeListeners = mutableSetOf<() -> Unit>()
+    /** Named-work listeners only; never held across a daemon start. */
+    private val namedChangeLock = Any()
 
     /** Lock-free snapshot for the UI/notification thread. */
     @Volatile private var namedCountSnapshot = 0
@@ -434,15 +436,15 @@ object DaemonManager {
 
     /** Listeners notified whenever the live named daemon set changes. */
     fun addNamedChangeListener(listener: () -> Unit) {
-        synchronized(lock) { namedChangeListeners.add(listener) }
+        synchronized(namedChangeLock) { namedChangeListeners.add(listener) }
     }
 
     fun removeNamedChangeListener(listener: () -> Unit) {
-        synchronized(lock) { namedChangeListeners.remove(listener) }
+        synchronized(namedChangeLock) { namedChangeListeners.remove(listener) }
     }
 
     private fun notifyNamedChanged() {
-        val listeners = synchronized(lock) { namedChangeListeners.toList() }
+        val listeners = synchronized(namedChangeLock) { namedChangeListeners.toList() }
         listeners.forEach { runCatching { it() } }
     }
 

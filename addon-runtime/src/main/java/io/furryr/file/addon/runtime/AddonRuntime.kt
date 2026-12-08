@@ -23,7 +23,10 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -31,6 +34,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.coroutines.CoroutineContext
 import java.io.File
 import java.io.FileOutputStream
+import java.io.InputStream
 import java.util.zip.ZipFile
 
 class AddonRuntime(
@@ -40,10 +44,11 @@ class AddonRuntime(
 ) {
     private val context = AddonRuntimeContext(context)
     private val packageStore = AddonPackageStore(this.context)
-    private val catalogDb = AddonCatalogDatabase(this.context)
+    private val catalogDb = AddonCatalogDatabase.shared(this.context)
     private val broker = AddonNotificationBroker(this.context)
     private val builtinAddonIds = mutableSetOf<String>()
-    private val descriptors = java.util.concurrent.ConcurrentHashMap<File, AddonDescriptor>()
+    // Concurrent: descriptors are parsed in parallel on startup.
+    private val descriptors = java.util.concurrent.ConcurrentHashMap<String, AddonDescriptor>()
     private val failures = CopyOnWriteArrayList<AddonUnavailable>()
     private val runtimeFaults = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     private val mutation = Mutex()
@@ -58,6 +63,14 @@ class AddonRuntime(
         suspend fun stop() = job.cancelAndJoin()
         fun restart() { if (!job.isActive) job = SupervisorJob(parent[Job]) }
     }
+
+    /** One module whose asset table was opened before the serial registration loop. */
+    private class Prepared(
+        val id: String,
+        val assets: android.content.res.AssetManager?,
+        val resources: Resources?,
+        val failure: Throwable?,
+    )
 
     private class Module(
         val descriptor: AddonDescriptor,
@@ -94,41 +107,54 @@ class AddonRuntime(
         recordFailure(owner, stage, failure)
     }.also(exports)
 
-    fun importApk(source: File): AddonDescriptor = packageStore.importApk(source).also {
-        descriptors[it.apkPath] = it
+    fun importApk(open: () -> InputStream): AddonDescriptor = packageStore.importApk(open).also {
+        descriptors[it.packageRef] = it
         catalogDb.record(it, enabled = false)
-        if (catalogDb.selected().none { row -> row.id == it.id }) catalogDb.setSelected(it.id, it.sha256)
+        catalogDb.markVerified(it.id, it.apkPath)
     }
 
-    /** The host index identifies immutable payloads; unchanged installs do no writes. */
+    /**
+     * Registers every builtin package in the catalog. A builtin is never copied
+     * out of the host APK: the row only records `builtin:<id>` and the package is
+     * materialized per process when it is loaded, so a cleared cache, a missing
+     * `cacheDir` or an upgraded host can never leave a builtin addon unusable.
+     */
     fun importBuiltins() {
-        val selected = catalogDb.selected().associateBy { it.id }
         val index = context.assets.open("addons/index.json").use {
             org.json.JSONArray(it.bufferedReader().readText())
         }
-        for (position in 0 until index.length()) {
-            val entry = index.getJSONObject(position)
-            val id = entry.getString("id")
-            val digest = entry.getString("sha256")
-            builtinAddonIds += id
+        val ids = buildList {
+            for (position in 0 until index.length()) add(index.getJSONObject(position).getString("id"))
+        }
+        builtinAddonIds.addAll(ids)
+        val catalog = catalogDb.selected()
+        for (id in ids) {
+            if (catalog.any { it.id == id }) continue
             try {
-                val installed = packageStore.importBuiltin(id, digest) { context.assets.open("addons/$id.apk") }
-                installed?.let { descriptors[it.apkPath] = it }
-                val path = packageStore.packageFile(id, digest)
-                val previous = selected[id]
-                if (previous == null || previous.sha256 != digest || previous.apkPath != path) {
-                    val descriptor = installed ?: descriptor(path, digest)
-                    catalogDb.record(descriptor, enabled = true)
-                    catalogDb.setSelected(id, digest)
-                }
+                catalogDb.ensure(id, builtinAddonRef(id))
             } catch (failure: Throwable) {
                 recordFailure(id, "import", failure)
             }
         }
+        // A builtin removed from the host must not stay in the catalog as an
+        // unloadable row.
+        catalog.filter { isBuiltinAddonRef(it.packageRef) && it.id !in builtinAddonIds }
+            .forEach { catalogDb.remove(it.id) }
     }
 
-    private fun descriptor(path: File, digest: String): AddonDescriptor =
-        descriptors.getOrPut(path) { AddonDescriptorParser.parse(path, digest) }
+    private fun descriptor(ref: String): AddonDescriptor {
+        val cached = descriptors[ref]
+        if (cached != null && dexAvailable(cached)) return cached
+        if (cached != null) {
+            // A cache prune removed the extracted dex behind this descriptor.
+            descriptors.remove(ref, cached)
+            AddonPackages.forget(ref)
+        }
+        return AddonDescriptorParser.parse(context, ref).also { descriptors[ref] = it }
+    }
+
+    private fun dexAvailable(descriptor: AddonDescriptor): Boolean =
+        descriptor.dexPath.split(File.pathSeparator).all { File(it).isFile }
 
     fun builtinIds(): Set<String> = builtinAddonIds.toSet()
     fun catalog(): List<AddonRow> = catalogDb.selected()
@@ -149,61 +175,68 @@ class AddonRuntime(
     ): AddonEnablementChange {
         val base = current
         val catalog = catalogDb.selected()
-        val replacement = imported?.takeIf { descriptor ->
-            catalog.none { it.id == descriptor.id && it.sha256 == descriptor.sha256 }
-        }?.let { AddonRow(it.id, it.sha256, it.versionCode, it.apkPath, false) }
-        val selected = if (replacement == null) catalog else catalog.filter { it.id != id } + replacement
-        require(selected.any { it.id == id }) { "Unknown addon $id" }
-        val descriptors = selected.mapNotNull { row ->
+        val descriptors = catalog.mapNotNull { row ->
+            if (row.id == id && imported != null) return@mapNotNull imported
             try {
-                descriptor(row.apkPath, row.sha256)
+                descriptor(row.packageRef)
             } catch (failure: Throwable) {
                 failure.rethrowFatal()
                 if (enabled && row.id == id) throw failure
-                base.generation.byId[row.id]?.takeIf { it.sha256 == row.sha256 }
+                base.generation.byId[row.id]
             }
         }
         val changes = AddonGenerationResolver().enabledChanges(
-            descriptors, selected.filter { it.enabled }.mapTo(mutableSetOf()) { it.id }, id, enabled,
+            descriptors, catalog.filter { it.enabled }.mapTo(mutableSetOf()) { it.id }, id, enabled,
         )
-        val target = selected.map { row -> if (row.id in changes) row.copy(enabled = enabled) else row }
-            .filter { !removed || it.id != id }
-        val activeDescriptors = descriptors.filter { descriptor -> target.any { it.id == descriptor.id && it.enabled } }
-        // A pure addition or removal of addons that own no runtime resources
-        // can change the live generation in place: nothing that is already
-        // running has to be stopped, and each world journals its own routes.
-        fun inPlace(id: String): Boolean {
-            val module = base.modules[id]
-            val descriptor = descriptors.firstOrNull { it.id == id } ?: base.generation.byId[id] ?: return false
-            // The folder renderer and open-with fallbacks have no removal API,
-            // so an owner that owns one still needs a rebuilt world.
-            if (module != null && module.registry.folderFactory != null) return false
+        // An import replaces the row's package file in place, so its list entry
+        // takes the new version.
+        val target = catalog.map { row ->
+            when {
+                row.id == id && imported != null ->
+                    row.copy(versionCode = imported.versionCode, packageRef = imported.packageRef)
+                row.id in changes -> row.copy(enabled = enabled)
+                else -> row
+            }
+        }.filter { !removed || it.id != id }
+        // Loading is always an in-place extension: a package that is not
+        // hot-reloadable only means it cannot be taken out again without a
+        // process restart (native libraries and declared services stay loaded).
+        fun canRemove(owner: String): Boolean {
+            val descriptor = descriptors.firstOrNull { it.id == owner } ?: base.generation.byId[owner] ?: return false
+            // Removing a folder renderer is allowed: after it is gone the
+            // opener reports "folder renderer is not installed" for folders
+            // until a provider is enabled again.
             return descriptor.metadata.hotReload &&
                 descriptor.metadata.services.isEmpty() &&
                 !hasNativePayload(descriptor)
         }
         val added = changes.filterTo(linkedSetOf()) { change -> base.generation.byId[change] == null }
-        val hotAdd = if (enabled && imported == null && !removed && added.isNotEmpty() &&
-            added == changes && added.all(::inPlace)
-        ) added else emptySet()
+        val hotAdd = if (enabled && !removed && added.isNotEmpty() && added == changes) added else emptySet()
         val dropped = changes.filterTo(linkedSetOf()) { change -> base.generation.byId[change] != null }
         val hotRemove = if (!enabled && !removed && dropped.isNotEmpty() &&
-            dropped == changes && dropped.all(::inPlace)
+            dropped == changes && dropped.all(::canRemove)
         ) dropped else emptySet()
-        val restart = if (hotAdd.isNotEmpty() || hotRemove.isNotEmpty()) sortedSetOf<String>() else
-            (base.generation.active + activeDescriptors).filter {
-                !it.metadata.hotReload || it.metadata.services.isNotEmpty() || hasNativePayload(it)
-            }.mapTo(sortedSetOf()) { it.id }
+        // Only the addons this change starts or stops can force a process
+        // restart; a non-hot addon that is merely loaded keeps running.
+        val restart = if (hotAdd.isNotEmpty() || hotRemove.isNotEmpty()) sortedSetOf() else
+            changes.filterTo(sortedSetOf()) { change ->
+                val descriptor = descriptors.firstOrNull { it.id == change } ?: base.generation.byId[change]
+                descriptor == null || !descriptor.metadata.hotReload ||
+                    descriptor.metadata.services.isNotEmpty() || hasNativePayload(descriptor)
+            }
         restart += AddonActivities.owners()
         restart += runtimeFaults
         return AddonEnablementChange(enabled, changes, restart,
-            base.train != null, if (removed) id else null, hotAdd, hotRemove, catalog, replacement, target,
+            base.train != null, if (removed) id else null, hotAdd, hotRemove, catalog, target,
             base.generation.generation)
     }
 
-    private fun hasNativePayload(descriptor: AddonDescriptor): Boolean = ZipFile(descriptor.apkPath).use { zip ->
-        zip.entries().asSequence().any { !it.isDirectory && (it.name.startsWith("assets/lib/") || it.name.startsWith("lib/")) }
-    }
+    /**
+     * Any native payload blocks in-place reload, whether it is a JNI library or
+     * an executable: several binaries keep the `.so` suffix for packaging
+     * (`libfiledaemon.so`, `libproot.so`, `librun0.so`).
+     */
+    private fun hasNativePayload(descriptor: AddonDescriptor): Boolean = descriptor.nativeEntries.isNotEmpty()
 
     /** Configuration-only commit. The caller must obtain restart confirmation first. */
     fun applyEnabledChange(change: AddonEnablementChange) {
@@ -221,20 +254,30 @@ class AddonRuntime(
         Log.e("AddonRuntime", "$owner $reason", failure)
     }
 
-    private fun readDescriptors(rows: List<AddonRow>, strict: Boolean): Pair<List<AddonDescriptor>, List<AddonUnavailable>> {
-        val rejected = mutableListOf<AddonUnavailable>()
-        val descriptors = rows.filter { it.enabled }.mapNotNull { row ->
-            try {
-                descriptor(row.apkPath, row.sha256)
-            } catch (failure: Throwable) {
-                failure.rethrowFatal()
-                if (strict) throw failure
-                recordFailure(row.id, "verify", failure)
-                rejected += AddonUnavailable(row.id, failure.message.orEmpty())
-                null
+    /**
+     * Parses every selected package. Each parse opens its APK, and the set is
+     * independent, so they run concurrently and the caller still gets them in
+     * selection order.
+     */
+    private suspend fun readDescriptors(
+        rows: List<AddonRow>,
+        strict: Boolean,
+    ): Pair<List<AddonDescriptor>, List<AddonUnavailable>> = coroutineScope {
+        val rejected = java.util.concurrent.ConcurrentLinkedQueue<AddonUnavailable>()
+        val parsed = rows.filter { it.enabled }.map { row ->
+            async(Dispatchers.IO) {
+                try {
+                    descriptor(row.packageRef)
+                } catch (failure: Throwable) {
+                    failure.rethrowFatal()
+                    if (strict) throw failure
+                    recordFailure(row.id, "verify", failure)
+                    rejected += AddonUnavailable(row.id, failure.message.orEmpty())
+                    null
+                }
             }
-        }
-        return descriptors to rejected
+        }.awaitAll()
+        parsed.filterNotNull() to rejected.toList()
     }
 
     private suspend fun buildGeneration(rows: List<AddonRow>, number: Long, strict: Boolean): RuntimeGeneration {
@@ -244,22 +287,31 @@ class AddonRuntime(
         if (strict) check(generation.unavailable.isEmpty()) { generation.unavailable.joinToString { "${it.addonId}: ${it.reason}" } }
         val preparationFailures = mutableListOf<AddonUnavailable>()
         val nativeDirs = mutableMapOf<String, File?>()
-        for (descriptor in generation.active) {
-            try {
-                nativeDirs[descriptor.id] = NativeArtifactResolver(context).prepareApp(descriptor)
-            } catch (failure: Throwable) {
-                failure.rethrowFatal()
-                if (strict) throw failure
-                recordFailure(descriptor.id, "native", failure)
-                preparationFailures += AddonUnavailable(descriptor.id, failure.message.orEmpty())
-            }
+        // Each payload is its own ZIP extraction; run them together instead of
+        // one addon at a time.
+        val prepared = coroutineScope {
+            generation.active.map { descriptor ->
+                async(Dispatchers.IO) {
+                    val dir = try {
+                        NativeArtifactResolver(context).prepareApp(descriptor)
+                    } catch (failure: Throwable) {
+                        failure.rethrowFatal()
+                        if (strict) throw failure
+                        recordFailure(descriptor.id, "native", failure)
+                        return@async AddonUnavailable(descriptor.id, failure.message.orEmpty())
+                    }
+                    synchronized(nativeDirs) { nativeDirs[descriptor.id] = dir }
+                    null
+                }
+            }.awaitAll()
         }
+        preparationFailures += prepared.filterNotNull()
         val failedIds = preparationFailures.mapTo(mutableSetOf()) { it.addonId }
         if (failedIds.isNotEmpty()) generation = AddonGenerationResolver().resolve(descriptors.filter { it.id !in failedIds }, number)
         var train: AddonLoaderTrain
         while (true) {
             try {
-                train = AddonLoaderFactory.create(context, generation, File(context.codeCacheDir, "addons"), nativeDirs)
+                train = AddonLoaderFactory.create(context, generation, nativeDirs)
                 break
             } catch (failure: AddonPreparationException) {
                 failure.cause?.rethrowFatal()
@@ -272,6 +324,36 @@ class AddonRuntime(
         }
         generation = generation.copy(unavailable = rejected + preparationFailures + generation.unavailable)
         val result = RuntimeGeneration(generation, root, train, linkedMapOf())
+        // Every module needs its own asset table; opening them up front keeps
+        // that work off the registration path, which must stay ordered.
+        val resources = coroutineScope {
+            generation.active.map { descriptor ->
+                async(Dispatchers.IO) {
+                    var assets: android.content.res.AssetManager? = null
+                    try {
+                        assets = AddonResourceFactory.assets(context, descriptor)
+                        Prepared(descriptor.id, assets, AddonResourceFactory.resources(context, assets), null)
+                    } catch (failure: Throwable) {
+                        assets?.let { runCatching { it.close() } }
+                        failure.rethrowFatal()
+                        Prepared(descriptor.id, null, null, failure)
+                    }
+                }
+            }.awaitAll()
+        }
+        val resourceFailure = resources.firstOrNull { it.failure != null }
+        if (strict) resourceFailure?.let { failed ->
+            resources.forEach { it.assets?.let { assets -> runCatching { assets.close() } } }
+            throw failed.failure!!
+        }
+        resourceFailure?.let { recordFailure(it.id, "resources", it.failure!!) }
+        val table = resources.mapNotNull { outcome ->
+            val assets = outcome.assets ?: return@mapNotNull null
+            outcome.id to (assets to requireNotNull(outcome.resources))
+        }.toMap()
+        generation = generation.copy(unavailable = generation.unavailable + generation.active
+            .filter { it.id !in table }
+            .map { AddonUnavailable(it.id, "resources: unavailable") })
         try {
             var eligible = generation.byId.keys
             for (descriptor in generation.active) {
@@ -280,15 +362,14 @@ class AddonRuntime(
                 var module: Module? = null
                 var stage = "register"
                 try {
-                    val assets = AddonResourceFactory.assets(context, descriptor)
-                    val resources = AddonResourceFactory.resources(context, assets)
+                    val (assets, moduleResources) = table.getValue(descriptor.id)
                     val moduleScope = ManagedScope(scope.coroutineContext, CoroutineExceptionHandler { _, failure ->
                         runtimeFaults += descriptor.id
                         recordFailure(descriptor.id, "background", failure)
                     })
-                    module = Module(descriptor, child, moduleScope, resources)
+                    module = Module(descriptor, child, moduleScope, moduleResources)
                     val app = AddonContext(
-                        context, moduleScope, descriptor.id, assets, resources, nativeDirs[descriptor.id],
+                        context, moduleScope, descriptor.id, assets, moduleResources, nativeDirs[descriptor.id],
                         notificationsFor(descriptor.id), child, generation.apiScope(descriptor.id),
                         { startService(result, descriptor.id, it) },
                         { stopService(descriptor.id, it) },
@@ -325,6 +406,10 @@ class AddonRuntime(
             val successful = resolved.active.filter { it.id in result.modules }
             result.generation = resolved.copy(active = successful,
                 unavailable = generation.unavailable + preparationFailures + resolved.unavailable)
+            // A module that never registered leaves its pre-opened table behind.
+            table.filterKeys { it !in result.modules }.values.forEach { (assets, _) ->
+                runCatching { assets.close() }
+            }
             return result
         } catch (failure: Throwable) {
             failure.rethrowFatal(cancellation = false)
@@ -339,8 +424,10 @@ class AddonRuntime(
     /** Registration is staged per addon; even an empty successful generation is published. */
     fun activate(generationNumber: Long): AddonGeneration {
         try {
-            catalogDb.collectRemoved().forEach(packageStore::remove)
-            val built = runBlocking { buildGeneration(catalogDb.selected(), maxOf(++sequence, generationNumber), strict = false) }
+            val rows = catalogDb.selected()
+            // An uninstall removed the row, so the package and its cache copy go too.
+            packageStore.prune(rows.mapTo(mutableSetOf()) { it.id })
+            val built = runBlocking { buildGeneration(rows, maxOf(++sequence, generationNumber), strict = false) }
             publish(built)
             return built.generation
         } catch (failure: Throwable) {
@@ -523,11 +610,12 @@ class AddonRuntime(
     /**
      * Activates addons in place, keeping every running module untouched.
      *
-     * Only a pure addition of hot-reloadable addons reaches this path: their
-     * registrations are declarative, they own no service or native payload, and
-     * their world contributions are mounted on the worlds that already exist.
-     * The generation number stays the same, so service intents and activity
-     * intents minted by running addons remain valid.
+     * Loading is always in place: a new module starts its own services and
+     * native payload, and its world contributions are mounted on the worlds
+     * that already exist. `hotReload` only decides whether the addon can later
+     * be removed without restarting the process. The generation number stays
+     * the same, so service intents and activity intents minted by running
+     * addons remain valid.
      */
     suspend fun hotAdd(change: AddonEnablementChange, worlds: List<AppWorld>): AddonGeneration = mutation.withLock {
         val live = current
@@ -539,7 +627,7 @@ class AddonRuntime(
         val descriptors = live.generation.active.toMutableList()
         for (id in added) {
             val row = change.target.firstOrNull { it.id == id } ?: error("Unknown addon $id")
-            descriptors += descriptor(row.apkPath, row.sha256)
+            descriptors += descriptor(row.packageRef)
         }
         val previous = live.generation
         val resolved = AddonGenerationResolver().resolve(descriptors, previous.generation)
@@ -551,16 +639,17 @@ class AddonRuntime(
         var train = previousTrain
         val created = mutableListOf<Module>()
         try {
-            for (id in added) {
+            for (id in resolved.active.map { it.id }.filter { it in added }) {
                 val descriptor = resolved.byId.getValue(id)
-                require(descriptor.metadata.services.isEmpty()) { "Addons with services require a restart" }
-                train = withContext(Dispatchers.IO) {
-                    AddonLoaderFactory.extend(
-                        train, descriptor, File(context.codeCacheDir, "addons"),
-                        NativeArtifactResolver(context).prepareApp(descriptor), resolved,
-                    )
+                val nativeDir = withContext(Dispatchers.IO) {
+                    NativeArtifactResolver(context).prepareApp(descriptor)
                 }
-                created += withContext(Dispatchers.IO) { registerModule(live, resolved, descriptor, train, null) }
+                train = withContext(Dispatchers.IO) {
+                    AddonLoaderFactory.extend(context, train, descriptor, nativeDir, resolved)
+                }
+                created += withContext(Dispatchers.IO) {
+                    registerModule(live, resolved, descriptor, train, nativeDir)
+                }
             }
             live.generation = resolved.copy(
                 active = resolved.active.filter { it.id in live.modules },
@@ -568,6 +657,7 @@ class AddonRuntime(
             )
             live.train = train
             installComponentResolver(train, live.generation)
+            withContext(Dispatchers.IO) { AddonArtifacts.prune(context, live.generation.active) }
             for (module in created) {
                 try { applyWorlds(module, worlds) } catch (failure: Throwable) {
                     failure.rethrowFatal(cancellation = false)
@@ -619,9 +709,11 @@ class AddonRuntime(
             resolved.unavailable.joinToString { "${it.addonId}: ${it.reason}" }
         }
         val removing = dropped.map { id -> live.modules[id] ?: error("Addon $id is not running") }
-        require(removing.none { it.registry.folderFactory != null }) {
-            "The folder renderer cannot be replaced in place"
-        }
+        require(removing.all { module ->
+            module.descriptor.metadata.hotReload &&
+                module.descriptor.metadata.services.isEmpty() &&
+                !hasNativePayload(module.descriptor)
+        }) { "These addons require a restart before they can be disabled" }
         val previousTrain = live.train ?: error("Addon runtime is not started")
         var train = previousTrain
         for (module in removing.asReversed()) {
@@ -640,6 +732,7 @@ class AddonRuntime(
         )
         live.train = train
         installComponentResolver(train, live.generation)
+        withContext(Dispatchers.IO) { AddonArtifacts.prune(context, live.generation.active) }
         AddonBindings.publish(live.registry)
         withContext(Dispatchers.IO) { catalogDb.setEnabled(change) }
         live.generation
@@ -718,17 +811,17 @@ class AddonRuntime(
     }
 
     /** Private services receive the exact live snapshot in their non-exported intent. */
-    internal fun loadForServices(number: Long, ids: List<String>, digests: List<String>) {
-        require(ids.size == digests.size) { "Invalid service package snapshot" }
+    internal fun loadForServices(number: Long, ids: List<String>, refs: List<String>) {
+        require(ids.size == refs.size) { "Invalid service package snapshot" }
         val descriptors = ids.mapIndexed { index, id ->
-            descriptor(packageStore.packageFile(id, digests[index]), digests[index]).also {
+            descriptor(refs[index]).also {
                 require(it.id == id) { "Service package owner does not match $id" }
             }
         }
         val generation = AddonGenerationResolver().resolve(descriptors, number)
         require(generation.unavailable.isEmpty()) { "Service generation is unavailable" }
         val nativeDirs = generation.active.associate { it.id to NativeArtifactResolver(context).prepareApp(it) }
-        val train = AddonLoaderFactory.create(context, generation, File(context.codeCacheDir, "addons"), nativeDirs)
+        val train = AddonLoaderFactory.create(context, generation, nativeDirs)
         current = RuntimeGeneration(generation, AddonRegistry(context), train, linkedMapOf())
     }
 
@@ -836,8 +929,9 @@ class AddonRuntime(
 }
 
 /**
- * Extracts a addon's `assets/lib/<abi>/` payload once per version. The addon
- * gets the directory and reaches every library under it directly.
+ * Extracts a addon's `assets/lib/<abi>/` or `lib/<abi>/` payload once per
+ * version. The addon gets the directory and reaches every library under it
+ * directly.
  */
 class NativeArtifactResolver(private val context: Context) {
     fun processAbi(): String {
@@ -846,15 +940,27 @@ class NativeArtifactResolver(private val context: Context) {
     }
 
     fun prepareApp(descriptor: AddonDescriptor): File? {
+        // Most addons ship no native payload; the descriptor already listed the
+        // archive, so an APK without a candidate entry is never opened again.
+        if (descriptor.nativeEntries.none { it.startsWith("assets/lib/") || it.startsWith("lib/") }) return null
         val abi = processAbi()
-        val prefix = "assets/lib/$abi/"
-        val root = File(context.filesDir, "addons/native/${descriptor.id}/${descriptor.sha256}/$abi")
+        val prefixes = listOf("assets/lib/$abi/", "lib/$abi/")
+        // Only an addon with a native payload owns cache: the extracted tree is
+        // reused until the package behind it changes.
+        val root = File(AddonArtifacts.nativeRoot(context, descriptor.id), abi)
+        val stamp = AddonArtifacts.stampOf(context, descriptor)
+        val meta = AddonArtifacts.readMeta(context, descriptor.id)
+        // The stamp is written only after a complete extraction, so a matching
+        // stamp with this ABI's directory means the tree is already usable.
+        if (meta.optString("native") == stamp && root.isDirectory) return root
+        root.deleteRecursively()
         ZipFile(descriptor.apkPath).use { zip ->
             val entries = zip.entries().asSequence()
-                .filter { it.name.startsWith(prefix) && !it.isDirectory }
+                .filter { entry -> !entry.isDirectory && prefixes.any { entry.name.startsWith(it) } }
                 .toList()
             if (entries.isEmpty()) return null
             for (entry in entries) {
+                val prefix = prefixes.first { entry.name.startsWith(it) }
                 val relative = entry.name.removePrefix(prefix)
                 val target = File(root, relative)
                 if (!target.canonicalPath.startsWith(root.canonicalPath + File.separator)) {
@@ -872,6 +978,8 @@ class NativeArtifactResolver(private val context: Context) {
                 if (executable) require(target.setExecutable(true, true))
             }
         }
+        meta.put("native", stamp)
+        AddonArtifacts.writeMeta(context, descriptor.id, meta)
         return root
     }
 }

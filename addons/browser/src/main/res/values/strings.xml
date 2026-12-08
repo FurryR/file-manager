@@ -2,6 +2,7 @@
 <resources>
     <string name="addon_name">Browser</string>
     <string name="addon_description">Browse web pages and HTTP(S) files with downloads, ad blocking and user scripts.</string>
+    <string name="web_provider_label">Web</string>
     <string name="open_with_browser">Browse web</string>
     <string name="settings_adblock">Ad blocking</string>
     <string name="settings_userscripts">User scripts</string>

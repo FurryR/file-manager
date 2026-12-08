@@ -19,6 +19,8 @@ internal object XkbData {
 
     /** Extract once; returns the directory to hand to the compositor. */
     fun ensure(context: Context): File {
+        // Older builds kept the extracted tree in persistent storage.
+        File(context.filesDir, "xkb").deleteRecursively()
         val target = WaylandManager.xkbDir(context)
         val marker = File(target, MARKER)
         if (marker.exists()) return target

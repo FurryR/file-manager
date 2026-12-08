@@ -203,7 +203,8 @@
     <string name="picker_name_exists">同名檔案已存在</string>
     <string name="warning">警告</string>
     <string name="addons">附加元件</string>
-    <string name="addons_desc">附加元件可擴充應用程式。支援熱重載的元件會在確認後重新載入，其他變更需要重新啟動。取消將保留目前選用的元件。</string>
+    <string name="addons_desc">安裝及管理擴充功能</string>
+    <string name="addons_intro">啟用內建附加元件，或匯入 APK。</string>
     <string name="addon_import">匯入</string>
     <string name="addon_imported">已匯入 %1$s。</string>
     <string name="addon_import_failed">無法匯入附加元件：%1$s</string>

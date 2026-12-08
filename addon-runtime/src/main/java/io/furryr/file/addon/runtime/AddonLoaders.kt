@@ -10,6 +10,7 @@ import android.content.res.Resources
 import android.os.Bundle
 import dalvik.system.DexClassLoader
 import io.furryr.file.addon.api.AddonApiScope
+import org.json.JSONObject
 import java.io.File
 
 /** One loader train for a generation; contract classes are defined once. */
@@ -26,18 +27,16 @@ internal object AddonLoaderFactory {
     fun create(
         context: Context,
         generation: AddonGeneration,
-        optimizedDir: File,
         nativeDirs: Map<String, File?>,
     ): AddonLoaderTrain {
-        require(optimizedDir.mkdirs() || optimizedDir.isDirectory)
         val contractLoader = context.classLoader
         val loaderOfAddon = HashMap<String, AddonClassLoader>()
         val addonLoaders = LinkedHashMap<String, AddonClassLoader>()
         generation.active.forEach { descriptor ->
             try {
                 val loader = AddonClassLoader(
-                    descriptor.apkPath.absolutePath,
-                    File(optimizedDir, "${descriptor.id}/${descriptor.sha256}").apply { mkdirs() }.absolutePath,
+                    descriptor.dexPath,
+                    null,
                     nativeDirs[descriptor.id],
                     contractLoader,
                     descriptor.id,
@@ -52,7 +51,7 @@ internal object AddonLoaderFactory {
                 throw AddonPreparationException(descriptor.id, failure)
             }
         }
-        prune(optimizedDir, generation.active)
+        AddonArtifacts.prune(context, generation.active)
         return AddonLoaderTrain(generation.generation, contractLoader, addonLoaders)
     }
 
@@ -62,16 +61,16 @@ internal object AddonLoaderFactory {
      * existing loaders keep the owners they were built with.
      */
     fun extend(
+        context: Context,
         train: AddonLoaderTrain,
         descriptor: AddonDescriptor,
-        optimizedDir: File,
         nativeDir: File?,
         generation: AddonGeneration,
     ): AddonLoaderTrain {
         val addonLoaders = LinkedHashMap(train.addonLoaders)
         val loader = AddonClassLoader(
-            descriptor.apkPath.absolutePath,
-            File(optimizedDir, "${descriptor.id}/${descriptor.sha256}").apply { mkdirs() }.absolutePath,
+            descriptor.dexPath,
+            null,
             nativeDir,
             train.contractLoader,
             descriptor.id,
@@ -91,20 +90,93 @@ internal object AddonLoaderFactory {
         val addonLoaders = LinkedHashMap(train.addonLoaders).apply { remove(addonId) }
         return AddonLoaderTrain(train.generation, train.contractLoader, addonLoaders)
     }
+}
 
-    /** Keeps one directory per live addon version and removes everything older. */
-    private fun prune(root: File, active: Collection<AddonDescriptor>) {
-        val versions = active.associate { it.id to it.sha256 }
-        root.listFiles()?.forEach { entry ->
-            val sha256 = versions[entry.name]
-            if (sha256 == null) {
-                entry.deleteRecursively()
-            } else {
-                entry.listFiles()?.forEach { version ->
-                    if (version.name != sha256) version.deleteRecursively()
-                }
-            }
+/**
+ * The addon's one cache home, `cacheDir/addons/<id>/`:
+ *
+ * - `classes*.dex` — extracted from a builtin package, the class loader
+ *   location ART sees;
+ * - `lib/<abi>/` — native payload extracted from the package;
+ * - `.meta.json` — the `dex`/`native` stamps those artifacts came from.
+ *
+ * An addon that needs none of these owns no cache at all: its APK stays in the
+ * host assets (memfd) and the class loader creates no directory. `filesDir`
+ * holds only imported packages.
+ */
+internal object AddonArtifacts {
+    fun root(context: Context, addonId: String): File = File(context.cacheDir, "addons/$addonId")
+
+    fun meta(context: Context, addonId: String): File = File(root(context, addonId), ".meta.json")
+
+    fun nativeRoot(context: Context, addonId: String): File = File(root(context, addonId), "lib")
+
+    /** Missing or unreadable stamps are treated as "nothing extracted yet". */
+    fun readMeta(context: Context, addonId: String): JSONObject =
+        runCatching { JSONObject(meta(context, addonId).readText()) }
+            .getOrDefault(JSONObject())
+
+    fun writeMeta(context: Context, addonId: String, value: JSONObject) {
+        val file = meta(context, addonId)
+        file.parentFile?.mkdirs()
+        val temporary = File.createTempFile(".meta-", ".tmp", file.parentFile)
+        try {
+            temporary.writeText(value.toString())
+            require(temporary.renameTo(file)) { "Cannot publish ${file.name}" }
+        } finally {
+            temporary.delete()
         }
+    }
+
+    /** Package identity of the one imported APK in `filesDir/addons`. */
+    fun fileStamp(apk: File): String = "file=${apk.length()}:${apk.lastModified()}"
+
+    /** Identity of the package a payload was extracted from. */
+    fun stampOf(context: Context, descriptor: AddonDescriptor): String =
+        if (isBuiltinAddonRef(descriptor.packageRef)) "host=${hostStamp(context)}"
+        else fileStamp(descriptor.apkPath)
+
+    /** The host APK identity: a builtin package changes only with the host. */
+    @Volatile
+    private var host: String? = null
+
+    fun hostStamp(context: Context): String = host ?: run {
+        val info = context.packageManager.getPackageInfo(context.packageName, 0)
+        val source = File(context.applicationInfo.sourceDir)
+        "${info.versionCode}:${source.path}:${source.length()}:${source.lastModified()}"
+            .also { host = it }
+    }
+
+    fun prune(context: Context, active: Collection<AddonDescriptor>) {
+        val addons = File(context.cacheDir, "addons")
+        // Older layouts kept one directory per artifact kind; they cannot come
+        // back once cleared, so the sweep runs once per cache generation.
+        val legacy = File(addons, ".legacy")
+        if (!legacy.isFile) {
+            listOf("dex", "native", "verified", "builtin", "staging").forEach {
+                File(addons, it).deleteRecursively()
+            }
+            // Older builds kept digests in the path and under filesDir/codeCacheDir.
+            File(context.filesDir, "addons/native").deleteRecursively()
+            File(context.codeCacheDir, "addons").deleteRecursively()
+            File(context.filesDir, "addons/packages").deleteRecursively()
+            runCatching { legacy.parentFile?.mkdirs(); legacy.writeText("") }
+        }
+        pruneOwners(addons, active.mapTo(mutableSetOf()) { it.id })
+    }
+
+    /** Keeps one directory per live addon and drops every owner that is gone. */
+    private fun pruneOwners(root: File, ids: Set<String>) {
+        // The live set changes only when an addon is installed or removed, so a
+        // manifest lets a normal launch skip walking the directory.
+        val expected = ids.sorted().joinToString("\n")
+        val manifest = File(root, ".versions")
+        if (runCatching { manifest.readText() }.getOrNull() == expected) return
+        root.listFiles()?.forEach { entry ->
+            if (entry.name.startsWith(".")) return@forEach
+            if (entry.name !in ids) entry.deleteRecursively()
+        }
+        runCatching { manifest.writeText(expected) }
     }
 }
 
@@ -119,7 +191,7 @@ internal object AddonLoaderFactory {
  */
 internal class AddonClassLoader(
     dexPath: String,
-    optimizedDirectory: String,
+    optimizedDirectory: String?,
     private val nativeDir: File?,
     parent: ClassLoader,
     private val addonId: String,

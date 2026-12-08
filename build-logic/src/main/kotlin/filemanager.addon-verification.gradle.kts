@@ -1,5 +1,4 @@
 import groovy.json.JsonSlurper
-import java.security.MessageDigest
 import java.util.zip.ZipFile
 
 // Keep apksig on the convention plugin's classpath rather than adding a second
@@ -33,7 +32,7 @@ val verifyAddonPackaging = tasks.register("verifyAddonPackaging") {
         val index = staged.resolve("index.json")
         if (!index.isFile) throw GradleException("Addon index.json was not staged")
         val entries = JsonSlurper().parse(index) as? List<*>
-            ?: throw GradleException("Addon index.json must be an array of package digests")
+            ?: throw GradleException("Addon index.json must be an array of package ids")
         val expected = addonModules.filter { it.path.startsWith(":addons:") }
             .map { module ->
                 val android = module.extensions.getByType<com.android.build.api.dsl.ApplicationExtension>()
@@ -44,17 +43,6 @@ val verifyAddonPackaging = tasks.register("verifyAddonPackaging") {
             val name = "${row["id"]}.apk"
             val apk = staged.resolve(name)
             if (name !in expected || !apk.isFile) throw GradleException("Unknown staged addon $name")
-            val digest = MessageDigest.getInstance("SHA-256")
-            apk.inputStream().use { input ->
-                val buffer = ByteArray(8192)
-                while (true) {
-                    val count = input.read(buffer)
-                    if (count < 0) break
-                    digest.update(buffer, 0, count)
-                }
-            }
-            val actual = digest.digest().joinToString("") { "%02x".format(it) }
-            if (row["sha256"] != actual) throw GradleException("Addon index digest does not match $name")
             name
         }
         if (indexed.size != expected.size || indexed.toSet() != expected) {

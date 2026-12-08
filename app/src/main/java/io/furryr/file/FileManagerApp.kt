@@ -108,6 +108,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.snapshots.SnapshotStateMap
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -2208,28 +2209,37 @@ fun FileManagerApp(
         // still be swiped shut.
         gesturesEnabled = activeRenderer?.consumesEdgeGestures != true || drawerState.isOpen,
         drawerContent = {
-            FileDrawerHost(
-                vfs = world.vfs,
-                darkTheme = darkTheme,
-                onToggleTheme = onToggleTheme,
-                locations = locations,
-                sortMode = drawerSortMode,
-                onToggleSortMode = {
-                    drawerSortMode = !drawerSortMode
-                },
-                onNavigate = { address ->
-                    openAddressTracked(address)
-                    scope.launch { drawerState.close() }
-                },
-                onSettingsClick = {
-                    drawerSortMode = false
-                    // Settings launches its own screens (editor font, scripts
-                    // opened in the editor) and the drawer must not survive
-                    // the trip as an overlay over the returned page.
-                    scope.launch { drawerState.snapTo(DrawerValue.Closed) }
-                    context.startActivity(Intent(context, SettingsActivity::class.java))
-                },
-            )
+            // The sheet is placed before its anchored offset exists, so the
+            // first frame would draw it inside the screen and the next one
+            // snaps it off. Material3 1.4 falls back to a fixed
+            // -MaximumDrawerWidth (360dp) there, which is still short of this
+            // sheet's 80%-of-the-shorter-side width on a tall screen. Keeping
+            // the sheet laid out (so placement measures its real width) while
+            // not drawing it until the anchor exists covers every size.
+            Box(Modifier.alpha(if (drawerState.currentOffset.isNaN()) 0f else 1f)) {
+                FileDrawerHost(
+                    vfs = world.vfs,
+                    darkTheme = darkTheme,
+                    onToggleTheme = onToggleTheme,
+                    locations = locations,
+                    sortMode = drawerSortMode,
+                    onToggleSortMode = {
+                        drawerSortMode = !drawerSortMode
+                    },
+                    onNavigate = { address ->
+                        openAddressTracked(address)
+                        scope.launch { drawerState.close() }
+                    },
+                    onSettingsClick = {
+                        drawerSortMode = false
+                        // Settings launches its own screens (editor font, scripts
+                        // opened in the editor) and the drawer must not survive
+                        // the trip as an overlay over the returned page.
+                        scope.launch { drawerState.snapTo(DrawerValue.Closed) }
+                        context.startActivity(Intent(context, SettingsActivity::class.java))
+                    },
+                )
+            }
         }
     ) {
         Box(Modifier.fillMaxSize()) {

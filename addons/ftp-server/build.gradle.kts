@@ -33,7 +33,7 @@ android {
 dependencies {
     compileOnly(project(":addon-api"))
     implementation(project(":addons:ftp-api"))
-    compileOnly(platform("androidx.compose:compose-bom:2024.10.00"))
+    compileOnly(platform("androidx.compose:compose-bom:2025.10.00"))
     compileOnly("androidx.activity:activity-compose:1.9.3")
     compileOnly("androidx.compose.foundation:foundation")
     compileOnly("androidx.compose.material3:material3")

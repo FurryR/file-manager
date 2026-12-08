@@ -2,6 +2,7 @@
 <resources>
     <string name="addon_name">Local</string>
     <string name="addon_description">Access local device files and storage through the filesystem backend.</string>
+    <string name="local_provider_label">Local storage</string>
     <string name="drawer_group_local">Local</string>
     <string name="nav_home">Internal storage</string>
     <string name="nav_root">Root /</string>

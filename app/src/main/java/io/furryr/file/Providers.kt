@@ -212,9 +212,9 @@ object AddonHost {
         }
 
     /**
-     * Extends the live generation with addons that own no runtime resources.
-     * Nothing already running is stopped, so the shell does not need to be
-     * quiescent and no world is rebuilt.
+     * Extends the live generation. Loading never needs a restart: a new module
+     * starts its own services and native payload. Only removal is limited to
+     * addons that declare `hotReload`.
      */
     private suspend fun activateInPlace(change: AddonEnablementChange): AddonGeneration {
         guardInPlace()

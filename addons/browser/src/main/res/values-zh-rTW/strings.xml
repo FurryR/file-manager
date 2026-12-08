@@ -2,6 +2,7 @@
 <resources>
     <string name="addon_name">瀏覽器</string>
     <string name="addon_description">瀏覽網頁和 HTTP(S) 檔案，支援下載、廣告封鎖和使用者腳本。</string>
+    <string name="web_provider_label">網頁</string>
     <string name="open_with_browser">瀏覽網頁</string>
     <string name="settings_adblock">廣告阻擋</string>
     <string name="settings_userscripts">使用者腳本</string>

@@ -36,7 +36,7 @@ dependencies {
     implementation(project(":addons:remote-api"))
     compileOnly("commons-net:commons-net:3.13.0")
     compileOnly("com.github.mwiede:jsch:2.28.5")
-    compileOnly(platform("androidx.compose:compose-bom:2024.10.00"))
+    compileOnly(platform("androidx.compose:compose-bom:2025.10.00"))
     compileOnly("androidx.activity:activity-compose:1.9.3")
     compileOnly("androidx.compose.foundation:foundation")
     compileOnly("androidx.compose.material3:material3")

@@ -23,7 +23,7 @@ android {
 // registration, execution and location contracts.
 dependencies {
     api(project(":core"))
-    api(platform("androidx.compose:compose-bom:2024.10.00"))
+    api(platform("androidx.compose:compose-bom:2025.10.00"))
     api("androidx.activity:activity-compose:1.9.3")
     api("androidx.compose.animation:animation")
     api("androidx.compose.foundation:foundation")

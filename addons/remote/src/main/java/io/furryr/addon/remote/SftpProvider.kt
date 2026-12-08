@@ -46,7 +46,7 @@ class SftpProvider(
     private val cacheDir: File,
 ) : FileProvider, LocationSupport, io.furryr.file.addon.api.location.LocationEditing {
     override val schemes: Set<String> get() = setOf(ProviderSchemes.SFTP)
-    override val label: String get() = "SFTP Location"
+    override val label: String get() = RemoteStrings.text("provider_sftp")
     override val writable: Boolean get() = true
     override val features: Set<ProviderFeature> get() = setOf(
         ProviderFeature.LIST, ProviderFeature.STAT,

@@ -10,6 +10,7 @@ private val PLUGIN_ID = Regex("[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+")
 private const val FORMAT_VERSION = 1
 private const val SDK_VERSION = 1
 private const val META_PREFIX = "io.furryr.file.addon."
+private val NATIVE_PREFIXES = listOf("assets/lib/", "lib/")
 
 data class AddonDependency(val id: String, val optional: Boolean)
 
@@ -43,8 +44,28 @@ data class AddonDescriptor(
     val label: String?,
     val manifest: AndroidManifest,
     val metadata: AddonManifestMetadata,
-    val sha256: String,
     val apkPath: File,
+    /**
+     * Where the package comes from, persisted in the catalog. Either
+     * `builtin:<id>` (host asset, never written to storage) or an absolute path
+     * to the one imported APK under `filesDir/addons`. [apkPath] is the
+     * process-local path of that package.
+     */
+    val packageRef: String = apkPath.absolutePath,
+    /**
+     * What `DexClassLoader` opens. A builtin package is an anonymous descriptor,
+     * so its `classes*.dex` entries are extracted into
+     * `cacheDir/addons/<id>/` and listed here with `:`; an imported package
+     * is its own APK. The dex location is therefore a real path on every
+     * launch, which is what an oat file has to match.
+     */
+    val dexPath: String = apkPath.absolutePath,
+    /**
+     * Names of the `assets/lib/` and `lib/` entries, captured while the
+     * manifest's ZIP was open. Scanning them again would reopen the APK for
+     * every addon on every launch, and most addons ship no native payload.
+     */
+    val nativeEntries: List<String> = emptyList(),
 ) {
     /**
      * Declared launch mode of one of this addon's activities. The host picks the
@@ -79,8 +100,36 @@ private fun ManifestComponent.launchModeName(): String = when (launchMode) {
  * so nothing is declared twice and an APK without our meta-data is not a addon.
  */
 object AddonDescriptorParser {
-    fun parse(apk: File, sha256: String = ""): AddonDescriptor {
-        val digest = AddonSignatureVerifier.verify(apk, sha256)
+    /**
+     * Parses and verifies the package behind [ref].
+     *
+     * An installed package is verified once and its size/mtime cached in a
+     * marker. A builtin package lives inside the signed host APK, so the host
+     * signature already covers it and no per-addon pass is needed.
+     */
+    fun parse(context: android.content.Context, ref: String): AddonDescriptor {
+        val resolved = AddonPackages.resolve(context, ref)
+        val packageFile = resolved.apk
+        if (!isBuiltinAddonRef(ref)) {
+            // No marker file: the accepted size/mtime live in the catalog row,
+            // so a verification pass costs no cache and survives a cache clear.
+            val catalog = AddonCatalogDatabase.shared(context)
+            val id = packageFile.nameWithoutExtension
+            if (!catalog.isVerified(id, packageFile)) {
+                AddonSignatureVerifier.verify(packageFile)
+                catalog.markVerified(id, packageFile)
+            }
+        }
+        return read(packageFile, ref, resolved.dexPath)
+    }
+
+    /** Parses [apk] after a full signature pass with no marker caching. */
+    fun parse(apk: File): AddonDescriptor {
+        AddonSignatureVerifier.verify(apk)
+        return read(apk, apk.absolutePath, apk.absolutePath)
+    }
+
+    private fun read(apk: File, ref: String, dexPath: String): AddonDescriptor {
         ZipFile(apk).use { zip ->
             val entry = zip.getEntry("AndroidManifest.xml")
                 ?: throw AddonDescriptorException("Missing AndroidManifest.xml")
@@ -113,8 +162,12 @@ object AddonDescriptorParser {
                 label = manifest.label ?: manifest.application?.androidAttribute("label")?.text,
                 manifest = manifest,
                 metadata = parseMetadata(manifest),
-                sha256 = digest,
                 apkPath = apk,
+                packageRef = ref,
+                dexPath = dexPath,
+                nativeEntries = zip.entries().asSequence()
+                    .filter { !it.isDirectory && NATIVE_PREFIXES.any(it.name::startsWith) }
+                    .mapTo(mutableListOf()) { it.name },
             )
         }
     }

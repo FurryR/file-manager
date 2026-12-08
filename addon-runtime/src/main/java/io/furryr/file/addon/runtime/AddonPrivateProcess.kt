@@ -39,7 +39,7 @@ internal object PrivateAddonProcess {
         created.loadForServices(
             generation,
             requireNotNull(intent.getStringArrayListExtra(PRIVATE_PACKAGE_IDS)) { "Missing service packages" },
-            requireNotNull(intent.getStringArrayListExtra(PRIVATE_PACKAGE_DIGESTS)) { "Missing service digests" },
+            requireNotNull(intent.getStringArrayListExtra(PRIVATE_PACKAGE_REFS)) { "Missing service packages" },
         )
         runtime = created
         return created
@@ -47,18 +47,18 @@ internal object PrivateAddonProcess {
 }
 
 private const val PRIVATE_PACKAGE_IDS = "io.furryr.file.addon.packages"
-private const val PRIVATE_PACKAGE_DIGESTS = "io.furryr.file.addon.digests"
+private const val PRIVATE_PACKAGE_REFS = "io.furryr.file.addon.refs"
 
 internal fun Intent.withAddonSnapshot(generation: AddonGeneration, privateProcess: Boolean): Intent {
     if (privateProcess) {
         val ids = ArrayList<String>(generation.active.size)
-        val digests = ArrayList<String>(generation.active.size)
+        val refs = ArrayList<String>(generation.active.size)
         for (descriptor in generation.active) {
             ids.add(descriptor.id)
-            digests.add(descriptor.sha256)
+            refs.add(descriptor.packageRef)
         }
         putStringArrayListExtra(PRIVATE_PACKAGE_IDS, ids)
-        putStringArrayListExtra(PRIVATE_PACKAGE_DIGESTS, digests)
+        putStringArrayListExtra(PRIVATE_PACKAGE_REFS, refs)
     }
     return this
 }

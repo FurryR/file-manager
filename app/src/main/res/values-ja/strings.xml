@@ -203,7 +203,8 @@
     <string name="picker_name_exists">同じ名前のファイルが既に存在します</string>
     <string name="warning">警告</string>
     <string name="addons">アドオン</string>
-    <string name="addons_desc">アドオンはアプリの機能を拡張します。対応アドオンは確認後に再読み込みされ、それ以外の変更には再起動が必要です。キャンセルすると現在のアドオン選択が維持されます。</string>
+    <string name="addons_desc">追加機能のインストールと管理</string>
+    <string name="addons_intro">組み込みアドオンを有効化、または APK をインポート。</string>
     <string name="addon_import">インポート</string>
     <string name="addon_imported">%1$s をインポートしました。</string>
     <string name="addon_import_failed">アドオンをインポートできません: %1$s</string>

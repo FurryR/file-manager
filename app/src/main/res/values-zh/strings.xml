@@ -203,7 +203,8 @@
     <string name="picker_name_exists">同名文件已存在</string>
     <string name="warning">警告</string>
     <string name="addons">附加组件</string>
-    <string name="addons_desc">附加组件可扩展应用。支持热重载的组件会在确认后重新加载，其他更改需要重启。取消将保留当前选用的组件。</string>
+    <string name="addons_desc">安装和管理扩展功能</string>
+    <string name="addons_intro">启用内置附加组件，或导入 APK。</string>
     <string name="addon_import">导入</string>
     <string name="addon_imported">已导入 %1$s。</string>
     <string name="addon_import_failed">无法导入附加组件：%1$s</string>

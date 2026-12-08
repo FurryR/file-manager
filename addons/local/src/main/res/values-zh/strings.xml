@@ -2,6 +2,7 @@
 <resources>
     <string name="addon_name">本地</string>
     <string name="addon_description">通过文件系统后端访问设备本地文件和存储空间。</string>
+    <string name="local_provider_label">本地存储</string>
     <string name="drawer_group_local">本地</string>
     <string name="nav_home">内部存储</string>
     <string name="nav_root">根目录 /</string>

@@ -26,6 +26,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import io.furryr.file.ui.icons.Icons
+import io.furryr.file.ui.theme.FileManagerTheme
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -38,7 +39,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -102,8 +102,12 @@ class CrashActivity : ComponentActivity() {
         if (report != null) CrashReporter.markShown(this, report)
 
         setContent {
-            // Recovery must not depend on the settings formats being migrated.
-            MaterialTheme(colorScheme = darkColorScheme()) {
+            // Recovery must not depend on the migrated stores, but the user's
+            // saved palette and dark switch are plain preferences.
+            FileManagerTheme(
+                darkTheme = getSharedPreferences("settings", MODE_PRIVATE)
+                    .getBoolean("dark_theme", true),
+            ) {
                 Surface(modifier = Modifier.fillMaxSize()) {
                     CrashScreen(
                         reportText = reportText,

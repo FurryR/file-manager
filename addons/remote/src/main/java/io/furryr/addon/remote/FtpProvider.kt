@@ -46,7 +46,7 @@ class FtpProvider(
     private val cacheDir: File,
 ) : FileProvider, LocationSupport, io.furryr.file.addon.api.location.LocationEditing {
     override val schemes: Set<String> get() = setOf(ProviderSchemes.FTP)
-    override val label: String get() = "FTP Location"
+    override val label: String get() = RemoteStrings.text("provider_ftp")
     override val writable: Boolean get() = true
     override val features: Set<ProviderFeature> get() = setOf(
         ProviderFeature.LIST, ProviderFeature.STAT,

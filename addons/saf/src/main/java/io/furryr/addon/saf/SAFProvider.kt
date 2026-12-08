@@ -65,7 +65,7 @@ class SAFProvider(
     )
 
     override val schemes: Set<String> get() = setOf("saf")
-    override val label: String get() = "SAF Location"
+    override val label: String get() = text("saf_provider_label")
     override val locationIcon: PageIcon = PageIcon.Vector(FolderIcons.Folder)
     override val writable: Boolean get() = true
     override val features: Set<ProviderFeature> get() = setOf(

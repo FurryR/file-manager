@@ -294,7 +294,7 @@ class LocalAddonProvider(
     private fun exec(path: String): DaemonExec = daemon.exec(isAppPrivate(path))
 
     override val schemes: Set<String> get() = setOf("file")
-    override val label: String get() = "Local Storage"
+    override val label: String get() = text("local_provider_label")
     override val features: Set<ProviderFeature> get() = setOf(
         ProviderFeature.LIST, ProviderFeature.STAT, ProviderFeature.CREATE_FILE,
         ProviderFeature.CREATE_DIR, ProviderFeature.DELETE, ProviderFeature.RENAME,

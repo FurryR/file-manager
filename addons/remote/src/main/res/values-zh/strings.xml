@@ -2,6 +2,10 @@
 <resources>
     <string name="addon_name">远程文件服务器</string>
     <string name="addon_description">访问 FTP、SFTP、SSH 和 AList 服务器，支持 SSH 密钥和主机验证。</string>
+    <string name="provider_ftp">FTP 位置</string>
+    <string name="provider_sftp">SFTP 位置</string>
+    <string name="provider_ssh">SSH 位置</string>
+    <string name="provider_alist">AList</string>
     <string name="drawer_group_network">网络</string>
     <string name="settings_remote">远程</string>
     <string name="ssh_keys">身份</string>

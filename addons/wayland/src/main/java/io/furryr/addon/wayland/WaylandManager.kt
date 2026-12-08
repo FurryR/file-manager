@@ -67,8 +67,8 @@ object WaylandManager {
     fun socketDir(context: Context): File =
         File(runtimeRoot(context), "wayland-runtime").apply { mkdirs() }
 
-    /** Extracted xkeyboard-config tree handed to libxkbcommon. */
-    fun xkbDir(context: Context): File = File(context.filesDir, "xkb")
+    /** Extracted xkeyboard-config tree handed to libxkbcommon; re-extracted after a cache clear. */
+    fun xkbDir(context: Context): File = File(context.cacheDir, "xkb")
 
     /**
      * UI scale factor implied by the system display density (mdpi = 1, so a

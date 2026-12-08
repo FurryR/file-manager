@@ -68,7 +68,7 @@ class TerminalAddon : Addon {
                 { app.text("terminal_settings_font_desc") },
                 prefs.getString("terminal_font", ""),
                 mimeTypes = listOf("font/ttf", "font/otf", "font/collection"),
-                fileStorage = ConfigFileStorage("fonts") { android.graphics.Typeface.createFromFile(it) },
+                fileStorage = ConfigFileStorage("fonts/terminal") { android.graphics.Typeface.createFromFile(it) },
                 priority = 300,
             ),
         )

@@ -186,8 +186,11 @@ def recompress(source: Path, target: Path, store_arsc: bool) -> None:
             data = src.read(info.filename)
             # targetSdk 30+ requires an uncompressed resources.arsc for mmap;
             # below that it is just the largest stored entry. Brotli assets
-            # (`*.br`) are already compressed, so store them as-is.
-            if (store_arsc and info.filename == "resources.arsc") or info.filename.endswith(".br"):
+            # (`*.br`) are already compressed, so store them as-is. Builtin
+            # addon APKs are read in place, so they must stay stored too.
+            if (info.filename == "resources.arsc" and store_arsc) \
+                    or info.filename.endswith(".br") \
+                    or (info.filename.startswith("assets/addons/") and info.filename.endswith(".apk")):
                 info.compress_type = zipfile.ZIP_STORED
             else:
                 info.compress_type = zipfile.ZIP_DEFLATED

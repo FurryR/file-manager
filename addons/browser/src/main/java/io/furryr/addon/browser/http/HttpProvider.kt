@@ -48,10 +48,11 @@ import kotlinx.coroutines.withContext
 internal class HttpProvider(
     private val webSchemes: Set<String>,
     private val store: LocationStore,
+    private val text: (String) -> String,
 ) : FileProvider, LocationSupport, io.furryr.file.addon.api.location.LocationEditing {
     override val schemes: Set<String> get() = webSchemes
 
-    override val label: String get() = "Web"
+    override val label: String get() = text("web_provider_label")
 
     override val writable: Boolean get() = false
 

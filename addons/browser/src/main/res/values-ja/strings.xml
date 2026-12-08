@@ -2,6 +2,7 @@
 <resources>
     <string name="addon_name">ブラウザー</string>
     <string name="addon_description">ウェブページや HTTP(S) のファイルを開けます。ダウンロード、広告ブロック、ユーザースクリプトに対応しています。</string>
+    <string name="web_provider_label">ウェブ</string>
     <string name="open_with_browser">ウェブを閲覧</string>
     <string name="settings_adblock">広告ブロック</string>
     <string name="settings_userscripts">ユーザースクリプト</string>

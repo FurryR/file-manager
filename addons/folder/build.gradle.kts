@@ -33,7 +33,7 @@ dependencies {
     compileOnly(project(":addon-api"))
     compileOnly(project(":core"))
     compileOnly(project(":addons:remote-api"))
-    compileOnly(platform("androidx.compose:compose-bom:2024.10.00"))
+    compileOnly(platform("androidx.compose:compose-bom:2025.10.00"))
     compileOnly("androidx.compose.foundation:foundation")
     compileOnly("androidx.compose.material3:material3")
     compileOnly("androidx.compose.ui:ui")

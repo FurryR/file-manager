@@ -41,7 +41,7 @@ internal class SshProvider(
     private val store: LocationStore,
 ) : FileProvider, ExecProvider, MetadataProvider, LocationSupport, io.furryr.file.addon.api.location.LocationEditing {
     override val schemes: Set<String> get() = setOf(RemoteSchemes.SSH)
-    override val label: String get() = "SSH commands"
+    override val label: String get() = RemoteStrings.text("provider_ssh")
     override val features = setOf(
         ProviderFeature.LIST, ProviderFeature.STAT, ProviderFeature.OPEN,
         ProviderFeature.CREATE_FILE, ProviderFeature.CREATE_DIR,

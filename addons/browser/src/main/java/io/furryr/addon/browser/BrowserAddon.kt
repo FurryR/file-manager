@@ -41,7 +41,7 @@ class BrowserAddon : Addon {
         val store = app.require(LocationStore::class.java)
         app.drawerSection("network", { app.text("drawer_group_network") }, order = 20)
         app.world { files ->
-            val provider = HttpProvider(ProviderSchemes.web, store)
+            val provider = HttpProvider(ProviderSchemes.web, store) { key -> app.text(key) }
             for (scheme in provider.schemes) files.vfs.register(scheme, provider)
         }
         WebTransferService.app = app

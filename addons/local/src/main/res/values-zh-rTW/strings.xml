@@ -2,6 +2,7 @@
 <resources>
     <string name="addon_name">本機</string>
     <string name="addon_description">透過檔案系統後端存取裝置本機檔案和儲存空間。</string>
+    <string name="local_provider_label">本機儲存空間</string>
     <string name="drawer_group_local">本機</string>
     <string name="nav_home">內部儲存空間</string>
     <string name="nav_root">根目錄 /</string>

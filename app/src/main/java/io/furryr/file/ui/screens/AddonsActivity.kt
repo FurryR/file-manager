@@ -74,7 +74,6 @@ import io.furryr.file.ui.theme.FileManagerTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
 
 /** Manages addon packages and confirms generation changes before applying them. */
 class AddonsActivity : ComponentActivity() {
@@ -167,8 +166,14 @@ private fun AddonsPage(onBack: () -> Unit) {
             }
         }.onFailure { failure ->
             if (!forceRestart && failure is AddonHostReloadRefused) {
-                pendingRefusal = failure.message ?: context.getString(R.string.addon_reload_busy)
-                pendingChange = change
+                if (change.hotAddIds.isNotEmpty() || change.hotRemoveIds.isNotEmpty()) {
+                    // In-place changes only need the user to retry after the
+                    // transient refusal; never turn this into a restart.
+                    report(R.string.addon_update_failed, failure)
+                } else {
+                    pendingRefusal = failure.message ?: context.getString(R.string.addon_reload_busy)
+                    pendingChange = change
+                }
             } else {
                 report(R.string.addon_update_failed, failure)
             }
@@ -181,7 +186,10 @@ private fun AddonsPage(onBack: () -> Unit) {
             runCatching(plan)
         }
         result.onSuccess { change ->
-            if (change.restartRequired.isNotEmpty() || change.activeReload ||
+            if (change.hotAddIds.isNotEmpty() || change.hotRemoveIds.isNotEmpty()) {
+                // In-place start/stop touches no other running addon.
+                applyChange(change)
+            } else if (change.restartRequired.isNotEmpty() || change.activeReload ||
                 change.changedIds.size > 1 || change.removedId != null
             ) {
                 pendingChange = change
@@ -226,15 +234,9 @@ private fun AddonsPage(onBack: () -> Unit) {
             try {
                 val descriptor = withContext(Dispatchers.IO) {
                     runCatching {
-                        val copy = File(context.cacheDir, "addon-import.apk")
-                        try {
-                            context.contentResolver.openInputStream(uri)?.use { input ->
-                                copy.outputStream().use(input::copyTo)
-                            } ?: error("Cannot read addon")
-                            val imported = target.importApk(copy)
-                            imported
-                        } finally {
-                            copy.delete()
+                        target.importApk {
+                            context.contentResolver.openInputStream(uri)
+                                ?: error("Cannot read addon")
                         }
                     }
                 }
@@ -259,14 +261,14 @@ private fun AddonsPage(onBack: () -> Unit) {
                     }
                 },
                 actions = {
-                    TextButton(
+                    IconButton(
                         enabled = runtime != null && !changing && pendingChange == null && !restartRequested,
                         onClick = {
                             runCatching { importLauncher.launch(arrayOf("*/*")) }
                                 .onFailure { report(R.string.addon_import_failed, it) }
                         },
                     ) {
-                        Text(stringResource(R.string.addon_import))
+                        Icon(Icons.Filled.Add, contentDescription = stringResource(R.string.addon_import))
                     }
                 },
             )
@@ -280,7 +282,7 @@ private fun AddonsPage(onBack: () -> Unit) {
                     .verticalScroll(rememberScrollState()),
             ) {
                 Text(
-                    text = stringResource(R.string.addons_desc),
+                    text = stringResource(R.string.addons_intro),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
@@ -493,15 +495,17 @@ private fun AddonsPage(onBack: () -> Unit) {
     }
 }
 
-private data class AddonInfoKey(val id: String, val apkPath: File, val sha256: String)
+private data class AddonInfoKey(val id: String, val packageRef: String)
 
-private fun AddonRow.infoKey() = AddonInfoKey(id, apkPath, sha256)
+private fun AddonRow.infoKey() = AddonInfoKey(id, packageRef)
 
 private data class AddonInfo(
     val label: String,
     val description: String? = null,
     val icon: ImageBitmap? = null,
     val versionName: String? = null,
+    /** Parsed package version; the catalog row only knows imported builds. */
+    val versionCode: Long? = null,
     val author: String? = null,
     val maintenance: String? = null,
     val license: String? = null,
@@ -509,7 +513,7 @@ private data class AddonInfo(
 
 /** Only the addon's asset table may resolve its resource IDs, including its icon. */
 private fun loadAddonInfo(context: Context, row: AddonRow): AddonInfo = runCatching {
-    val descriptor = AddonDescriptorParser.parse(row.apkPath, row.sha256)
+    val descriptor = AddonDescriptorParser.parse(context, row.packageRef)
     AddonResourceFactory.assets(context, descriptor).use { assets ->
         val resources = AddonResourceFactory.resources(context, assets)
         val manifest = descriptor.manifest
@@ -541,6 +545,7 @@ private fun loadAddonInfo(context: Context, row: AddonRow): AddonInfo = runCatch
             description = manifestText(manifest.application?.androidAttribute("description")),
             icon = icon,
             versionName = manifestText(manifest.root.androidAttribute("versionName")),
+            versionCode = descriptor.versionCode,
             author = metadata("author"),
             maintenance = metadata("maintenance"),
             license = metadata("license"),
@@ -627,7 +632,7 @@ private fun AddonDetailsDialog(
                     AddonDetailField(stringResource(R.string.addon_description), info.description ?: notProvided)
                     AddonDetailField(
                         stringResource(R.string.addon_detail_version),
-                        "${info.versionName ?: notProvided} (${row.versionCode})",
+                        "${info.versionName ?: notProvided} (${info.versionCode ?: row.versionCode})",
                     )
                     AddonDetailField(stringResource(R.string.addon_author), info.author ?: notProvided)
                     Column {

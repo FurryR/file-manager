@@ -123,6 +123,12 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+            // Every addon owns the keep rules for the host classes it
+            // resolves at runtime; R8 only processes the host APK, so merge
+            // them here.
+            rootProject.fileTree("addons") { include("*/proguard-rules.pro") }
+                .files.sortedBy { it.path }
+                .forEach { proguardFile(it) }
         }
     }
 

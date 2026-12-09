@@ -19,11 +19,6 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
-    buildTypes {
-        release {
-            isMinifyEnabled = false
-        }
-    }
     lint { disable += "ExpiredTargetSdkVersion" }
 }
 
@@ -48,5 +43,5 @@ tasks.named("preBuild").configure { dependsOn(stagePulseNative) }
 dependencies {
     compileOnly(project(":addon-api"))
     implementation(project(":addons:pulse-api"))
-    compileOnly(project(":uds"))
+    implementation(project(":uds"))
 }

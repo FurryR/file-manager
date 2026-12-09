@@ -3,4 +3,4 @@
 # this module's own release build does not shrink.
 
 # JNI entry points addressed by name.
--keep class io.furryr.file.wayland.NativeCompositor { *; }
+-keep class io.furryr.addon.wayland.NativeCompositor { *; }

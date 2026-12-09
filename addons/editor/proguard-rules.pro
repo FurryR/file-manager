@@ -30,6 +30,10 @@
 # falls back to Unsafe allocation. Keep it from being abstractified too.
 -keep class io.github.rosemoe.sora.langs.textmate.registry.reader.LanguageDefinitionReader$LanguageDefinitionList { *; }
 
+# sora-editor calls androidx.collection's synthetic MutableIntList constructor
+# directly; the host's rule does not travel with this addon's own APK.
+-keep class androidx.collection.** { *; }
+
 # Optional backends of the kept tokenizer libraries.
 -dontwarn org.apache.logging.log4j.**
 -dontwarn org.eclipse.jdt.annotation.**

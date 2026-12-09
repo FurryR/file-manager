@@ -275,6 +275,8 @@ def main() -> None:
     output = Path(sys.argv[2]).resolve()
     if not source.is_file():
         die(f"input APK not found: {source}")
+    # Measured before the rewrite: an in-place run overwrites `source`.
+    source_size = source.stat().st_size
 
     zipalign = build_tool("zipalign")
     apksigner = build_tool("apksigner")
@@ -295,7 +297,7 @@ def main() -> None:
         env = os.environ.copy()
         env.update(key_env)
         subprocess.run(
-            [apksigner, "sign", *key_args, "--out", str(signed), str(aligned)],
+            [apksigner, "sign", "--v1-signing-enabled", "false", *key_args, "--out", str(signed), str(aligned)],
             check=True,
             env=env,
         )
@@ -306,7 +308,6 @@ def main() -> None:
         )
         shutil.move(str(signed), output)
 
-    source_size = source.stat().st_size
     output_size = output.stat().st_size
     saved = (1 - output_size / source_size) * 100
     print(f"postprocessed {output}")

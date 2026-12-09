@@ -12,12 +12,17 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 internal class BrowserSearchProvider(private val context: Context) : SearchProvider {
+    override fun normalize(query: String): String? = BrowseAddress.normalize(query)
+
     override fun resolve(query: String): SearchResult {
         val engine = SearchEngines.current(context)
         return SearchResult(query, engine.searchUrl(query), engine.label)
     }
 
     override suspend fun suggest(query: String): List<SearchResult> {
+        // An address the browser owns is not a search query, so it gets no
+        // engine completions.
+        if (normalize(query) != null) return emptyList()
         if (!SearchSettings.suggestionsEnabled(context)) return emptyList()
         val engine = SearchEngines.current(context)
         val url = engine.suggestionUrl(query) ?: return emptyList()

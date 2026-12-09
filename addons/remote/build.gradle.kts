@@ -21,11 +21,6 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
     buildFeatures { compose = true }
-    buildTypes {
-        release {
-            isMinifyEnabled = false
-        }
-    }
     lint { disable += "ExpiredTargetSdkVersion" }
 }
 
@@ -34,8 +29,8 @@ android {
 dependencies {
     compileOnly(project(":addon-api"))
     implementation(project(":addons:remote-api"))
-    compileOnly("commons-net:commons-net:3.13.0")
-    compileOnly("com.github.mwiede:jsch:2.28.5")
+    implementation("commons-net:commons-net:3.13.0")
+    implementation("com.github.mwiede:jsch:2.28.5")
     compileOnly(platform("androidx.compose:compose-bom:2025.10.00"))
     compileOnly("androidx.activity:activity-compose:1.9.3")
     compileOnly("androidx.compose.foundation:foundation")

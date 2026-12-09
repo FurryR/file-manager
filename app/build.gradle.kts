@@ -165,9 +165,13 @@ android {
         // feature defaults). Nothing in the lite runtime loads it.
         resources.excludes.add("**/*.proto")
         resources.excludes.add("**/*.proto.bin")
-        // jsch and jspecify both ship a multi-release OSGi manifest at this
-        // path; merging refuses duplicate entries and nothing reads them.
-        resources.excludes.add("META-INF/versions/9/OSGI-INF/MANIFEST.MF")
+        // Dependency license texts repeat what assets/licenses.json already
+        // ships, and jspecify's multi-release OSGi manifests are duplicate
+        // entries the merge refuses; nothing reads either at runtime.
+        resources.excludes.add("META-INF/**/LICENSE.txt")
+        resources.excludes.add("META-INF/LICENSE.*")
+        resources.excludes.add("META-INF/versions/**/OSGI-INF/MANIFEST.MF")
+        resources.excludes.add("DebugProbesKt.bin")
     }
 
 
@@ -310,10 +314,36 @@ val postprocessReleaseApk = tasks.register<Exec>("postprocessReleaseApk") {
 // output file (and needs a keystore the build server does not have).
 val skipPostprocess = flag("skipPostprocess")
 
+// Debug packaging keeps aapt2's stored resources.arsc and AGP's level-1
+// deflate; the same rewrite (compressed arsc, level-9/Zopfli entries) is cheap
+// and only re-signs the debug artifact, so a sideloaded debug build carries the
+// same payload compression as a release build.
+val postprocessDebugApk = tasks.register<Exec>("postprocessDebugApk") {
+    group = "build"
+    description = "Recompresses and re-signs the debug APK in place."
+    dependsOn("packageDebug")
+    workingDir = rootProject.projectDir
+    val debugApk = layout.buildDirectory.file("outputs/apk/debug/app-debug.apk")
+    val postprocessScript = rootProject.layout.projectDirectory.file("scripts/postprocess-release.py")
+    val skipDebugPostprocess = flag("skipDebugPostprocess")
+    onlyIf { !skipDebugPostprocess }
+    // The task rewrites its own input, so there is no stable up-to-date state.
+    outputs.upToDateWhen { false }
+    commandLine(
+        "python3",
+        postprocessScript.asFile.absolutePath,
+        debugApk.get().asFile.absolutePath,
+        debugApk.get().asFile.absolutePath,
+    )
+}
+
 // The assemble task is created by AGP after this script is evaluated.
 tasks.configureEach {
     if (name == "assembleRelease" && !skipPostprocess) {
         finalizedBy(postprocessReleaseApk)
+    }
+    if (name == "assembleDebug" && !skipPostprocess) {
+        finalizedBy(postprocessDebugApk)
     }
 }
 
@@ -360,8 +390,6 @@ tasks.named("preBuild").configure { dependsOn(stageAddons) }
 dependencies {
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.0.4")
     implementation(project(":addon-api"))
-    implementation(project(":proto"))
-    implementation(project(":uds"))
     implementation(project(":apk-format"))
     implementation(project(":addon-runtime"))
     implementation(project(":core"))
@@ -370,18 +398,12 @@ dependencies {
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.runtime:runtime")
     implementation("androidx.compose.material3:material3")
-    implementation("androidx.compose.material:material-icons-core")
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.core:core-ktx:1.13.1")
-    implementation("androidx.documentfile:documentfile:1.0.1")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.9.4")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.9.4")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
-    implementation("commons-net:commons-net:3.13.0")
-    implementation("com.github.mwiede:jsch:2.28.5")
     implementation("dev.rikka.shizuku:api:13.1.5")
     implementation("dev.rikka.shizuku:provider:13.1.5")
-    implementation("org.lsposed.hiddenapibypass:hiddenapibypass:6.1")
-    debugImplementation("androidx.compose.ui:ui-tooling")
 }

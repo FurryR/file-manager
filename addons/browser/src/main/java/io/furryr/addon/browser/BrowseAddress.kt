@@ -1,11 +1,11 @@
-package io.furryr.file.ui.util
+package io.furryr.addon.browser
 
 /**
  * Decides whether typed address-bar text is a web address and turns it into a
  * full URL. Bare hosts (`github.com`, `localhost:8080`) get HTTPS; explicit
  * non-web schemes stay with Vfs.
  */
-object BrowseAddress {
+internal object BrowseAddress {
     private val hostPattern = Regex(
         """^(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\.)+[A-Za-z]{2,}(?::\d{1,5})?(?:[/?#].*)?$""",
     )
@@ -25,25 +25,4 @@ object BrowseAddress {
             else -> null
         }
     }
-
-    fun isWebUrl(text: String): Boolean {
-        val lower = text.lowercase()
-        return lower.startsWith("http://") || lower.startsWith("https://")
-    }
-
-    /**
-     * Human name of a web address before the page reports its own title: the
-     * last path segment (`.../CMakeLists.txt` → `CMakeLists.txt`), decoded by
-     * [java.net.URI], or the host when the address names no file (`https://github.com/`).
-     * A page opened from such an address must not be labelled by its domain
-     * while it loads, and a text file never gets a WebView title at all.
-     */
-    fun displayName(address: String): String? = runCatching {
-        val uri = java.net.URI(address)
-        uri.path.orEmpty().trimEnd('/').substringAfterLast('/')
-            .takeIf { it.isNotBlank() }
-            ?: uri.host?.takeIf { it.isNotBlank() }
-    }.getOrNull()
 }
-
-

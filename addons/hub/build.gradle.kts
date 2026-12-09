@@ -19,11 +19,6 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
-    buildTypes {
-        release {
-            isMinifyEnabled = false
-        }
-    }
     lint { disable += "ExpiredTargetSdkVersion" }
 }
 
@@ -34,6 +29,6 @@ dependencies {
     implementation(project(":addons:hub-api"))
     compileOnly(project(":addons:agent-api"))
     compileOnly(project(":core"))
-    compileOnly(project(":proto"))
-    compileOnly(project(":uds"))
+    implementation(project(":proto"))
+    implementation(project(":uds"))
 }

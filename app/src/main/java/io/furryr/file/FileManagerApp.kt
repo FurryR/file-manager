@@ -1635,9 +1635,9 @@ fun FileManagerApp(
                         tabId,
                     )
                     else -> {
-                        val target = BrowseAddress.normalize(input)
-                            ?: AddonHost.runtime.registry.searchProviders()
-                                .firstNotNullOfOrNull { it.resolve(input)?.target }
+                        val providers = AddonHost.runtime.registry.searchProviders()
+                        val target = providers.firstNotNullOfOrNull { it.normalize(input) }
+                            ?: providers.firstNotNullOfOrNull { it.resolve(input)?.target }
                         if (target != null) openAddress(target)
                         else openErrorPage(
                             input,
@@ -2015,8 +2015,12 @@ fun FileManagerApp(
             override suspend fun remote(query: String): List<PathSuggestion> =
                 PathSuggestions.remote(query, AddonHost.runtime.registry.searchProviders())
 
-            override suspend fun listing(query: String): List<PathSuggestion> =
-                PathSuggestions.listing(world.files, query)
+            override suspend fun listing(query: String): List<PathSuggestion> {
+                val providers = AddonHost.runtime.registry.searchProviders()
+                return PathSuggestions.listing(world.files, query) { candidate ->
+                    providers.any { it.normalize(candidate) != null }
+                }
+            }
         }
     }
     fun chooseTitleSuggestion(suggestion: PathSuggestion) {

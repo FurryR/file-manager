@@ -9,6 +9,7 @@ import io.furryr.file.home.HomeEntry
 import io.furryr.file.home.HomeEntryKind
 import java.util.Locale
 
+
 /** Where a path-bar suggestion came from. */
 enum class SuggestionSource { PATH, BOOKMARK, RECENT, SEARCH }
 
@@ -96,15 +97,17 @@ object PathSuggestions {
      * resolved through [FileWorld], so local, SAF, FTP, SFTP, remote,
      * container and archive view paths all suggest their own entries. Rows
      * are directories first, then by name, so completion beats bookmark and
-     * search rows.
+     * search rows. Text a provider owns (`owned`) is its address, not a
+     * folder to list.
      */
     suspend fun listing(
         files: FileWorld,
         query: String,
         includeFiles: Boolean = true,
+        owned: (String) -> Boolean = { false },
     ): List<PathSuggestion> {
         val text = query.trim()
-        if (!isListingAddress(text)) return emptyList()
+        if (!isListingAddress(text) || owned(text)) return emptyList()
         val (parent, prefix) = splitListingAddress(text) ?: return emptyList()
         val parentPath = runCatching { Path.parse(parent) }.getOrNull() ?: return emptyList()
         val folder = files.vfs.folder(parentPath).getOrElse { return emptyList() }
@@ -132,13 +135,11 @@ object PathSuggestions {
     }
 
     /**
-     * Only Vfs-addressed text lists its folder. Web addresses (including a
-     * bare host) stay with the browser and internet suggestions.
+     * Only Vfs-addressed text lists its folder. A provider-owned address
+     * (including a bare host) is excluded by the caller's `owned` check.
      */
-    private fun isListingAddress(text: String): Boolean {
-        if (text.isEmpty() || BrowseAddress.isWebUrl(text)) return false
-        return text.startsWith('/') || text.contains("://")
-    }
+    private fun isListingAddress(text: String): Boolean =
+        text.isNotEmpty() && (text.startsWith('/') || text.contains("://"))
 
     /**
      * Split typed text into the folder to list and the name being completed.
@@ -159,7 +160,9 @@ object PathSuggestions {
 
     suspend fun remote(query: String, providers: List<SearchProvider>): List<PathSuggestion> {
         val text = query.trim()
-        if (text.isEmpty() || isAddress(text)) return emptyList()
+        if (text.isEmpty() || text.startsWith('/') || text.contains("://")) return emptyList()
+        // An address a provider owns is opened, not searched.
+        if (providers.any { it.normalize(text) != null }) return emptyList()
         val results = ArrayList<PathSuggestion>()
         val targets = HashSet<String>()
         for (provider in providers) {
@@ -176,8 +179,5 @@ object PathSuggestions {
         }
         return results
     }
-
-    private fun isAddress(text: String): Boolean =
-        text.startsWith('/') || text.contains("://") || BrowseAddress.normalize(text) != null
 
 }

@@ -106,6 +106,36 @@ extensions.configure<ApplicationExtension> {
             ),
         )
     }
+    // :proto hands its sources to the build as Java resources and the SSH/FTP
+    // runtime pulls a multi-release OSGi manifest from jsch and jspecify; an
+    // addon APK reads neither, and the duplicate manifest breaks the merge.
+    packaging {
+        resources.excludes.add("**/*.proto")
+        resources.excludes.add("**/*.proto.bin")
+        resources.excludes.add("META-INF/versions/**/OSGI-INF/MANIFEST.MF")
+        resources.excludes.add("META-INF/**/LICENSE.txt")
+        resources.excludes.add("META-INF/LICENSE.*")
+        resources.excludes.add("META-INF/androidx/**/*.version")
+        resources.excludes.add("DebugProbesKt.bin")
+        resources.excludes.add("kotlin-tooling-metadata.json")
+    }
+}
+
+// Addons ship minified: their own code shrinks while entry points and the
+// reflective stacks stay. Host classes are compileOnly, so the shared rules
+// also suppress their absence from the addon classpath.
+extensions.configure<com.android.build.gradle.AppExtension> {
+    val addonRules = layout.projectDirectory.file("proguard-rules.pro").asFile
+    buildTypes.named("release") {
+        isMinifyEnabled = true
+        proguardFiles(
+            getDefaultProguardFile("proguard-android-optimize.txt"),
+            rootProject.file("build-logic/addon-minify.pro"),
+        )
+        // The host merge already applies these; the addon needs them too now
+        // that its own classes are shrunk (JNI entry points, reflective models).
+        if (addonRules.isFile) proguardFile(addonRules)
+    }
 }
 
 // The host already ships the Kotlin runtime. Excluding it from the addon's
@@ -147,19 +177,34 @@ extensions.configure<ApplicationAndroidComponentsExtension> {
     onVariants(selector().withBuildType("release")) { variant ->
         val apkDirectory = variant.artifacts.get(SingleArtifact.APK)
         val artifactsLoader = variant.artifacts.getBuiltArtifactsLoader()
-        tasks.register<Sync>("packageAddon") {
+        // The host postprocessor never sees these APKs (they are stored as
+        // assets and read in place), so each addon gets the same Zopfli
+        // recompression, zipalign and re-sign pass on its own package.
+        val outputApk = layout.buildDirectory.file("outputs/addon/addon.apk")
+        val postprocessScript = rootProject.layout.projectDirectory.file("scripts/postprocess-release.py")
+        tasks.register<Exec>("packageAddon") {
+            group = "build"
+            description = "Recompresses (Zopfli when available), aligns and signs the addon APK."
             dependsOn("assembleRelease")
-            from(apkDirectory.map { directory ->
+            val apkFile = apkDirectory.map { directory ->
                 val artifacts = artifactsLoader.load(directory)
                     ?: throw GradleException("Missing release APK metadata for $path")
                 val artifact = artifacts.elements.singleOrNull()
                     ?: throw GradleException("Expected exactly one release addon APK for $path")
                 File(artifact.outputFile)
-            })
-            into(layout.buildDirectory.dir("outputs/addon"))
-            rename { "addon.apk" }
+            }
+            inputs.file(apkFile)
+            inputs.file(postprocessScript)
+            outputs.file(outputApk)
             doFirst {
-                requireVerifiedAddonApk(source.singleFile)
+                val source = apkFile.get()
+                requireVerifiedAddonApk(source)
+                commandLine(
+                    "python3",
+                    postprocessScript.asFile.absolutePath,
+                    source.absolutePath,
+                    outputApk.get().asFile.absolutePath,
+                )
             }
         }
     }

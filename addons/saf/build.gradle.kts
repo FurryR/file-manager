@@ -21,11 +21,6 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
     buildFeatures { compose = true }
-    buildTypes {
-        release {
-            isMinifyEnabled = false
-        }
-    }
     lint { disable += "ExpiredTargetSdkVersion" }
 }
 
@@ -33,7 +28,7 @@ android {
 // location records arrive from the host at world-creation time.
 dependencies {
     compileOnly(project(":addon-api"))
-    compileOnly("androidx.documentfile:documentfile:1.0.1")
+    implementation("androidx.documentfile:documentfile:1.0.1")
     compileOnly(platform("androidx.compose:compose-bom:2025.10.00"))
     compileOnly("androidx.activity:activity-compose:1.9.3")
     compileOnly("androidx.compose.foundation:foundation")

@@ -8,7 +8,6 @@ import androidx.compose.runtime.setValue
 import io.furryr.file.R
 import io.furryr.file.isHomePath
 import io.furryr.file.ui.icons.Icons
-import io.furryr.file.ui.util.BrowseAddress
 import io.furryr.file.ui.util.formatSize
 import io.furryr.file.core.DirectoryStats
 import io.furryr.file.core.Path

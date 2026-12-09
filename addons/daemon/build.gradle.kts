@@ -21,11 +21,6 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
     buildFeatures { compose = true }
-    buildTypes {
-        release {
-            isMinifyEnabled = false
-        }
-    }
     lint { disable += "ExpiredTargetSdkVersion" }
 }
 
@@ -33,10 +28,9 @@ dependencies {
     compileOnly(project(":addon-api"))
     implementation(project(":addons:daemon-api"))
     compileOnly(project(":addons:utility-api"))
-    compileOnly(project(":proto"))
-    compileOnly(project(":uds"))
+    implementation(project(":proto"))
+    implementation(project(":uds"))
     compileOnly(project(":core"))
-    compileOnly("com.google.protobuf:protobuf-javalite:4.28.2")
     compileOnly("dev.rikka.shizuku:api:13.1.5")
     compileOnly("org.lsposed.hiddenapibypass:hiddenapibypass:6.1")
     compileOnly(platform("androidx.compose:compose-bom:2025.10.00"))

@@ -21,11 +21,6 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
     buildFeatures { compose = true }
-    buildTypes {
-        release {
-            isMinifyEnabled = false
-        }
-    }
     androidResources {
         // The frontend already carries Brotli-compressed text assets.
         noCompress += "br"

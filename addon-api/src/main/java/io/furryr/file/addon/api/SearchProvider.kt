@@ -13,6 +13,13 @@ data class SearchResult(
  * nonblank text; without a provider, unresolved input remains a navigation error.
  */
 interface SearchProvider {
+    /**
+     * The provider's canonical address for [query], or null when the text is
+     * not its address. The host tries this before [resolve], so a bare host
+     * becomes a URL without the shell knowing any web syntax.
+     */
+    fun normalize(query: String): String? = null
+
     /** Resolve an explicit submission locally, or return null to let the next provider try. */
     fun resolve(query: String): SearchResult?
 

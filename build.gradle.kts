@@ -59,7 +59,7 @@ val moduleDependencies: Map<String, Set<String>> = mapOf(
     ":addons:terminal" to setOf(":core", ":addon-api", ":addons:container-api"),
     ":addons:agent" to setOf(":core", ":addon-api", ":addons:agent-api", ":addons:daemon-api", ":proto"),
     ":app" to setOf(
-        ":core", ":addon-api", ":apk-format", ":addon-runtime", ":proto", ":uds",
+        ":core", ":addon-api", ":apk-format", ":addon-runtime",
     ),
 )
 val packageOwners: Map<String, Set<String>> = buildMap {

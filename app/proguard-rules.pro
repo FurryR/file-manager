@@ -19,11 +19,6 @@
 -keep class io.furryr.file.core.** { *; }
 -keep class io.furryr.file.apkformat.** { *; }
 
-# protobuf-javalite reaches generated messages through runtime reflection, and
-# addons call the lite runtime directly.
--keep class io.furryr.file.proto.** { *; }
--keep class com.google.protobuf.** { *; }
-
 # JNI entry points and native->Kotlin callbacks addressed by name.
 -keepclasseswithmembernames class * { native <methods>; }
 

@@ -12,6 +12,9 @@ import dalvik.system.DexClassLoader
 import io.furryr.file.addon.api.AddonApiScope
 import org.json.JSONObject
 import java.io.File
+import java.net.URL
+import java.net.URLClassLoader
+import java.util.Enumeration
 
 /** One loader train for a generation; contract classes are defined once. */
 internal class AddonLoaderTrain(
@@ -43,6 +46,7 @@ internal object AddonLoaderFactory {
                     generation.apiPackages,
                     loaderOfAddon,
                     generation.apiScope(descriptor.id),
+                    descriptor.apkPath,
                 )
                 addonLoaders[descriptor.id] = loader
                 loaderOfAddon[descriptor.id] = loader
@@ -77,6 +81,7 @@ internal object AddonLoaderFactory {
             generation.apiPackages,
             addonLoaders,
             generation.apiScope(descriptor.id),
+            descriptor.apkPath,
         )
         addonLoaders[descriptor.id] = loader
         return AddonLoaderTrain(generation.generation, train.contractLoader, addonLoaders)
@@ -188,6 +193,10 @@ internal object AddonArtifacts {
  * [apiOwnerOfPackage] maps an exported API package to its owner. A consumer
  * resolves it through that owner only when its immutable dependency scope
  * permits access, preserving one Class identity without exposing sibling APIs.
+ *
+ * Builtins load classes from extracted dex files, which contain no Java
+ * resources. Resolve those from the original APK so libraries can still use
+ * Class.getResourceAsStream (for example Joni's Unicode tables).
  */
 internal class AddonClassLoader(
     dexPath: String,
@@ -198,7 +207,14 @@ internal class AddonClassLoader(
     private val apiOwnerOfPackage: Map<String, String>,
     private val loaderOfAddon: Map<String, AddonClassLoader>,
     private val apiScope: AddonApiScope,
+    apk: File,
 ) : DexClassLoader(dexPath, optimizedDirectory, null, parent) {
+    private val resources = URLClassLoader(arrayOf(apk.toURI().toURL()), null)
+
+    override fun findResource(name: String): URL? = resources.findResource(name)
+
+    override fun findResources(name: String): Enumeration<URL> = resources.findResources(name)
+
     override fun loadClass(name: String, resolve: Boolean): Class<*> {
         val owner = apiOwnerOfPackage[packageOf(name)]
         if (owner != null && owner != addonId) {

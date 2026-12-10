@@ -32,6 +32,5 @@
 # Stacks that build instances from string names or annotations.
 -keep class com.google.protobuf.** { *; }
 -keep class com.jcraft.jsch.** { *; }
--keep class org.apache.commons.net.** { *; }
--keep class org.yaml.snakeyaml.** { *; }
--keep class org.eclipse.tm4e.** { *; }
+# `DefaultFTPFileEntryParserFactory` instantiates parsers by class name.
+-keep class org.apache.commons.net.ftp.parser.** { *; }

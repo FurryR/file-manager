@@ -4,8 +4,10 @@ import android.content.Context
 import android.content.Intent
 import android.content.res.AssetManager
 import android.content.res.Resources
+import android.database.sqlite.SQLiteDatabase
 import android.net.Uri
 import android.provider.OpenableColumns
+import io.furryr.file.addon.api.AddonDatabase
 import io.furryr.file.addon.api.AppWorld
 import io.furryr.file.addon.api.AddonApis
 import io.furryr.file.addon.api.AddonApiScope
@@ -62,6 +64,9 @@ class AddonContext(
     private val serviceIntentFn: (Class<out AddonService>) -> Intent,
     private val startActivityFn: (Context, Class<*>, (Intent) -> Unit) -> Result<Unit>,
 ) {
+    private val databaseLock = Any()
+    private var databaseHelper: AddonDatabase? = null
+
     fun world(create: (AppWorld) -> Unit) = registry.declare { worlds += create }
 
     fun factory(binding: FactoryBinding) = registry.declare { factoryBindings += binding }
@@ -119,6 +124,26 @@ class AddonContext(
 
     fun backup(backup: Backup) = registry.declare {
         backups += addonId to RegisteredBackup(this@AddonContext, backup)
+    }
+
+    /**
+     * Extra files this addon removes together with its database and declared
+     * config. The host deletes `databases/addons/<id>.db` itself.
+     */
+    fun clearData(block: suspend (AddonContext) -> Unit) =
+        registry.registerDataOwner(addonId, this to block)
+
+    /**
+     * The addon's one database. The first call fixes the schema version; the
+     * file belongs to this addon alone and a data reset removes it.
+     */
+    fun database(
+        version: Int,
+        onCreate: (SQLiteDatabase) -> Unit,
+        onUpgrade: (SQLiteDatabase, Int, Int) -> Unit = { _, _, _ -> },
+    ): SQLiteDatabase = synchronized(databaseLock) {
+        (databaseHelper ?: AddonDatabase(context, addonId, version, onCreate, onUpgrade)
+            .also { databaseHelper = it }).writableDatabase
     }
 
     fun configValue(key: String): String? = registry.configValue(addonId, key)
@@ -198,6 +223,7 @@ class AddonRegistry private constructor(
     private val settingsItems = mutableListOf<SettingsItem>()
     internal val actions = mutableListOf<Pair<String, Action>>()
     internal val backups = mutableListOf<Pair<String, RegisteredBackup>>()
+    internal val dataOwners = LinkedHashMap<String, Pair<AddonContext, suspend (AddonContext) -> Unit>>()
     internal val searchProviders = mutableListOf<io.furryr.file.addon.api.SearchProvider>()
     internal val runtimeWork = mutableListOf<io.furryr.file.addon.api.RuntimeWork>()
     internal val factoryBindings = mutableListOf<FactoryBinding>()
@@ -440,6 +466,36 @@ class AddonRegistry private constructor(
         contributions().flatMap { it.runtimeWork }
 
     fun backups(): List<Pair<String, RegisteredBackup>> = contributions().flatMap { it.backups }
+
+    internal fun registerDataOwner(
+        owner: String,
+        entry: Pair<AddonContext, suspend (AddonContext) -> Unit>,
+    ) = declare {
+        require(entry.first.addonId == owner) { "Foreign data owner $owner" }
+        dataOwners[owner] = entry
+    }
+
+    /** Runs the addon's own file cleanup after the host removed its database. */
+    suspend fun clearData(owner: String) {
+        val entry = contributions().firstNotNullOfOrNull { it.dataOwners[owner] } ?: return
+        entry.second(entry.first)
+    }
+
+    /** Removes the config keys and owned files this addon declared. */
+    suspend fun clearConfig(addonId: String) = configMutex.withLock {
+        val editor = prefs.edit()
+        for (module in contributions()) {
+            for (item in module.settingsItems) {
+                if (item !is ConfigItem || item.app.addonId != addonId) continue
+                if (item.field.type == ConfigType.FILE) {
+                    valueOf(item)?.let { path -> runCatching { File(path).delete() } }
+                }
+                editor.remove(item.field.key)
+            }
+        }
+        editor.commit()
+    }
+
 
     /** Host exports are installed on each new generation root before addon registration. */
     fun <T : Any> export(type: Class<T>, impl: T) = synchronized(lock) {

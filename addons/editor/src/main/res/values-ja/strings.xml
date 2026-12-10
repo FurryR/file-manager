@@ -6,6 +6,11 @@
     <string name="editor_file">ファイル</string>
     <string name="editor_file_type">ファイルの種類</string>
     <string name="editor_language_plain_text">プレーンテキスト</string>
+    <string name="editor_encoding">文字コード</string>
+    <string name="editor_encoding_description">再読み込み、または保存用に設定。</string>
+    <string name="editor_encoding_reopen">再読み込み</string>
+    <string name="editor_encoding_save_as">保存用に設定</string>
+    <string name="editor_encoding_unsaved">未保存の変更あり</string>
     <string name="editor_undo">元に戻す</string>
     <string name="editor_redo">やり直す</string>
     <string name="editor_search">検索と置換</string>
@@ -53,6 +58,10 @@
     <string name="lsp_reset">リセット</string>
     <string name="editor_saving_wait">現在の保存が完了するまでお待ちください。</string>
     <string name="editor_read_only">読み取り専用</string>
+    <string name="editor_binary_file">バイナリ · 読み取り専用</string>
+    <string name="editor_lossy_preview">デコード損失 · 読み取り専用</string>
+    <string name="editor_invalid_encoding">この文字はエンコードできません。</string>
+    <string name="editor_large_plain_text">大きなテキスト · 強調と LSP は無効</string>
     <string name="settings_editor">編集</string>
     <string name="settings_editor_font">フォント</string>
     <string name="settings_editor_font_desc">既定では等幅フォント（TTF/OTF）</string>

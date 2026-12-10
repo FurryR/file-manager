@@ -114,18 +114,33 @@ class AddonRuntime(
     }
 
     /**
+     * Removes one addon's own database, the config it declared and the files it
+     * asks to clean up. Other addons' rows stay untouched.
+     */
+    suspend fun clearData(id: String) = withContext(Dispatchers.IO) {
+        val target = registry
+        val database = File(context.filesDir, "databases/addons/$id.db")
+        for (suffix in listOf("", "-journal", "-wal", "-shm")) File("${database.path}$suffix").delete()
+        target.clearConfig(id)
+        target.clearData(id)
+    }
+
+    /**
      * Registers every builtin package in the catalog. A builtin is never copied
      * out of the host APK: the row only records `builtin:<id>` and the package is
      * materialized per process when it is loaded, so a cleared cache, a missing
      * `cacheDir` or an upgraded host can never leave a builtin addon unusable.
      */
     fun importBuiltins() {
-        val index = context.assets.open("addons/index.json").use {
-            org.json.JSONArray(it.bufferedReader().readText())
-        }
-        val ids = buildList {
-            for (position in 0 until index.length()) add(index.getJSONObject(position).getString("id"))
-        }
+        // The asset names are the index: the packed and legacy suffixes are the
+        // only files that can be a builtin, and sorting keeps catalog insertion
+        // order stable.
+        val ids = context.assets.list("addons").orEmpty()
+            .mapNotNull { name ->
+                if (name.endsWith(".apk.lzma2")) name.removeSuffix(".apk.lzma2") else null
+            }
+            .distinct()
+            .sorted()
         builtinAddonIds.addAll(ids)
         val catalog = catalogDb.selected()
         for (id in ids) {

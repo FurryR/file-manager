@@ -1,12 +1,16 @@
 package io.furryr.file.addon.runtime
 
 import android.content.Context
-import android.system.Os
+import io.furryr.file.addon.runtime.lzma2.LZMA2InputStream
 import java.io.File
-import java.io.FileDescriptor
-import java.io.FileInputStream
 import java.io.FileOutputStream
-import java.lang.reflect.Method
+import java.io.OutputStream
+import java.nio.channels.FileChannel
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.nio.file.StandardOpenOption
+import java.security.MessageDigest
+import java.util.concurrent.Semaphore
 import java.util.zip.ZipFile
 
 /** A ref with this prefix names a package shipped inside the host APK. */
@@ -22,32 +26,42 @@ private val DEX_ENTRY = Regex("classes(\\d*)\\.dex")
  * One addon package resolved for the current process.
  *
  * [apk] is a readable path because `AssetManager` is path based. A builtin
- * package is an anonymous memfd, so its path is `/proc/self/fd/<n>` and only
- * lives while [keepAlive] holds the descriptor open: no `base.apk` is ever
- * written. [dexPath] is what `DexClassLoader` gets: the class files extracted
- * from that package into `cacheDir/addons/<id>/` (builtin) or the imported
- * APK itself. The extraction gives the class loader a real path without putting
+ * package is decompressed into `cacheDir/addons/<id>/package.apk` once and
+ * reused while the compressed asset hash matches; later cold starts open it
+ * directly. [dexPath] is what `DexClassLoader` gets: the class files extracted
+ * from that package into `cacheDir/addons/<id>/` (builtin) or the imported APK
+ * itself. The extraction gives the class loader a real path without putting
  * anything in `filesDir`.
  */
 internal class AddonPackage(
     val ref: String,
     val apk: File,
     val dexPath: String,
-    private val keepAlive: Any?,
 )
 
 /**
  * Resolves a package ref to a process-local package.
  *
- * A builtin ref is read from `assets/addons/<id>.apk` into a descriptor once per
- * process; its `classes*.dex` entries are extracted into
- * `cacheDir/addons/<id>/` only when the host APK changed. An installed ref
- * is the single APK under `filesDir/addons`.
+ * A builtin ref is read from `assets/addons/<id>.apk.lzma2` into
+ * `cacheDir/addons/<id>/package.apk` once; its `classes*.dex` entries are
+ * extracted into the same directory only when the host APK changed. An
+ * installed ref is the single APK under `filesDir/addons`.
  */
 internal object AddonPackages {
     private val packages = java.util.concurrent.ConcurrentHashMap<String, AddonPackage>()
     // One lock per package ref: different packages materialize concurrently.
     private val locks = java.util.concurrent.ConcurrentHashMap<String, Any>()
+
+    private const val LZMA2_DICT_SIZE = 8 shl 20
+    private const val LZMA2_TASK_BUDGET = 24L shl 20
+    private const val HEX = "0123456789abcdef"
+
+    /**
+     * Raw LZMA2 decoding needs an 8 MiB dictionary per active package. The
+     * startup path parses every addon concurrently, so cap the number of
+     * decoders by the free heap instead of letting all of them allocate.
+     */
+    private val decodeGate = Semaphore(decodePermits(), true)
 
     fun resolve(context: Context, ref: String): AddonPackage {
         packages[ref]?.let { return it }
@@ -59,7 +73,7 @@ internal object AddonPackages {
             } else {
                 val apk = File(ref)
                 require(apk.isFile) { "Addon package is missing: $ref" }
-                AddonPackage(ref, apk, apk.absolutePath, null)
+                AddonPackage(ref, apk, apk.absolutePath)
             }
             packages[ref] = created
             return created
@@ -67,48 +81,100 @@ internal object AddonPackages {
     }
 
     fun forget(ref: String) {
-        // A pruned cache home invalidates the extracted dex path. The retired
-        // descriptor's memfd is left to the GC: a live module may still hold it.
+        // A pruned cache home invalidates the extracted dex path and package.
         synchronized(locks.computeIfAbsent(ref) { Any() }) { packages.remove(ref) }
     }
 
     private fun builtin(context: Context, ref: String, id: String): AddonPackage {
-        val asset = "addons/$id.apk"
-        val name = "addon-$id"
-        val fd = runCatching {
-            memfdCreate?.invoke(null, name, 0) as? FileDescriptor
-        }.getOrNull()
-        if (fd != null) {
-            val sink = FileOutputStream(fd)
+        val directory = AddonArtifacts.root(context, id)
+        require(directory.mkdirs() || directory.isDirectory) { "Cannot create addon cache for $id" }
+        val lockFile = File(directory, "package.lock")
+        FileChannel.open(
+            lockFile.toPath(),
+            StandardOpenOption.CREATE,
+            StandardOpenOption.WRITE,
+        ).use { channel ->
+            val lock = channel.lock()
             try {
-                context.assets.open(asset).use { input -> input.copyTo(sink) }
-                sink.flush()
-                val path = descriptorPath("$name (deleted)")
-                    ?: error("Cannot locate the builtin package descriptor for $id")
-                return AddonPackage(ref, path, extractDex(context, id, path), sink)
-            } catch (failure: Throwable) {
-                runCatching { sink.close() }
-                throw failure
+                val asset = "addons/$id.apk.lzma2"
+                val hash = hashAsset(context, asset)
+                val apk = File(directory, "package.apk")
+                val hashFile = File(directory, "package.sha256")
+                val cached = runCatching { hashFile.readText().trim() }.getOrNull()
+                if (apk.isFile && cached == hash) {
+                    return AddonPackage(ref, apk, extractDex(context, id, apk))
+                }
+                val temporary = File.createTempFile("package-", ".tmp", directory)
+                try {
+                    FileOutputStream(temporary).use { sink -> decodeLzma2(context, asset, sink) }
+                    publish(temporary, apk)
+                    val hashTemp = File.createTempFile(".hash-", ".tmp", directory)
+                    try {
+                        hashTemp.writeText(hash)
+                        publish(hashTemp, hashFile)
+                    } finally {
+                        hashTemp.delete()
+                    }
+                } finally {
+                    temporary.delete()
+                }
+                return AddonPackage(ref, apk, extractDex(context, id, apk))
+            } finally {
+                lock.release()
             }
         }
-        // No memfd_create on this platform: an immediately unlinked file is the
-        // same reader-facing object through `/proc/self/fd`, and the open
-        // descriptor survives the unlink.
-        val temporary = File.createTempFile("addon-", ".apk", context.cacheDir)
+    }
+
+    private fun decodeLzma2(context: Context, asset: String, sink: OutputStream) {
+        decodeGate.acquire()
         try {
             context.assets.open(asset).use { input ->
-                FileOutputStream(temporary).use { sink -> input.copyTo(sink) }
+                LZMA2InputStream(input, LZMA2_DICT_SIZE).use {
+                    it.copyTo(sink, 64 * 1024)
+                }
             }
-            val reader = FileInputStream(temporary)
-            temporary.delete()
-            val path = descriptorPath("${temporary.name} (deleted)") ?: run {
-                reader.close()
-                error("Cannot locate the builtin package descriptor for $id")
-            }
-            return AddonPackage(ref, path, extractDex(context, id, path), reader)
         } finally {
-            if (temporary.exists()) temporary.delete()
+            decodeGate.release()
         }
+    }
+
+    private fun publish(source: File, target: File) {
+        runCatching {
+            Files.move(
+                source.toPath(),
+                target.toPath(),
+                StandardCopyOption.REPLACE_EXISTING,
+                StandardCopyOption.ATOMIC_MOVE,
+            )
+        }.getOrElse {
+            Files.move(source.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        }
+    }
+
+    private fun hashAsset(context: Context, asset: String): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        context.assets.open(asset).use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                digest.update(buffer, 0, read)
+            }
+        }
+        val bytes = digest.digest()
+        val text = StringBuilder(bytes.size * 2)
+        for (byte in bytes) {
+            val value = byte.toInt() and 0xFF
+            text.append(HEX[value ushr 4])
+            text.append(HEX[value and 0x0F])
+        }
+        return text.toString()
+    }
+
+    private fun decodePermits(): Int {
+        val runtime = Runtime.getRuntime()
+        val free = runtime.maxMemory() - (runtime.totalMemory() - runtime.freeMemory())
+        return (free / LZMA2_TASK_BUDGET).toInt().coerceIn(1, 4)
     }
 
     /**
@@ -158,15 +224,4 @@ internal object AddonPackages {
     private fun classPath(directory: File, names: Collection<String>): String = names
         .sortedBy { if (it == "classes.dex") 0 else DEX_ENTRY.matchEntire(it)?.groupValues?.get(1)?.toIntOrNull() ?: 0 }
         .joinToString(File.pathSeparator) { File(directory, it).absolutePath }
-
-    /** Finds the open descriptor whose `/proc/self/fd` link ends with [suffix]. */
-    private fun descriptorPath(suffix: String): File? =
-        File("/proc/self/fd").listFiles()?.firstNotNullOfOrNull { entry ->
-            val target = runCatching { Os.readlink(entry.path) }.getOrNull() ?: return@firstNotNullOfOrNull null
-            if (target.endsWith(suffix)) entry else null
-        }?.takeIf { it.isFile }
-
-    private val memfdCreate: Method? = runCatching {
-        Class.forName("android.system.Os").getMethod("memfd_create", String::class.java, Integer.TYPE)
-    }.getOrNull()
 }

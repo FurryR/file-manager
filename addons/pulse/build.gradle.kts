@@ -43,5 +43,5 @@ tasks.named("preBuild").configure { dependsOn(stagePulseNative) }
 dependencies {
     compileOnly(project(":addon-api"))
     implementation(project(":addons:pulse-api"))
-    implementation(project(":uds"))
+    compileOnly(project(":uds"))
 }

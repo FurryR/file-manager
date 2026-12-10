@@ -1,5 +1,7 @@
 import org.gradle.api.tasks.Exec
 import org.gradle.api.tasks.PathSensitivity
+import java.io.File
+import java.io.IOException
 
 plugins {
     id("com.android.application")
@@ -88,11 +90,13 @@ android {
         }
     }
 
-    // Builtin addon packages are loaded straight out of the host APK into an
-    // anonymous descriptor; storing them keeps that a plain read instead of an
-    // inflate at every process start.
+    // Builtin addon packages are read through `AssetManager.open` into a sink,
+    // never `openFd`, so AGP may deflate them like any other asset.
+
+    // The packed addon payload is already LZMA2, so deflating it only wastes
+    // build time. The postprocessor stores it for the same reason.
     androidResources {
-        noCompress += "apk"
+        noCompress += "lzma2"
     }
 
     // HiddenApiBypass (LSPosed) is used to reach android.system.Os.recvmsg so we
@@ -123,10 +127,10 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            // Every addon owns the keep rules for the host classes it
-            // resolves at runtime; R8 only processes the host APK, so merge
-            // them here.
-            rootProject.fileTree("addons") { include("*/proguard-rules.pro") }
+            // Addons declare keeps for host-provided compileOnly dependencies
+            // separately from their own APK's proguard-rules.pro. Only the
+            // host-specific rules belong in this R8 invocation.
+            rootProject.fileTree("addons") { include("*/host-proguard-rules.pro") }
                 .files.sortedBy { it.path }
                 .forEach { proguardFile(it) }
         }
@@ -348,17 +352,18 @@ tasks.configureEach {
 }
 
 // ── Addon staging ────────────────────────────────────────────────────
-// Addons ship as signed APKs under assets/addons plus a generated index.
+// Addons ship as signed APKs packed into `assets/addons/<id>.apk.lzma2`.
 // Every `:addons:*` module is an addon: list it here and it ships with the
-// host, so the index never drifts from the modules that exist.
+// host, so the asset names never drift from the modules that exist.
 val builtinAddons = listOf("agent", "apk", "archive", "browser", "container", "daemon", "editor", "folder", "ftp-server", "hub", "local", "pulse", "remote", "saf", "terminal", "utility", "wayland")
 val addonAssetsDir = layout.buildDirectory.dir("generated/addon-assets")
+val addonStagingDir = layout.buildDirectory.dir("generated/addon-apks")
 val addonPayloadDir = layout.buildDirectory.dir("generated/addon-assets/addons")
-val stageAddons = tasks.register<Sync>("stageAddons") {
+val stageAddonApks = tasks.register<Sync>("stageAddonApks") {
     group = "build"
-    description = "Stages addon payload APKs and the generated addon index."
+    description = "Stages signed addon APKs before LZMA2 packing."
     builtinAddons.forEach { dependsOn(":addons:$it:packageAddon") }
-    into(addonPayloadDir)
+    into(addonStagingDir)
     builtinAddons.forEach { name ->
         from(rootProject.layout.projectDirectory.dir("addons/$name/build/outputs/addon")) {
             include("addon.apk")
@@ -369,14 +374,37 @@ val stageAddons = tasks.register<Sync>("stageAddons") {
             }
         }
     }
+}
+val stageAddons = tasks.register("stageAddons") {
+    group = "build"
+    description = "Packs staged addon APKs into raw LZMA2 assets."
+    dependsOn(stageAddonApks)
+    inputs.dir(addonStagingDir)
+    // One-time invalidation: older builds left `index.json` here; the runtime
+    // now derives ids from the asset names, so the stale file must be dropped.
+    inputs.property("indexJson", false)
+    inputs.property("assetSuffix", "apk.lzma2")
+    outputs.dir(addonPayloadDir)
     doLast {
-        val apks = addonPayloadDir.get().asFile.listFiles().orEmpty()
-            .filter { it.extension == "apk" }
+        val input = addonStagingDir.get().asFile
+        val output = addonPayloadDir.get().asFile
+        output.deleteRecursively()
+        require(output.mkdirs() || output.isDirectory) { "Cannot create ${output.path}" }
+        val apks = input.listFiles { file -> file.isFile && file.name.endsWith(".apk") }
+            .orEmpty()
             .sortedBy { it.name }
-        val index = apks.joinToString(prefix = "[", postfix = "]", separator = ",") { apk ->
-            "{\"id\":\"${apk.name.removeSuffix(".apk")}\"}"
+        apks.forEach { apk ->
+            val target = File(output, "${apk.name}.lzma2")
+            val process = try {
+                ProcessBuilder(
+                    "xz", "--format=raw", "--lzma2=preset=9e,dict=8MiB", "-c", apk.absolutePath,
+                ).redirectOutput(target).start()
+            } catch (failure: IOException) {
+                error("xz is required to stage addons: ${failure.message}")
+            }
+            val code = process.waitFor()
+            require(code == 0) { "xz failed for ${apk.name} (exit $code)" }
         }
-        addonPayloadDir.get().asFile.resolve("index.json").writeText(index)
     }
 }
 

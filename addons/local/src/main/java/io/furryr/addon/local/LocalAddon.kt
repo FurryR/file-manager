@@ -11,6 +11,9 @@ class LocalAddon : Addon {
         val store = app.require(LocationStore::class.java)
         val local = LocalAddonProvider(app.context, daemon, store) { key -> app.text(key) }
         app.lifecycle(start = { local.start() }, stop = { local.close() })
+        app.clearData {
+            for (record in store.records("file")) store.delete(record.provider, record.id)
+        }
         app.drawerSection("local", { app.text("drawer_group_local") }, order = 10)
         app.world { files ->
             files.vfs.register("file", local)

@@ -1,12 +1,8 @@
-# R8 rules for host classes the daemon addon resolves at runtime.
-# The host merges every addons/*/proguard-rules.pro into its release build;
-# this module's own release build does not shrink.
+# R8 rules for classes packaged in the daemon addon APK.
+# Host-provided dependencies are kept separately in host-proguard-rules.pro.
 
-# Called through Class.forName("rikka.shizuku.Shizuku") in DaemonManager.
--keep class rikka.shizuku.** { *; }
-
-# Reached through android.system.Os.recvmsg/sendmsg for SCM_RIGHTS frames.
+# HiddenApiBypass ships with the addon's UDS transport for SCM_RIGHTS frames.
 -keep class org.lsposed.hiddenapibypass.** { *; }
 
-# The daemon speaks the host's UDS transport (compileOnly, never packaged).
+# The daemon packages its own UDS transport; it is not supplied by the host.
 -keep class io.furryr.file.uds.** { *; }

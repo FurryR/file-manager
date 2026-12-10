@@ -229,6 +229,11 @@
     <string name="addon_update_failed">无法更改附加组件状态：%1$s</string>
     <string name="addon_load_failed">无法加载附加组件：%1$s</string>
     <string name="addon_close">关闭</string>
+    <string name="addon_delete_data">删除数据</string>
+    <string name="addon_delete_data_confirm">删除此扩展的数据？</string>
+    <string name="addon_delete_data_warning">将删除该扩展的数据库、已保存的设置和文件。此操作无法撤销。</string>
+    <string name="addon_delete_data_done">已删除 %1$s 的数据。</string>
+    <string name="addon_delete_data_failed">无法删除扩展数据：%1$s</string>
     <string name="addon_back">返回</string>
     <string name="addon_changes_applied">已重新加载附加组件。</string>
     <string name="addon_changes_saved">已保存，正在运行的附加组件未改变。</string>

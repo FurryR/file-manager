@@ -24,6 +24,7 @@ import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -106,6 +107,8 @@ private fun AddonsPage(onBack: () -> Unit) {
     val infoCache = remember(context) { mutableStateMapOf<AddonInfoKey, AddonInfo>() }
     var builtinsExpanded by rememberSaveable { mutableStateOf(false) }
     var selected by remember { mutableStateOf<AddonInfoKey?>(null) }
+    var dataConfirm by remember { mutableStateOf<AddonInfoKey?>(null) }
+    var clearingData by remember { mutableStateOf(false) }
     var pendingChange by remember { mutableStateOf<AddonEnablementChange?>(null) }
     var pendingRefusal by remember { mutableStateOf<String?>(null) }
     var changing by remember { mutableStateOf(false) }
@@ -482,6 +485,8 @@ private fun AddonsPage(onBack: () -> Unit) {
             row = row,
             info = infoCache[row.infoKey()] ?: AddonInfo(row.id),
             onDismiss = { selected = null },
+            onDeleteData = { dataConfirm = row.infoKey() },
+            deleteEnabled = runtime != null && !changing && !clearingData,
             onOpenLink = { url ->
                 val uri = Uri.parse(url)
                 if (uri.scheme != "https" || uri.host.isNullOrBlank()) {
@@ -492,6 +497,43 @@ private fun AddonsPage(onBack: () -> Unit) {
                 }
             },
         )
+    }
+
+    dataConfirm?.let { key ->
+        rows.firstOrNull { it.infoKey() == key }?.let { row ->
+            AlertDialog(
+                onDismissRequest = { if (!clearingData) dataConfirm = null },
+                title = { SelectionContainer { Text(stringResource(R.string.addon_delete_data_confirm)) } },
+                text = { SelectionContainer { Text(stringResource(R.string.addon_delete_data_warning)) } },
+                confirmButton = {
+                    TextButton(
+                        enabled = !clearingData,
+                        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                        onClick = {
+                            clearingData = true
+                            scope.launch {
+                                try {
+                                    withContext(Dispatchers.IO) { AddonHost.runtime.clearData(row.id) }
+                                    val label = infoCache[row.infoKey()]?.label ?: row.id
+                                    toast(context.getString(R.string.addon_delete_data_done, label))
+                                    dataConfirm = null
+                                    selected = null
+                                } catch (failure: Throwable) {
+                                    report(R.string.addon_delete_data_failed, failure)
+                                } finally {
+                                    clearingData = false
+                                }
+                            }
+                        },
+                    ) { Text(stringResource(R.string.delete)) }
+                },
+                dismissButton = {
+                    TextButton(enabled = !clearingData, onClick = { dataConfirm = null }) {
+                        Text(stringResource(R.string.cancel))
+                    }
+                },
+            )
+        }
     }
 }
 
@@ -615,6 +657,8 @@ private fun AddonDetailsDialog(
     row: AddonRow,
     info: AddonInfo,
     onDismiss: () -> Unit,
+    onDeleteData: () -> Unit,
+    deleteEnabled: Boolean,
     onOpenLink: (String) -> Unit,
 ) {
     val notProvided = stringResource(R.string.addon_not_provided)
@@ -654,6 +698,13 @@ private fun AddonDetailsDialog(
         },
         confirmButton = {
             TextButton(onClick = onDismiss) { Text(stringResource(R.string.addon_close)) }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDeleteData,
+                enabled = deleteEnabled,
+                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+            ) { Text(stringResource(R.string.addon_delete_data)) }
         },
     )
 }

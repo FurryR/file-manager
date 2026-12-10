@@ -230,6 +230,11 @@
     <string name="addon_update_failed">Cannot change addon state: %1$s</string>
     <string name="addon_load_failed">Cannot load addons: %1$s</string>
     <string name="addon_close">Close</string>
+    <string name="addon_delete_data">Delete data</string>
+    <string name="addon_delete_data_confirm">Delete this addon\'s data?</string>
+    <string name="addon_delete_data_warning">Its database, saved settings and files are removed. This cannot be undone.</string>
+    <string name="addon_delete_data_done">Deleted data for %1$s.</string>
+    <string name="addon_delete_data_failed">Cannot delete addon data: %1$s</string>
     <string name="addon_back">Back</string>
     <string name="addon_changes_applied">Addons reloaded.</string>
     <string name="addon_changes_saved">Saved without changing running addons.</string>

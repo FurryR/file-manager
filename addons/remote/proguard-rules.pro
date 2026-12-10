@@ -1,6 +1,4 @@
-# R8 rules for host classes the remote addon resolves at runtime.
-# The host merges every addons/*/proguard-rules.pro into its release build;
-# this module's own release build does not shrink.
+# R8 rules for dependencies packaged in the remote addon APK.
 
 # JSch resolves cipher/kex/signature implementations from string names.
 -keep class com.jcraft.jsch.** { *; }

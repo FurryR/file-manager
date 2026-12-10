@@ -31,6 +31,9 @@ class ContainerAddon : Addon {
     override fun register(app: App) {
         ContainerServices.daemon = app.require(DaemonApi::class.java)
         ContainerServices.integrations = ContainerIntegrations(app)
+        app.clearData {
+            java.io.File(app.context.filesDir, "containers").deleteRecursively()
+        }
         app.lifecycle(
             start = {
                 NamedDaemonLauncher.validate = { name ->

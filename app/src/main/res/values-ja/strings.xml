@@ -229,6 +229,11 @@
     <string name="addon_update_failed">アドオンの状態を変更できません: %1$s</string>
     <string name="addon_load_failed">アドオンを読み込めません: %1$s</string>
     <string name="addon_close">閉じる</string>
+    <string name="addon_delete_data">データを削除</string>
+    <string name="addon_delete_data_confirm">このアドオンのデータを削除しますか？</string>
+    <string name="addon_delete_data_warning">このアドオンのデータベース、保存済み設定、ファイルを削除します。元に戻せません。</string>
+    <string name="addon_delete_data_done">%1$s のデータを削除しました。</string>
+    <string name="addon_delete_data_failed">アドオンのデータを削除できません: %1$s</string>
     <string name="addon_back">戻る</string>
     <string name="addon_changes_applied">アドオンを再読み込みしました。</string>
     <string name="addon_changes_saved">保存しました。実行中のアドオンは変更していません。</string>

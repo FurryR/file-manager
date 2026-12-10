@@ -229,6 +229,11 @@
     <string name="addon_update_failed">無法變更附加元件狀態：%1$s</string>
     <string name="addon_load_failed">無法載入附加元件：%1$s</string>
     <string name="addon_close">關閉</string>
+    <string name="addon_delete_data">刪除資料</string>
+    <string name="addon_delete_data_confirm">刪除此擴充功能的資料？</string>
+    <string name="addon_delete_data_warning">將刪除此擴充功能的資料庫、已儲存的設定和檔案。此操作無法復原。</string>
+    <string name="addon_delete_data_done">已刪除 %1$s 的資料。</string>
+    <string name="addon_delete_data_failed">無法刪除擴充功能資料：%1$s</string>
     <string name="addon_back">返回</string>
     <string name="addon_changes_applied">已重新載入附加元件。</string>
     <string name="addon_changes_saved">已儲存，正在執行的附加元件未變更。</string>

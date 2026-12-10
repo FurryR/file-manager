@@ -11,6 +11,7 @@ import io.furryr.file.addon.api.location.LocationStore
 import io.furryr.file.core.FileProvider
 import io.furryr.addon.remote.api.RemoteLocation
 import io.furryr.addon.remote.api.RemoteProviderApi
+import io.furryr.addon.remote.api.RemoteSchemes
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -36,6 +37,14 @@ class RemoteAddon : Addon {
         }
         RemoteStrings.install { key, args -> app.text(key, *args) }
         RemoteSecrets.configure(app.context, store)
+        app.clearData {
+            val providers = setOf("ftp", "sftp", RemoteSchemes.SSH, RemoteSchemes.ALIST)
+            for (record in store.allRecords()) {
+                if (record.provider in providers) store.delete(record.provider, record.id)
+            }
+            java.io.File(app.context.noBackupFilesDir, "remote-secrets.enc").delete()
+            RemoteSecrets.configure(app.context, store)
+        }
         app.export(RemoteProviderApi::class.java, Api(app, store))
         SshTerminals.configure(store)
         app.category("remote", { app.text("settings_remote") }, priority = 300)

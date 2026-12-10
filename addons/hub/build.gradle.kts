@@ -29,6 +29,6 @@ dependencies {
     implementation(project(":addons:hub-api"))
     compileOnly(project(":addons:agent-api"))
     compileOnly(project(":core"))
-    implementation(project(":proto"))
-    implementation(project(":uds"))
+    compileOnly(project(":proto"))
+    compileOnly(project(":uds"))
 }

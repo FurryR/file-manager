@@ -132,8 +132,8 @@ extensions.configure<com.android.build.gradle.AppExtension> {
             getDefaultProguardFile("proguard-android-optimize.txt"),
             rootProject.file("build-logic/addon-minify.pro"),
         )
-        // The host merge already applies these; the addon needs them too now
-        // that its own classes are shrunk (JNI entry points, reflective models).
+        // These rules apply only to this addon APK. Host-provided dependencies
+        // are kept separately by the app's host-proguard-rules.pro merge.
         if (addonRules.isFile) proguardFile(addonRules)
     }
 }
@@ -177,14 +177,15 @@ extensions.configure<ApplicationAndroidComponentsExtension> {
     onVariants(selector().withBuildType("release")) { variant ->
         val apkDirectory = variant.artifacts.get(SingleArtifact.APK)
         val artifactsLoader = variant.artifacts.getBuiltArtifactsLoader()
-        // The host postprocessor never sees these APKs (they are stored as
-        // assets and read in place), so each addon gets the same Zopfli
-        // recompression, zipalign and re-sign pass on its own package.
+        // The host packs these APKs into raw LZMA2, so every entry must stay
+        // uncompressed before signing; deflating first would make the outer
+        // stream compress high-entropy bytes.
         val outputApk = layout.buildDirectory.file("outputs/addon/addon.apk")
         val postprocessScript = rootProject.layout.projectDirectory.file("scripts/postprocess-release.py")
         tasks.register<Exec>("packageAddon") {
             group = "build"
-            description = "Recompresses (Zopfli when available), aligns and signs the addon APK."
+            description = "Stores, aligns and signs the addon APK before outer LZMA2 packing."
+            environment("APK_STORE_ALL", "1")
             dependsOn("assembleRelease")
             val apkFile = apkDirectory.map { directory ->
                 val artifacts = artifactsLoader.load(directory)
@@ -195,6 +196,7 @@ extensions.configure<ApplicationAndroidComponentsExtension> {
             }
             inputs.file(apkFile)
             inputs.file(postprocessScript)
+            inputs.property("storeAll", true)
             outputs.file(outputApk)
             doFirst {
                 val source = apkFile.get()

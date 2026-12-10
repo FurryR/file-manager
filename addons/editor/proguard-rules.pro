@@ -1,6 +1,4 @@
-# R8 rules for host classes the editor addon resolves at runtime.
-# The host merges every addons/*/proguard-rules.pro into its release build;
-# this module's own release build does not shrink.
+# R8 rules for classes and dependencies packaged in the editor addon APK.
 
 # R8 8.6 miscompiles joni's enum-unboxed REDUCE_TABLE. All static fields are
 # removed and QuantifierNode.<clinit> becomes `throw null`, so the first regex

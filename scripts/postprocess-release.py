@@ -49,6 +49,10 @@ ZOPFLI_ENABLED = (
     _zopfli is not None
     and os.environ.get("APK_ZOPFLI", "1").lower() not in {"0", "false", "no"}
 )
+# Addon APKs are packed into an outer raw LZMA2 stream. Keeping every entry
+# stored lets that stream see the original bytes once instead of deflating
+# them first and compressing the resulting high-entropy stream again.
+STORE_ALL = os.environ.get("APK_STORE_ALL", "0").lower() in {"1", "true", "yes"}
 ROOT = Path(__file__).resolve().parent.parent
 # v1 META-INF files would be stale after the rewrite and apksigner replaces
 # them anyway; dropping them keeps the archive deterministic.
@@ -170,7 +174,9 @@ if ZOPFLI_ENABLED:
 
 
 def recompress(source: Path, target: Path, store_arsc: bool) -> None:
-    if ZOPFLI_ENABLED:
+    if STORE_ALL:
+        print("  store-all: entries kept uncompressed", flush=True)
+    elif ZOPFLI_ENABLED:
         print(
             f"  zopfli: entries >= {ZOPFLI_MIN_BYTES} B, {ZOPFLI_ITERATIONS} iterations",
             flush=True,
@@ -185,12 +191,12 @@ def recompress(source: Path, target: Path, store_arsc: bool) -> None:
             # resolves the name back to this same ZipInfo object.
             data = src.read(info.filename)
             # targetSdk 30+ requires an uncompressed resources.arsc for mmap;
-            # below that it is just the largest stored entry. Brotli assets
-            # (`*.br`) are already compressed, so store them as-is. Builtin
-            # addon APKs are read in place, so they must stay stored too.
-            if (info.filename == "resources.arsc" and store_arsc) \
-                    or info.filename.endswith(".br") \
-                    or (info.filename.startswith("assets/addons/") and info.filename.endswith(".apk")):
+            # below that it is just the largest stored entry. Packed addon
+            # payloads (`*.lzma2`) are already compressed, so store them as-is.
+            if STORE_ALL:
+                info.compress_type = zipfile.ZIP_STORED
+            elif (info.filename == "resources.arsc" and store_arsc) \
+                    or info.filename.endswith(".lzma2"):
                 info.compress_type = zipfile.ZIP_STORED
             else:
                 info.compress_type = zipfile.ZIP_DEFLATED

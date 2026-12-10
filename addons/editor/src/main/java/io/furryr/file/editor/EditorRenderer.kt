@@ -29,7 +29,7 @@ class EditorRenderer(
         // The factory returns a cheap renderer; the actual file read happens
         // behind the pending cover, so a slow remote open reaches the 300 ms
         // spinner instead of freezing the outgoing page.
-        if (editor.loading) editor.load()
+        if (editor.loading) editor.load(checkNotNull(host.context))
         host.commit { h, dark, modifier ->
             EditorSessionView(editor).Content(h, dark, modifier)
         }

@@ -61,6 +61,16 @@ class BrowserAddon : Addon {
         }
         app.binding(BrowserHost::class.java, AddonBrowserHost(app))
         app.backup(BrowserBackup)
+        app.clearData {
+            for (name in listOf("search_settings", "adblock_settings", "userscript_settings")) {
+                context.getSharedPreferences(name, android.content.Context.MODE_PRIVATE)
+                    .edit().clear().commit()
+            }
+            java.io.File(context.filesDir, "userscripts").deleteRecursively()
+            java.io.File(context.filesDir, "adblock").deleteRecursively()
+            android.webkit.WebStorage.getInstance().deleteAllData()
+            android.webkit.CookieManager.getInstance().removeAllCookies(null)
+        }
         app.lifecycle(
             start = { AdBlockEngine.install(context, app.scope) },
             stop = {

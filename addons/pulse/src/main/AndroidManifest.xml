@@ -13,5 +13,6 @@
         <meta-data android:name="io.furryr.file.addon.hotReload" android:value="false" />
         <meta-data android:name="io.furryr.file.addon.service" android:value="io.furryr.addon.pulse.PulseService" />
         <meta-data android:name="io.furryr.file.addon.apiExport" android:value="io.furryr.addon.pulse.api.PulseApi" />
+        <meta-data android:name="io.furryr.file.addon.api" android:value="io.furryr.addon.daemon.api.DaemonApi" />
     </application>
 </manifest>

@@ -6,6 +6,11 @@
     <string name="editor_file">文件</string>
     <string name="editor_file_type">文件类型</string>
     <string name="editor_language_plain_text">纯文本</string>
+    <string name="editor_encoding">编码</string>
+    <string name="editor_encoding_description">重新读取，或选择保存编码。</string>
+    <string name="editor_encoding_reopen">重读</string>
+    <string name="editor_encoding_save_as">用于保存</string>
+    <string name="editor_encoding_unsaved">有未保存更改</string>
     <string name="editor_undo">撤销</string>
     <string name="editor_redo">重做</string>
     <string name="editor_search">搜索和替换</string>
@@ -53,6 +58,10 @@
     <string name="lsp_reset">重置</string>
     <string name="editor_saving_wait">请等待当前保存完成。</string>
     <string name="editor_read_only">只读</string>
+    <string name="editor_binary_file">二进制 · 只读</string>
+    <string name="editor_lossy_preview">解码有损 · 只读</string>
+    <string name="editor_invalid_encoding">所选编码无法表示这些字符。</string>
+    <string name="editor_large_plain_text">大文本 · 高亮和 LSP 已关闭</string>
     <string name="settings_editor">编辑</string>
     <string name="settings_editor_font">字体</string>
     <string name="settings_editor_font_desc">默认使用等宽字体（TTF/OTF）</string>

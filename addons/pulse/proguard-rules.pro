@@ -1,8 +1,6 @@
-# R8 rules for host classes the pulse addon resolves at runtime.
-# The host merges every addons/*/proguard-rules.pro into its release build;
-# this module's own release build does not shrink.
+# R8 rules for classes packaged in the pulse addon APK.
 
-# The listener is the host's UDS transport (compileOnly, never packaged).
+# The listener's UDS transport is packaged in this addon, not the host.
 -keep class io.furryr.file.uds.** { *; }
 
 # JNI entry points and native->Kotlin callbacks addressed by name.

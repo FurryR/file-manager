@@ -134,6 +134,11 @@ internal object EditorLanguages {
         dark: Boolean,
         session: () -> LspDocumentHandle?,
     ) {
+        if (languageId == "plaintext") {
+            editor.colorScheme = EditorColorScheme()
+            editor.setEditorLanguage(ServerLanguage(EmptyLanguage(), session))
+            return
+        }
         if (!ready) {
             FileProviderRegistry.getInstance().addFileProvider(AssetsFileResolver(EditorAssets.manager()))
             val registry = ThemeRegistry.getInstance()
@@ -195,7 +200,7 @@ internal object EditorLanguages {
         lineHighlight: Int,
         muted: Int,
     ) {
-        selectTheme(dark)
+        if (ready) selectTheme(dark)
         val scheme = editor.colorScheme ?: return
         scheme.setColor(EditorColorScheme.WHOLE_BACKGROUND, background)
         scheme.setColor(EditorColorScheme.LINE_NUMBER_BACKGROUND, lineNumberBackground)

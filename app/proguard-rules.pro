@@ -1,9 +1,9 @@
 # R8 keep rules for the release build.
 #
-# Addons compile against the host's shared libraries (they are compileOnly in
-# every addon). R8 must not remove members the host itself never calls. Rules
-# that exist for one addon live in addons/<id>/proguard-rules.pro and the
-# release build merges them below.
+# Addons compile against the host's shared libraries (compileOnly). R8 must
+# not remove members the host itself never calls. Addon-specific keeps for
+# host-provided dependencies live in addons/<id>/host-proguard-rules.pro;
+# the release build merges only those files, never addon-local shrinker rules.
 -dontobfuscate
 
 -keep class kotlin.** { *; }
@@ -13,7 +13,6 @@
 -keep class androidx.lifecycle.** { *; }
 -keep class androidx.core.** { *; }
 -keep class androidx.collection.** { *; }
--keep class androidx.documentfile.** { *; }
 
 # Host modules every addon links against.
 -keep class io.furryr.file.core.** { *; }

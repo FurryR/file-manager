@@ -3,6 +3,8 @@ package io.furryr.addon.browser.http
 import android.util.Log
 import io.furryr.file.addon.api.TransferAccess
 import io.furryr.file.addon.api.TransferProgress
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 /**
  * Live block-read progress for remote HTTP(S) handles.
@@ -34,6 +36,12 @@ internal object WebTransfers {
     private val lock = Any()
     private val entries = LinkedHashMap<Long, Entry>()
     private var nextId = 1L
+    private var lastPublishedAt = 0L
+    private var lastServiceAt = 0L
+    private var publishScheduled = false
+    private val publisher = Executors.newSingleThreadScheduledExecutor { runnable ->
+        Thread(runnable, "web-transfer-publish").apply { isDaemon = true }
+    }
 
     fun open(
         url: String,
@@ -49,25 +57,29 @@ internal object WebTransfers {
             onDemand = onDemand,
             totalBytes = totalBytes.coerceAtLeast(0L),
         )
-        publish()
+        publish(force = true)
         value
     }
 
     fun close(id: Long) {
         synchronized(lock) {
             entries.remove(id)
-            publish()
+            publish(force = true)
         }
     }
 
     fun readStarted(id: Long) {
+        var ensure = false
         synchronized(lock) {
             val entry = entries[id] ?: return
             entry.reading++
             entry.updatedAt = System.nanoTime()
-            publish()
+            val now = System.nanoTime()
+            ensure = now - lastServiceAt >= SERVICE_INTERVAL_NS
+            if (ensure) lastServiceAt = now
+            publish(force = false)
         }
-        ensureService()
+        if (ensure) ensureService()
     }
 
     /** Count bytes that arrived; the caller clamps at the handle's total. */
@@ -77,16 +89,15 @@ internal object WebTransfers {
             val entry = entries[id] ?: return
             entry.fetchedBytes += bytes
             entry.updatedAt = System.nanoTime()
-            publish()
+            publish(force = false)
         }
-        ensureService()
     }
 
     fun readFinished(id: Long) {
         synchronized(lock) {
             val entry = entries[id] ?: return
             entry.reading = (entry.reading - 1).coerceAtLeast(0)
-            publish()
+            publish(force = false)
         }
     }
 
@@ -96,8 +107,27 @@ internal object WebTransfers {
             .onFailure { Log.w("WebTransfers", "foreground transfer service start failed", it) }
     }
 
+    /** Caller holds [lock]. Progress is coalesced so range reads cannot flood the UI. */
+    private fun publish(force: Boolean) {
+        val now = System.nanoTime()
+        if (force || now - lastPublishedAt >= PUBLISH_INTERVAL_NS) {
+            flush()
+            return
+        }
+        if (publishScheduled) return
+        publishScheduled = true
+        val delay = (PUBLISH_INTERVAL_NS - (now - lastPublishedAt)) / 1_000_000
+        publisher.schedule({
+            synchronized(lock) {
+                publishScheduled = false
+                flush()
+            }
+        }, delay, TimeUnit.MILLISECONDS)
+    }
+
     /** Caller holds [lock]. */
-    private fun publish() {
+    private fun flush() {
+        lastPublishedAt = System.nanoTime()
         TransferAccess.publish(entries.values.map {
             TransferProgress(
                 id = it.id,
@@ -111,4 +141,7 @@ internal object WebTransfers {
             )
         })
     }
+
+    private const val PUBLISH_INTERVAL_NS = 100_000_000L
+    private const val SERVICE_INTERVAL_NS = 5_000_000_000L
 }

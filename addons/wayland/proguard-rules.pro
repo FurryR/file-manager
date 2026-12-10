@@ -1,6 +1,4 @@
-# R8 rules for host classes the wayland addon resolves at runtime.
-# The host merges every addons/*/proguard-rules.pro into its release build;
-# this module's own release build does not shrink.
+# R8 rules for classes packaged in the wayland addon APK.
 
 # JNI entry points addressed by name.
 -keep class io.furryr.addon.wayland.NativeCompositor { *; }

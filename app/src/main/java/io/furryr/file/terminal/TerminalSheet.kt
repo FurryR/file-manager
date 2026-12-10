@@ -78,7 +78,8 @@ private const val SmallRatio = 0.50f
 private const val LargeRatio = 0.90f
 private val MinimumSnapGap = 48.dp
 internal val DrawerWidth = 180.dp
-private const val DRAWER_DRAG_THRESHOLD = 50f
+/** Sideways travel that opens the tab drawer; a deliberate swipe, not a wobble. */
+private val DrawerDragThreshold = 80.dp
 
 /**
  * Terminal sheet.
@@ -104,6 +105,7 @@ fun TerminalSheet(
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
+    val drawerDragThresholdPx = with(density) { DrawerDragThreshold.toPx() }
     val scope = rememberCoroutineScope()
     val view = LocalView.current
     val focusManager = LocalFocusManager.current
@@ -357,16 +359,19 @@ fun TerminalSheet(
                             if (landscape) Modifier.fillMaxHeight().width(32.dp)
                             else Modifier.fillMaxWidth().height(32.dp),
                         )
-                        .pointerInput(landscape, smallTargetPx, maximumDragPx) {
+                        .pointerInput(landscape, smallTargetPx, maximumDragPx, drawerDragThresholdPx) {
                             var horizontalDrag = 0f
+                            var verticalDrag = 0f
                             detectDragGestures(
                                 onDragStart = {
                                     horizontalDrag = 0f
+                                    verticalDrag = 0f
                                     handleDragging = true
                                     scope.launch(start = CoroutineStart.UNDISPATCHED) { sheetExtentPx.stop() }
                                 },
                                 onDragEnd = {
                                     horizontalDrag = 0f
+                                    verticalDrag = 0f
                                     handleDragging = false
                                     val current = sheetExtentPx.value
                                     val target = when {
@@ -382,6 +387,7 @@ fun TerminalSheet(
                                 },
                                 onDragCancel = {
                                     horizontalDrag = 0f
+                                    verticalDrag = 0f
                                     handleDragging = false
                                 },
                                 onDrag = { change, dragAmount ->
@@ -389,7 +395,14 @@ fun TerminalSheet(
                                     // Touch slop and frame deltas are small; the
                                     // gesture must accumulate before it counts.
                                     horizontalDrag += if (landscape) dragAmount.y else dragAmount.x
-                                    if (!showDrawer && abs(horizontalDrag) > DRAWER_DRAG_THRESHOLD) {
+                                    verticalDrag += if (landscape) dragAmount.x else dragAmount.y
+                                    // Resizing the sheet wobbles sideways by a few
+                                    // pixels; only a sideways drag that clearly
+                                    // dominates the resize axis opens the drawer.
+                                    if (!showDrawer &&
+                                        abs(horizontalDrag) > drawerDragThresholdPx &&
+                                        abs(horizontalDrag) > abs(verticalDrag)
+                                    ) {
                                         showDrawer = true
                                     }
                                     scope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -418,7 +431,7 @@ fun TerminalSheet(
 
                 Box(Modifier.fillMaxSize()) {
                     val drawerGesture = terminals.active != null
-                    val drawerDrag = Modifier.pointerInput(Unit) {
+                    val drawerDrag = Modifier.pointerInput(drawerDragThresholdPx) {
                         var dragged = 0f
                         detectHorizontalDragGestures(
                             onDragStart = { dragged = 0f },
@@ -426,10 +439,10 @@ fun TerminalSheet(
                             onDragCancel = { dragged = 0f },
                             onHorizontalDrag = { change, dragAmount ->
                                 // A drag is delivered as small per-frame deltas;
-                                // only the accumulated distance crosses the
-                                // threshold that opens the tab drawer.
-                                dragged += dragAmount
-                                if (!showDrawer && dragged > DRAWER_DRAG_THRESHOLD) {
+                                // only a long rightward swipe opens the drawer,
+                                // and jitter towards the left never adds up.
+                                dragged = (dragged + dragAmount).coerceAtLeast(0f)
+                                if (!showDrawer && dragged > drawerDragThresholdPx) {
                                     change.consume()
                                     showDrawer = true
                                 }

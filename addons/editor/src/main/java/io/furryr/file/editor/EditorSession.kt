@@ -1,6 +1,7 @@
 package io.furryr.file.editor
 
 import android.content.Context
+import android.os.SystemClock
 import android.util.Log
 import android.view.KeyEvent
 import android.view.ViewGroup
@@ -74,6 +75,7 @@ import io.furryr.file.lsp.LspRuntimeFacade
 import io.github.rosemoe.sora.event.ContentChangeEvent
 import io.github.rosemoe.sora.event.EditorKeyEvent
 import io.github.rosemoe.sora.event.PublishSearchResultEvent
+import io.github.rosemoe.sora.event.ScrollEvent
 import io.github.rosemoe.sora.event.SelectionChangeEvent
 import io.github.rosemoe.sora.lang.diagnostic.DiagnosticDetail
 import io.github.rosemoe.sora.lang.diagnostic.DiagnosticRegion
@@ -112,9 +114,15 @@ class EditorPageState(
     var cursorColumn: Int = initialCursorColumn
     var wrap: Boolean = initialWrap
     var languageId: String = initialLanguageId
+    internal var originalDocument: TextDocument? = null
+    internal var saveEncoding: TextEncoding? = null
 }
 
 private enum class EditorUnloadChoice { SAVE, DISCARD, CANCEL }
+
+private const val INITIAL_LINES = 200
+private const val PREFETCH_LINES = 80
+private const val PREFETCH_AHEAD = 600
 
 internal class EditorRendererSession(
     private val vfs: Vfs,
@@ -126,13 +134,22 @@ internal class EditorRendererSession(
     internal val state: EditorPageState =
         seedState ?: EditorPageState(EditorLanguages.id(file.name))
 
-    private var documentState by mutableStateOf<TextDocument?>(null)
+    private var documentState by mutableStateOf(state.originalDocument)
     var document: TextDocument?
         get() = documentState
         private set(value) {
             documentState = value
-            state.text = value?.text?.toString()
+            state.originalDocument = value
+            state.text = value?.text
         }
+    var pagedDocument by mutableStateOf<PagedTextDocument?>(null)
+        private set
+    private var pagedContent: PagedContent? = null
+    private var notifiedLines = 0
+    private var growJob: Job? = null
+    private var scanJob: Job? = null
+    private var tickJob: Job? = null
+    private var layoutSettleUntil = 0L
     private var dirtyState by mutableStateOf(state.dirty)
     var dirty: Boolean
         get() = dirtyState
@@ -143,6 +160,8 @@ internal class EditorRendererSession(
     var saving by mutableStateOf(false)
         private set
     var loading by mutableStateOf(true)
+        private set
+    var lightweight by mutableStateOf(false)
         private set
     var error by mutableStateOf<String?>(null)
     var conflict by mutableStateOf(false)
@@ -157,6 +176,11 @@ internal class EditorRendererSession(
     var matchCount by mutableIntStateOf(0)
         private set
     var showLanguagePicker by mutableStateOf(false)
+    var showEncodingPicker by mutableStateOf(false)
+    var viewRevision by mutableIntStateOf(0)
+        private set
+    private var selectedEncoding by mutableStateOf(state.saveEncoding)
+    val saveEncoding: TextEncoding get() = selectedEncoding ?: pagedDocument?.encoding ?: document?.encoding ?: TextEncoding.UTF8
     var showDiagnostics by mutableStateOf(false)
     var showGoto by mutableStateOf(false)
     var gotoLine by mutableStateOf("")
@@ -254,7 +278,7 @@ internal class EditorRendererSession(
     override val needsUnloadGuard: Boolean get() = true
     override val title: String get() = (if (dirty) "• " else "") + file.name
     override val visitEntry: HomeEntry?
-        get() = if (document != null && error == null) {
+        get() = if ((document != null || pagedDocument != null) && error == null) {
             HomeEntry(HomeEntryKind.FILE, file.path.toString(), file.name, file.path.toString())
         } else null
 
@@ -263,14 +287,14 @@ internal class EditorRendererSession(
      * whose `open(WRITE)` is not implemented. The buffer stays viewable but
      * never pretends a save could succeed.
      */
-    val readOnly: Boolean =
-        file.path.isViewed ||
-            !file.writable
+    val readOnly: Boolean
+        get() = pagedDocument != null || file.path.isViewed || !file.writable || document?.previewOnly == true
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var appContext: Context? = null
     private var editorView: CodeEditor? = null
     private var lsp: LspDocumentHandle? = null
+    private var darkTheme = true
     private var lspJob: Job? = null
     private var lspGeneration = 0
     private var changeJob: Job? = null
@@ -322,8 +346,10 @@ internal class EditorRendererSession(
 
     override fun pathBar(context: Context): RendererPath = RendererPath(
         title = address,
-        caption = document?.let { document ->
-            "${document.formatLabel} · ${cursorLine + 1}:${cursorColumn + 1}" +
+        caption = pagedDocument?.let { "${it.encoding.label} · ${EditorText.get("editor_read_only")}" } ?: document?.let { document ->
+            "${document.formatLabel}" +
+                (if (saveEncoding != document.encoding) " → ${saveEncoding.label}" else "") +
+                " · ${cursorLine + 1}:${cursorColumn + 1}" +
                 if (readOnly) " · ${EditorText.get("editor_read_only")}" else ""
         },
         editText = address,
@@ -344,9 +370,9 @@ internal class EditorRendererSession(
             )
         }
         val view = editorView?.takeIf { !it.isReleased }
-        val canSave = dirty && !saving && document != null && !readOnly
-        val canUndo = view != null && !saving && view.text.canUndo()
-        val canRedo = view != null && !saving && view.text.canRedo()
+        val canSave = dirty && !saving && !loading && document != null && !readOnly
+        val canUndo = view != null && !saving && !readOnly && view.text.canUndo()
+        val canRedo = view != null && !saving && !readOnly && view.text.canRedo()
         add(
             RendererMenuItem(
                 title = EditorText.get("editor_file"),
@@ -389,8 +415,17 @@ internal class EditorRendererSession(
                         RendererMenuItem(
                             title = EditorText.get("editor_file_type"),
                             icon = Icons.Default.Code,
+                            enabled = document != null && !lightweight,
                             priority = 100,
                         ) { showLanguagePicker = true },
+                    )
+                    add(
+                        RendererMenuItem(
+                            title = EditorText.get("editor_encoding"),
+                            icon = Icons.Default.TextFields,
+                            enabled = !loading && !saving,
+                            priority = 90,
+                        ) { showEncodingPicker = true },
                     )
                 },
             ),
@@ -427,6 +462,7 @@ internal class EditorRendererSession(
                 icon = Icons.AutoMirrored.Filled.WrapText,
                 checked = wrap,
                 priority = 200,
+                enabled = pagedDocument == null,
             ) { toggleWrap() },
         )
         add(
@@ -434,27 +470,34 @@ internal class EditorRendererSession(
                 title = EditorText.get("editor_complete"),
                 icon = Icons.Default.Lightbulb,
                 checked = completionsEnabled,
+                enabled = document != null && !lightweight,
                 priority = 100,
             ) { toggleCompletions(context) },
         )
     }
 
-    suspend fun load(): Result<Unit> = runCatching {
+    suspend fun load(context: Context): Result<Unit> = runCatching {
+        appContext = context.applicationContext
         val snapshot = state.text
-        if (snapshot != null && document == null) {
-            document = TextDocument(
-                text = snapshot,
-                charset = Charsets.UTF_8,
-                bom = ByteArray(0),
-                lineEnding = "\n",
-                mixedLineEndings = false,
-                originalBytes = snapshot.toByteArray(),
-            )
-            loading = false
-            return@runCatching
+        val loaded = state.originalDocument ?: if (file.stat().getOrNull()?.size?.let { it > 8L * 1024 * 1024 } == true) {
+            null
+        } else EditorFiles.read(file)
+        if (loaded == null || loaded.truncated) {
+            pagedDocument = PagedTextDocument.open(file, java.io.File(context.cacheDir, "editor")).also {
+                it.scanTo(INITIAL_LINES)
+            }
+            document = null
+            dirty = false
+            lightweight = true
+        } else {
+            document = loaded
+            if (snapshot != null) {
+                state.text = snapshot
+                dirty = snapshot != loaded.text || saveEncoding != loaded.encoding
+            }
+            lightweight = loaded.lightweight || state.text?.let { TextDocument.needsLightweight(it) } == true
         }
-        val bytes = EditorFiles.read(file)
-        document = withContext(Dispatchers.IO) { TextDocument.decode(bytes) }
+        if (lightweight) wrap = false
         loading = false
     }.onFailure { failure ->
         if (failure is CancellationException) throw failure
@@ -468,10 +511,11 @@ internal class EditorRendererSession(
      */
     fun ensureEditor(context: Context, dark: Boolean = true): CodeEditor {
         appContext = context.applicationContext
+        darkTheme = dark
         editorView?.let { return it }
-        completionsEnabled = EditorPreferences.completionEnabled(context)
+        completionsEnabled = EditorPreferences.completionEnabled(context) && !lightweight
         val typeface = EditorPreferences.typeface(context)
-        val editor = CodeEditor(EditorText.viewContext(context)).apply {
+        val editor = StreamingCodeEditor(EditorText.viewContext(context)).apply {
             setTextSize(EditorPreferences.fontSize(context).toFloat())
             typefaceText = typeface
             typefaceLineNumber = typeface
@@ -480,11 +524,30 @@ internal class EditorRendererSession(
             isWordwrap = wrap
             tabWidth = 4
             isEditable = document != null && !readOnly
-            document?.let { setText(it.text, true, null) }
-            EditorLanguages.configure(context, this, languageId, dark) { lsp }
+            when {
+                document != null -> setText(state.text ?: document!!.text, true, null)
+                pagedDocument != null -> setText(
+                    PagedContent().also {
+                        it.attach(pagedDocument!!)
+                        pagedContent = it
+                        notifiedLines = pagedDocument!!.lineCount()
+                    },
+                    true,
+                    null,
+                )
+            }
+            EditorLanguages.configure(context, this, if (lightweight) "plaintext" else languageId, dark) { lsp }
             getComponent(EditorAutoCompletion::class.java)?.setEnabled(completionsEnabled)
+            replaceComponent(
+                io.github.rosemoe.sora.widget.component.EditorTextActionWindow::class.java,
+                EditorSelectionActions(this),
+            )
         }
         editorView = editor
+        pagedDocument?.let { document ->
+            if (!document.isComplete) growPaged(document.lineCount() + PREFETCH_AHEAD)
+            startPagedTicker()
+        }
         editor.subscribeEvent(ContentChangeEvent::class.java) { _, _ ->
             editor.post {
                 if (!editor.isReleased) {
@@ -512,6 +575,7 @@ internal class EditorRendererSession(
             cursorLine = editor.cursor.leftLine
             cursorColumn = editor.cursor.leftColumn
         }
+        editor.subscribeEvent(ScrollEvent::class.java) { _, _ -> maybeGrowPaged() }
         editor.subscribeEvent(PublishSearchResultEvent::class.java) { _, _ ->
             // stopSearch() dispatches this event after clearing the pattern,
             // so the getter can legitimately throw "pattern not set".
@@ -545,7 +609,7 @@ internal class EditorRendererSession(
         val typeface = EditorPreferences.typeface(context)
         editor.typefaceText = typeface
         editor.typefaceLineNumber = typeface
-        val enabled = EditorPreferences.completionEnabled(context)
+        val enabled = EditorPreferences.completionEnabled(context) && !lightweight
         completionsEnabled = enabled
         editor.getComponent(EditorAutoCompletion::class.java)?.setEnabled(enabled)
         if (!enabled) editor.hideAutoCompleteWindow()
@@ -553,11 +617,122 @@ internal class EditorRendererSession(
 
     fun currentEditor(): CodeEditor? = editorView
 
+    private fun visibleBottomLine(): Int {
+        val editor = editorView?.takeIf { !it.isReleased } ?: return 0
+        val layout = editor.layout ?: return 0
+        if (layout.rowCount <= 0) return 0
+        val rowHeight = editor.rowHeight.coerceAtLeast(1)
+        val bottomRow = ((editor.scroller.currY + editor.height) / rowHeight)
+            .coerceIn(0, layout.rowCount - 1)
+        return layout.getLineNumberForRow(bottomRow)
+    }
+
+    private fun maybeGrowPaged() {
+        val document = pagedDocument ?: return
+        if (document.isComplete) return
+        val bottomLine = visibleBottomLine()
+        if (bottomLine + PREFETCH_LINES >= document.lineCount()) {
+            growPaged(bottomLine + PREFETCH_AHEAD)
+        }
+    }
+
+    /** Keep appending index chunks and grow the Sora content until the file ends. */
+    private fun startPagedTicker() {
+        if (pagedDocument == null || tickJob?.isActive == true) return
+        tickJob = scope.launch {
+            while (!closed) {
+                delay(120)
+                val document = pagedDocument ?: break
+                if (SystemClock.uptimeMillis() < layoutSettleUntil) continue
+                if (!document.isComplete) {
+                    val target = document.lineCount() + PREFETCH_AHEAD
+                    if (target > document.lineCount()) growPaged(target)
+                }
+                if (document.lineCount() > notifiedLines) notifyPagedGrowth(document)
+                if (document.isComplete && notifiedLines >= document.lineCount()) break
+            }
+        }
+    }
+
+    private fun growPaged(target: Int) {
+        val document = pagedDocument ?: return
+        if (document.isComplete || growJob?.isActive == true) return
+        if (target <= document.lineCount()) return
+        growJob = scope.launch {
+            try {
+                withContext(Dispatchers.IO) { document.scanTo(target) }
+            } catch (failure: Throwable) {
+                if (failure is CancellationException) throw failure
+                error = editorErrorText(failure)
+                return@launch
+            }
+            if (closed || pagedDocument !== document) return@launch
+            notifyPagedGrowth(document)
+            maybeGrowPaged()
+        }
+    }
+
+    private fun notifyPagedGrowth(document: PagedTextDocument) {
+        val before = notifiedLines
+        val after = document.lineCount()
+        if (after <= before || before <= 0) return
+        val editor = editorView?.takeIf { !it.isReleased } ?: return
+        val content = pagedContent ?: return
+        val layout = editor.layout ?: return
+        notifiedLines = after
+        try {
+            editor.renderContext.updateForInsertion(before, after)
+            layout.afterInsert(
+                content,
+                before - 1,
+                content.getColumnCount(before - 1),
+                after - 1,
+                content.getColumnCount(after - 1),
+                "",
+            )
+        } catch (failure: IndexOutOfBoundsException) {
+            // The measurement task may still be filling the width table; a
+            // fresh layout is the only safe way to include the new lines.
+            editor.renderContext.reset(after)
+            (editor as? StreamingCodeEditor)?.rebuildLayout()
+            layoutSettleUntil = SystemClock.uptimeMillis() + 500
+        }
+        editor.requestLayout()
+        editor.invalidate()
+    }
+
+    /** Jump to a 1-based line, indexing further on demand. */
+    fun gotoLine(line: Int) {
+        val document = pagedDocument
+        val editor = editorView?.takeIf { !it.isReleased } ?: return
+        if (document == null) {
+            editor.setSelection((line - 1).coerceAtLeast(0), 0)
+            return
+        }
+        scope.launch {
+            if (line > document.lineCount()) {
+                withContext(Dispatchers.IO) { document.scanTo(line) }
+                if (!closed && pagedDocument === document) notifyPagedGrowth(document)
+            }
+            val target = (line - 1).coerceIn(0, (document.lineCount() - 1).coerceAtLeast(0))
+            editor.setSelection(target, 0)
+        }
+    }
+
     private fun updateState() {
         val editor = editorView ?: return
-        val text = editor.text.toString()
-        state.text = text
-        dirty = document?.let { text != it.text } ?: false
+        val text = if (pagedDocument == null) editor.text.toString() else null
+        if (text != null) {
+            state.text = text
+            if (!lightweight && TextDocument.needsLightweight(text)) {
+                lightweight = true
+                disconnectLsp()
+                editor.setEditorLanguage(io.github.rosemoe.sora.lang.EmptyLanguage())
+                completionsEnabled = false
+                editor.getComponent(EditorAutoCompletion::class.java)?.setEnabled(false)
+            }
+        }
+        dirty = if (text == null) false else document?.let { text != it.text || saveEncoding != it.encoding } ?: false
         cursorLine = editor.cursor.leftLine
         cursorColumn = editor.cursor.leftColumn
         revision++
@@ -586,15 +761,19 @@ internal class EditorRendererSession(
             error = message
             return Result.failure(IllegalStateException(message))
         }
-        if (saving) return Result.failure(IllegalStateException("A save is already in progress"))
+        if (saving || loading) return Result.failure(IllegalStateException("A file operation is already in progress"))
         val original = document ?: return Result.failure(IllegalStateException("Document is not loaded"))
         val editor = editorView ?: return Result.failure(IllegalStateException("Editor is not attached"))
         val text = editor.text.toString()
         val documentRevision = editor.text.documentVersion
+        // An unchanged buffer must preserve the original bytes, including mixed line endings.
+        if (text == original.text && saveEncoding == original.encoding) return Result.success(Unit)
         saving = true
         editor.isEditable = false
         return try {
-            val encoded = withContext(Dispatchers.IO) { original.encode(text) }
+            val targetEncoding = saveEncoding
+            val encoded = withContext(Dispatchers.IO) { original.encode(text, targetEncoding) }
+            val updated = withContext(Dispatchers.IO) { TextDocument.decode(encoded, targetEncoding) }
             if (!overwrite && !EditorFiles.isUnchanged(file, original.digest)) {
                 conflict = true
                 return Result.failure(EditorConflictException())
@@ -609,10 +788,21 @@ internal class EditorRendererSession(
                 disconnectLsp()
                 appContext?.let { connectLsp(it) }
             }
-            val updated = withContext(Dispatchers.IO) { TextDocument.decode(encoded) }
+            val analysisChanged = lightweight != updated.lightweight
             document = updated
+            selectedEncoding = null
+            state.saveEncoding = null
+            lightweight = updated.lightweight
             dirty = editor.text.toString() != updated.text
             revision++
+            if (analysisChanged) {
+                disconnectLsp()
+                appContext?.let { context ->
+                    EditorLanguages.configure(context, editor, if (lightweight) "plaintext" else languageId, darkTheme) { lsp }
+                    applyPreferences()
+                    connectLsp(context)
+                }
+            }
             if (!dirty) {
                 lastPublishedTitle = title
                 host?.updateTitle(title)
@@ -682,11 +872,11 @@ internal class EditorRendererSession(
     }
 
     fun undo() {
-        editorView?.takeIf { !it.isReleased }?.undo()
+        if (!readOnly) editorView?.takeIf { !it.isReleased }?.undo()
     }
 
     fun redo() {
-        editorView?.takeIf { !it.isReleased }?.redo()
+        if (!readOnly) editorView?.takeIf { !it.isReleased }?.redo()
     }
 
     fun toggleWrap() {
@@ -701,6 +891,7 @@ internal class EditorRendererSession(
 
     fun toggleCompletions(context: Context) {
         val enabled = !completionsEnabled
+        if (lightweight) return
         completionsEnabled = enabled
         EditorPreferences.setCompletionEnabled(context, enabled)
         val editor = editorView?.takeIf { !it.isReleased } ?: return
@@ -710,6 +901,7 @@ internal class EditorRendererSession(
 
     /** Re-highlight the buffer with another language without losing its text. */
     fun setLanguage(context: Context, id: String, dark: Boolean) {
+        if (lightweight) return
         if (id == languageId) return
         languageId = id
         disconnectLsp()
@@ -718,12 +910,80 @@ internal class EditorRendererSession(
         connectLsp(context)
     }
 
+    /** Select a save format without reinterpreting or changing the current characters. */
+    fun setSaveEncoding(encoding: TextEncoding) {
+        if (saving || loading || readOnly || document == null) return
+        selectedEncoding = encoding
+        state.saveEncoding = encoding
+        updateState()
+    }
+
+    /** Read the original bytes again; an unsuccessful decode leaves the live buffer intact. */
+    fun reopenEncoding(encoding: TextEncoding) {
+        if (saving || loading || dirty) return
+        loading = true
+        editorView?.isEditable = false
+        scope.launch {
+            try {
+                val reopened = if (pagedDocument != null) null else EditorFiles.read(file, encoding)
+                val paged = if (reopened == null || reopened.truncated) {
+                    PagedTextDocument.open(file, java.io.File(checkNotNull(appContext).cacheDir, "editor"), encoding).also {
+                        it.scanTo(INITIAL_LINES)
+                    }
+                } else null
+                changeJob?.cancel()
+                disconnectLsp()
+                editorView?.takeIf { !it.isReleased }?.release()
+                editorView = null
+                pagedContent = null
+                notifiedLines = 0
+                growJob?.cancel()
+                scanJob?.cancel()
+                tickJob?.cancel()
+                pagedDocument?.close()
+                pagedDocument = paged
+                document = if (paged == null) reopened else null
+                selectedEncoding = null
+                state.saveEncoding = null
+                dirty = false
+                lightweight = paged != null || reopened?.lightweight == true
+                if (lightweight) wrap = false
+                error = null
+                viewRevision++
+                revision++
+            } catch (failure: Exception) {
+                if (failure is CancellationException) throw failure
+                error = editorErrorText(failure)
+            } finally {
+                loading = false
+                editorView?.let { if (!it.isReleased) it.isEditable = !readOnly }
+            }
+        }
+    }
+
     fun applySearch() {
         val editor = editorView ?: return
         searchError = null
         if (!showSearch || query.isEmpty()) {
             editor.searcher.stopSearch()
             matchCount = 0
+            return
+        }
+        val document = pagedDocument
+        if (document != null && !document.isComplete) {
+            if (scanJob?.isActive == true) return
+            scanJob = scope.launch {
+                try {
+                    withContext(Dispatchers.IO) { document.complete() }
+                } catch (failure: Throwable) {
+                    if (failure is CancellationException) throw failure
+                    searchError = editorErrorText(failure)
+                    return@launch
+                }
+                if (closed || pagedDocument !== document) return@launch
+                notifyPagedGrowth(document)
+                applySearch()
+            }
             return
         }
         try {
@@ -741,17 +1001,19 @@ internal class EditorRendererSession(
 
     fun replaceCurrent() {
         val editor = editorView ?: return
+        if (readOnly || saving) return
         editor.searcher.replaceCurrentMatch(replacement)
     }
 
     fun replaceAll() {
         val editor = editorView ?: return
+        if (readOnly || saving) return
         editor.searcher.replaceAll(replacement)
     }
 
     private fun connectLsp(context: Context) {
         val editor = editorView ?: return
-        if (document == null) return
+        if (document == null || lightweight) return
         disconnectLsp()
         diagnostics = emptyList()
         editor.diagnostics = null
@@ -840,6 +1102,14 @@ internal class EditorRendererSession(
         host = null
         changeJob?.cancel()
         changeJob = null
+        growJob?.cancel()
+        growJob = null
+        scanJob?.cancel()
+        scanJob = null
+        tickJob?.cancel()
+        tickJob = null
+        pagedContent = null
+        notifiedLines = 0
         editorView?.let { editor ->
             if (!editor.isReleased) editor.release()
         }
@@ -852,6 +1122,9 @@ internal class EditorRendererSession(
         pendingSave?.invoke(false)
         pendingSave = null
         reset()
+        pagedDocument?.close()
+        pagedDocument = null
+        pagedContent = null
         lspGeneration++
         lspJob?.cancel()
         lspJob = null
@@ -924,8 +1197,15 @@ internal fun EditorContent(
     }
 
     Column(modifier.fillMaxSize()) {
+        documentNotice(session)?.let { notice ->
+            Text(notice, style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp))
+        }
         Box(Modifier.weight(1f).fillMaxWidth()) {
-            key(session) {
+            key(session, session.viewRevision) {
+                if (session.document == null && session.pagedDocument == null) {
+                    Text(session.error.orEmpty(), modifier = Modifier.align(Alignment.Center).padding(16.dp))
+                } else {
                 AndroidView(
                     factory = { context ->
                         val editor = session.ensureEditor(context, darkTheme)
@@ -938,7 +1218,7 @@ internal fun EditorContent(
                         (editor.parent as? ViewGroup)?.removeView(editor)
                     },
                     update = { editor ->
-                        editor.isEditable = session.document != null && !session.saving && !session.readOnly
+                        editor.isEditable = session.document != null && !session.loading && !session.saving && !session.readOnly
                         editor.isWordwrap = session.wrap
                         editor.isScalable = true
                         editor.getComponent(EditorAutoCompletion::class.java)
@@ -957,6 +1237,7 @@ internal fun EditorContent(
                     },
                     modifier = Modifier.fillMaxSize(),
                 )
+                }
             }
             if (session.loading || session.saving) {
                 CircularProgressIndicator(Modifier.align(Alignment.Center))
@@ -1020,7 +1301,7 @@ internal fun EditorContent(
         }
     }
 
-    session.error?.let { message ->
+    session.error?.takeIf { session.document != null || session.pagedDocument != null }?.let { message ->
         AlertDialog(
             onDismissRequest = { session.error = null },
             title = { Text(EditorText.get("editor_error")) },
@@ -1097,6 +1378,60 @@ internal fun EditorContent(
             },
         )
     }
+    if (session.showEncodingPicker) {
+        var expanded by remember { mutableStateOf(false) }
+        var selected by remember { mutableStateOf(session.saveEncoding) }
+        AlertDialog(
+            onDismissRequest = { session.showEncodingPicker = false },
+            title = { Text(EditorText.get("editor_encoding")) },
+            text = {
+                Column {
+                    Text(EditorText.get("editor_encoding_description"))
+                    ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { expanded = it }) {
+                        OutlinedTextField(
+                            value = selected.label,
+                            onValueChange = {},
+                            readOnly = true,
+                            singleLine = true,
+                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
+                            modifier = Modifier.fillMaxWidth().menuAnchor(MenuAnchorType.PrimaryNotEditable),
+                        )
+                        ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                            TextEncoding.supported.forEach { encoding ->
+                                DropdownMenuItem(
+                                    text = { Text(encoding.label) },
+                                    leadingIcon = if (encoding == selected) {
+                                        { Icon(Icons.Default.Check, contentDescription = null) }
+                                    } else null,
+                                    onClick = { selected = encoding; expanded = false },
+                                )
+                            }
+                        }
+                    }
+                    if (session.dirty) Text(EditorText.get("editor_encoding_unsaved"))
+                    TextButton(
+                        enabled = !session.dirty && !session.loading && !session.saving,
+                        onClick = {
+                            session.showEncodingPicker = false
+                            session.reopenEncoding(selected)
+                        },
+                    ) { Text(EditorText.get("editor_encoding_reopen")) }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = session.document != null && !session.readOnly && !session.loading && !session.saving,
+                    onClick = {
+                        session.setSaveEncoding(selected)
+                        session.showEncodingPicker = false
+                    },
+                ) { Text(EditorText.get("editor_encoding_save_as")) }
+            },
+            dismissButton = {
+                TextButton(onClick = { session.showEncodingPicker = false }) { Text(EditorText.get("cancel")) }
+            },
+        )
+    }
     if (session.showDiagnostics) {
         AlertDialog(
             onDismissRequest = { session.showDiagnostics = false },
@@ -1121,7 +1456,6 @@ internal fun EditorContent(
         )
     }
     if (session.showGoto) {
-        val lineCount = session.currentEditor()?.text?.lineCount ?: 0
         AlertDialog(
             onDismissRequest = { session.showGoto = false },
             title = { Text(EditorText.get("editor_goto")) },
@@ -1134,15 +1468,21 @@ internal fun EditorContent(
             },
             confirmButton = {
                 TextButton(
-                    enabled = session.gotoLine.toIntOrNull()?.let { it in 1..lineCount } == true,
+                    enabled = session.gotoLine.toIntOrNull()?.let { it >= 1 } == true,
                     onClick = {
-                        session.gotoLine.toIntOrNull()?.let { line ->
-                            session.currentEditor()?.setSelection(line - 1, 0)
-                        }
+                        session.gotoLine.toIntOrNull()?.let { line -> session.gotoLine(line) }
                         session.showGoto = false
                     },
                 ) { Text(EditorText.get("confirm")) }
             },
         )
     }
+}
+
+private fun documentNotice(session: EditorRendererSession): String? = when {
+    session.pagedDocument != null -> null
+    session.document?.lossy == true -> EditorText.get("editor_lossy_preview")
+    session.document?.binary == true -> EditorText.get("editor_binary_file")
+    session.lightweight -> EditorText.get("editor_large_plain_text")
+    else -> null
 }

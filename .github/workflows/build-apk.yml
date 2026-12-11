@@ -63,54 +63,17 @@ jobs:
       - name: Verify packaged native artifacts
         run: |
           set -euo pipefail
-
-          # `grep -q` exits silently, leaving no clue about which entry was
-          # missing from which APK, so name both on failure.
-          require() {
-            local listing="$1" entry="$2" apk="$3"
-            if ! grep -Fxq "$entry" <<< "$listing"; then
-              echo "missing $entry in $apk" >&2
-              exit 1
-            fi
-          }
-
-          universal=dist/app-debug-universal.apk
-          test -f "$universal"
-          listing="$(unzip -Z1 "$universal")"
-
+          # Native payloads ship inside their owning addon APKs
+          # (assets/addons/<id>.apk.lzma2 -> assets/lib/<abi>/...), not in the
+          # host APK. scripts/verify-packaged-natives.sh decompresses each
+          # addon, checks the expected ABIs and entries, and rejects an addon
+          # binary left in the host.
+          bash scripts/verify-packaged-natives.sh \
+            dist/app-debug-universal.apk \
+            arm64-v8a armeabi-v7a x86 x86_64
           for abi in arm64-v8a armeabi-v7a x86 x86_64; do
-            for entry in \
-              "lib/$abi/libfiledaemon.so" \
-              "lib/$abi/libproot.so" \
-              "lib/$abi/libpulsehost.so" \
-              "lib/$abi/libwayland_compositor.so" \
-              "lib/$abi/libeglshim.so" \
-              "lib/$abi/librun0.so" \
-              "lib/$abi/libhere.so" \
-              "lib/$abi/libagent.so"; do
-              require "$listing" "$entry" "$universal"
-            done
-
-            per_abi="dist/app-debug-$abi.apk"
-            test -f "$per_abi"
-            per_listing="$(unzip -Z1 "$per_abi")"
-            for lib in libfiledaemon libproot libpulsehost; do
-              require "$per_listing" "lib/$abi/$lib.so" "$per_abi"
-            done
+            bash scripts/verify-packaged-natives.sh "dist/app-debug-$abi.apk" "$abi"
           done
-
-          for entry in \
-            assets/xkb/rules/evdev \
-            assets/xkb/rules/evdev.xml \
-            assets/xkb/symbols/us; do
-            require "$listing" "$entry" "$universal"
-          done
-
-          # The daemon must carry the chroot container policy backend; a stale
-          # jniLibs binary otherwise ships a terminal with no SELinux injection.
-          unzip -p "$universal" lib/arm64-v8a/libfiledaemon.so \
-            | strings \
-            | grep -Fq 'container domain injected'
 
       - name: Upload universal APK
         uses: actions/upload-artifact@v7

@@ -66,10 +66,15 @@ fn main() {
     // Package the shim next to the compositor so `System.loadLibrary("eglshim")`
     // finds it. The Wayland plugin owns this directory; build-android.sh
     // creates it before cargo runs.
-    let owner = manifest.join("../../build/owners/wayland").join(abi);
+    let owner = manifest.join("../build/owners/wayland").join(abi);
     if owner.is_dir() {
         if let Err(error) = std::fs::copy(&shim, owner.join("libeglshim.so")) {
             println!("cargo:warning=cannot stage libeglshim.so: {error}");
         }
+    } else {
+        println!(
+            "cargo:warning=wayland owner directory {} is missing; libeglshim.so is not staged",
+            owner.display()
+        );
     }
 }

@@ -221,6 +221,7 @@ GPL-2.0-or-later, and the generated `libproot.so` statically links talloc
 
 ## TODO - Bug checks
 
+- [ ] `wayland/build.rs`: the EGL shim was copied to `<repo>/build/owners/wayland/<abi>` because the path used `../../` from `native/wayland`; the directory never existed, so a clean build shipped no `libeglshim.so` and `scripts/verify-packaged-natives.sh` failed on every ABI. It now writes to `native/build/owners/wayland/<abi>` and warns when the owner directory is missing. Verify a clean `bash scripts/build-native.sh` stages `libeglshim.so` for all four ABIs, the CI universal and per-ABI verification passes, and the Wayland viewer preloads `eglshim` on device without `UnsatisfiedLinkError`.
 - [ ] `src/list.rs` + `build.rs` + `proto/file_daemon.proto`: verify the new `Account.description`/`Account.icon` fields compile and stay empty from native passwd parsing; the host's installed-app rows are merged in `:daemon`, not the native daemon, and a proto edit reruns the Rust build script.
 - [ ] `src/list.rs` + `proto/file_daemon.proto`: verify `FileEntry` owner/group/uid/gid fields, recursive `chmod`/`chown`/`utimensat` with each apply flag, symlinks skipped, and `/etc/passwd` + `/system/etc/passwd` fallback for accounts.
 

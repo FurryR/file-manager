@@ -44,6 +44,12 @@ val stageWaylandXkb = tasks.register<Sync>("stageWaylandXkb") {
     from(rootProject.layout.projectDirectory.dir("native/build/owners/wayland/xkb")) {
         into("xkb")
     }
+    // Sync cleans its destination; keep the sibling native tree staged by
+    // stageWaylandNative instead of letting the xkb refresh delete it.
+    preserve {
+        include("lib")
+        include("lib/**")
+    }
     into(layout.buildDirectory.dir("generated/waylandAssets"))
 }
 

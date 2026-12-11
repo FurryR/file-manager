@@ -43,7 +43,6 @@ import io.furryr.file.addon.api.ClipboardState
 import io.furryr.file.addon.api.ClipboardSink
 import io.furryr.file.core.DirectoryStats
 import io.furryr.file.core.Path
-import io.furryr.file.core.VFile
 import io.furryr.file.core.VFolder
 import io.furryr.file.core.VNode
 import io.furryr.file.core.Vfs
@@ -254,7 +253,7 @@ class FolderRenderer(
     var batchRenameEntries by mutableStateOf<List<FileEntry>?>(null)
         internal set
 
-    private var selectHereJob: Job? = null
+    private var hereMenuJob: Job? = null
     private var entered = false
     private var filterText by mutableStateOf("")
     private var filterOpen by mutableStateOf(false)
@@ -390,7 +389,7 @@ class FolderRenderer(
                 icon = FolderIcons.SelectAll,
                 enabled = hereFolder != null && !listing.selectionLocked && !listing.isLoading,
                 priority = 100,
-                onClick = ::selectHere,
+                onClick = ::openHereMenu,
             ),
         )
         val entry = visitEntry
@@ -407,14 +406,14 @@ class FolderRenderer(
         }
     }
 
-    /** Select the folder being browsed, or its archive file at a view root. */
-    internal fun selectHere() {
+    /** Open the file menu for the folder being browsed, or its archive file at a view root. */
+    internal fun openHereMenu() {
         val folder = listing.loadedFolder ?: state.folder ?: return
         val host = folderSession.host ?: return
         if (listing.selectionLocked || listing.isLoading) return
         val path = pagePath
-        selectHereJob?.cancel()
-        selectHereJob = folderSession.scope.launch {
+        hereMenuJob?.cancel()
+        hereMenuJob = folderSession.scope.launch {
             val node = if (folder.path.isViewed &&
                 folder.path.views.lastOrNull().isNullOrEmpty()
             ) {
@@ -424,12 +423,9 @@ class FolderRenderer(
                 folder
             }
             if (node == null) return@launch
-            val stat = (node as? VFile)?.let {
-                withContext(Dispatchers.IO) { it.stat().getOrNull() }
-            }
             // Resolving an archive backing file may outlive this location.
             if (host !== folderSession.host || pagePath != path || listing.isLoading) return@launch
-            listing.selectNode(node, stat)
+            host.showFileMenu(listOf(ClipboardEntry(node, node.name)))
         }
     }
 
@@ -621,7 +617,7 @@ class FolderRenderer(
 
     override fun blur() {
         entered = false
-        selectHereJob?.cancel()
+        hereMenuJob?.cancel()
         showCreateDialog = false
         showSortDialog = false
         listing.clearDisplayedSelection()

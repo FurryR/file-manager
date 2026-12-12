@@ -118,29 +118,9 @@ class AddonCatalogDatabase(context: Context) : SQLiteOpenHelper(
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        if (oldVersion == 7) {
-            // v8 moved the dex completion stamp into the addon's cache
-            // (`.meta.json`). Keep installed rows; only the column goes.
-            db.execSQL("""
-                CREATE TABLE addons_v8 (
-                    id TEXT NOT NULL PRIMARY KEY,
-                    version_code INTEGER NOT NULL,
-                    package_ref TEXT NOT NULL,
-                    enabled INTEGER NOT NULL DEFAULT 1,
-                    verified_size INTEGER NOT NULL DEFAULT 0,
-                    verified_mtime INTEGER NOT NULL DEFAULT 0
-                )
-            """.trimIndent())
-            db.execSQL("""
-                INSERT INTO addons_v8 (id, version_code, package_ref, enabled, verified_size, verified_mtime)
-                SELECT id, version_code, package_ref, enabled, verified_size, verified_mtime FROM addons
-            """.trimIndent())
-            db.execSQL("DROP TABLE addons")
-            db.execSQL("ALTER TABLE addons_v8 RENAME TO addons")
-            return
-        }
-        // Older versions stored a package path, which a builtin addon no longer
-        // has; the catalog is rebuilt from the host assets and the package slots.
+        // No catalog format ever shipped, so no version has a step of its own.
+        // An unknown older table is rebuilt from the host assets and package
+        // slots; add a versioned branch here when a released schema changes.
         db.execSQL("DROP TABLE IF EXISTS addons")
         onCreate(db)
     }

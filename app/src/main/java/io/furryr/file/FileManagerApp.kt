@@ -42,7 +42,6 @@ import io.furryr.file.addon.api.RendererPath
 import io.furryr.file.addon.api.RendererBase
 import io.furryr.file.addon.api.RendererContent
 import io.furryr.file.addon.api.RendererSession
-import io.furryr.file.addon.api.TransferAccess
 import io.furryr.file.addon.api.TerminalAccess
 import android.app.Activity
 import android.content.Context
@@ -168,6 +167,7 @@ fun FileManagerApp(
     darkTheme: Boolean = true,
     onToggleTheme: () -> Unit = {},
     terminalOpenRequest: Int = 0,
+    cancelOperationRequest: Int = 0,
     openRequest: OpenRequest? = null,
 ) {
     val context = LocalContext.current
@@ -2001,7 +2001,6 @@ fun FileManagerApp(
     }
     // Block reads of remote HTTP(S) handles (archive index, proxy descriptor)
     // publish their progress here; the top strip below mirrors page loading.
-    val remoteTransfers by TransferAccess.progress.collectAsState()
     // HomeStore owns its revision; reading it here keeps suggestions in step
     // with visits, title refreshes and renderer-made bookmark edits.
     val homeRevision = HomeStore.revision()
@@ -2093,6 +2092,23 @@ fun FileManagerApp(
         onTaskIds = { operationTaskIds = it },
         onRefresh = ::refreshFileList,
     )
+
+    LaunchedEffect(cancelOperationRequest) {
+        if (cancelOperationRequest <= 0) return@LaunchedEffect
+        OperationNotification.cancel(context)
+        operationJob?.cancel()
+        operationJob = null
+        operationProgress = null
+        operationHidden = false
+        refreshFileList()
+    }
+
+    LaunchedEffect(operationProgress, operationHidden) {
+        val progress = operationProgress
+        if (operationHidden && progress != null) {
+            OperationNotification.show(context, progress, progress.currentName)
+        }
+    }
 
     fun currentListing(): SelectCapabilities? = clipboardController.listing()
 
@@ -2273,7 +2289,6 @@ fun FileManagerApp(
                     operationProgress = operationProgress,
                     operationHidden = operationHidden,
                     copyMode = ClipboardStore.state.inTransfer,
-                    remoteTransfers = remoteTransfers,
                     loadProgress = progressPages[currentTab().currentPage.id],
                     suggestionSource = pathSuggestionSource,
                     suggestionAnchor = topBarBounds,
@@ -2369,7 +2384,6 @@ fun FileManagerApp(
                         operationProgress = operationProgress,
                         operationHidden = operationHidden,
                         copyMode = ClipboardStore.state.inTransfer,
-                        remoteTransfers = remoteTransfers,
                         loadProgress = progressPages[currentTab().currentPage.id],
                         suggestionSource = pathSuggestionSource,
                         suggestionAnchor = titleBounds ?: topBarBounds,
@@ -2525,11 +2539,9 @@ fun FileManagerApp(
         targetPath = currentTab().path,
         onHide = {
             operationHidden = true
-            OperationNotification.show(
-                context,
-                operationProgress!!.isCopy,
-                operationClipboard.sourceParent.ifBlank { operationProgress!!.currentName },
-            )
+            // Hiding the progress dialog also leaves selection mode; the
+            // transfer keeps its captured payload and reports through the notification.
+            clipboardController.clear()
         },
         onCancel = {
             OperationNotification.cancel(context)

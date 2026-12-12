@@ -15,14 +15,23 @@ import java.io.File
 object LocationDatabase : LocationStore {
     private const val FILE = "addons-locations.db"
     private var helper: Helper? = null
+    private var appContext: Context? = null
 
     @Synchronized
     fun init(context: Context) {
+        appContext = context.applicationContext
         if (helper == null) helper = Helper(context.applicationContext)
     }
 
     private fun db(): SQLiteDatabase =
         requireNotNull(helper) { "LocationDatabase has not been initialized" }.writableDatabase
+
+    private fun context(): Context =
+        requireNotNull(appContext) { "LocationDatabase has not been initialized" }
+
+    /** Rows carry an encrypted payload; the provider sees its plain bytes. */
+    private fun payload(cursor: android.database.Cursor, index: Int): ByteArray =
+        LocationCipher.decrypt(context(), cursor.getBlob(index))
 
     override fun records(provider: String): List<LocationRecord> =
         db().query(
@@ -35,7 +44,7 @@ object LocationDatabase : LocationStore {
                     provider = cursor.getString(1),
                     title = cursor.getString(2),
                     sortOrder = cursor.getInt(3),
-                    payload = cursor.getBlob(4),
+                    payload = payload(cursor, 4),
                 ),
             )
         } }
@@ -51,7 +60,7 @@ object LocationDatabase : LocationStore {
                 provider = cursor.getString(1),
                 title = cursor.getString(2),
                 sortOrder = cursor.getInt(3),
-                payload = cursor.getBlob(4),
+                payload = payload(cursor, 4),
             )
         }
 
@@ -66,7 +75,7 @@ object LocationDatabase : LocationStore {
                     provider = cursor.getString(1),
                     title = cursor.getString(2),
                     sortOrder = cursor.getInt(3),
-                    payload = cursor.getBlob(4),
+                    payload = payload(cursor, 4),
                 ),
             )
         } }
@@ -80,7 +89,7 @@ object LocationDatabase : LocationStore {
                 put("provider", record.provider)
                 put("title", record.title)
                 put("sort_order", order)
-                put("payload", record.payload)
+                put("payload", LocationCipher.encrypt(context(), record.payload))
             },
             SQLiteDatabase.CONFLICT_REPLACE,
         )

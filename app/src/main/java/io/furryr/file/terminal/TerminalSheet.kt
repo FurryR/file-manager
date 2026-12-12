@@ -61,7 +61,6 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.unit.Constraints
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -118,19 +117,25 @@ fun TerminalSheet(
     // callback keeps the content out of that re-entrant measure, exactly like
     // the page sheet.
     var layoutExtentPx by remember { mutableFloatStateOf(0f) }
+    // The portrait window extent with the IME hidden. ADJUST_RESIZE shrinks this
+    // parent while the keyboard is up, so the largest extent ever seen is the
+    // keyboard-closed window: the keyboard can only make it smaller. Sizing the
+    // resting sheet from the live parent instead made its height change on
+    // every keyboard toggle.
+    var stableExtentPx by remember { mutableFloatStateOf(0f) }
     Box(
         Modifier
             .fillMaxSize()
             .onGloballyPositioned { coordinates ->
                 if (!coordinates.isAttached) return@onGloballyPositioned
-                layoutExtentPx = (if (landscape) coordinates.size.width else coordinates.size.height).toFloat()
+                val extent = (if (landscape) coordinates.size.width else coordinates.size.height).toFloat()
+                layoutExtentPx = extent
+                if (!landscape && extent > stableExtentPx) stableExtentPx = extent
             },
     ) {
     // ADJUST_RESIZE already puts this parent above the keyboard. Keep compact
     // at half the window extent, merging nearby snap heights after clamping.
-    val windowExtentPx = if (landscape) layoutExtentPx else with(density) {
-        LocalConfiguration.current.screenHeightDp.dp.toPx()
-    }
+    val windowExtentPx = if (landscape) layoutExtentPx else stableExtentPx.coerceAtLeast(layoutExtentPx)
     var expanded by remember { mutableStateOf(false) }
     val topInset = if (landscape) 0f else topInsetPx
     val toAddressBarPx = (layoutExtentPx - topInset).coerceAtLeast(0f)
@@ -244,6 +249,7 @@ fun TerminalSheet(
     }
 
     var wasVisible by remember { mutableStateOf(false) }
+    var lastExtentPx by remember { mutableFloatStateOf(0f) }
 
     BackHandler(enabled = visible) { onDismiss() }
 
@@ -251,17 +257,28 @@ fun TerminalSheet(
         if (!visible) expanded = false
     }
 
-    LaunchedEffect(visible, dragPx, restingTargetPx, maximumDragPx, handleDragging, landscape) {
+    LaunchedEffect(visible, dragPx, restingTargetPx, maximumDragPx, handleDragging, landscape, layoutExtentPx) {
         val isClosing = wasVisible && !visible
+        // The window itself resizing (IME shown or hidden, rotation, freeform)
+        // changes the resting height with no user action. Snap so the height
+        // change lands in the frame of the resize; animating it made the sheet
+        // keep its old height against the new window for a frame, drop to the
+        // bottom, then spring back up.
+        val windowResized = lastExtentPx != 0f && lastExtentPx != layoutExtentPx
+        lastExtentPx = layoutExtentPx
         wasVisible = visible
         if (dragPx > 0f && !visible) {
             sheetExtentPx.snapTo(dragPx.coerceAtMost(maximumDragPx))
         } else if (visible) {
             if (!handleDragging) {
-                sheetExtentPx.animateTo(
-                    restingTargetPx,
-                    spring(dampingRatio = Spring.DampingRatioLowBouncy),
-                )
+                if (windowResized && sheetExtentPx.value > 0f) {
+                    sheetExtentPx.snapTo(restingTargetPx)
+                } else {
+                    sheetExtentPx.animateTo(
+                        restingTargetPx,
+                        spring(dampingRatio = Spring.DampingRatioLowBouncy),
+                    )
+                }
             }
         } else {
             if (isClosing) {

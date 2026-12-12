@@ -1,5 +1,6 @@
 package io.furryr.addon.browser.http
 
+import io.furryr.addon.browser.DownloadsActivity
 import io.furryr.addon.browser.R
 import android.app.Notification
 import android.app.NotificationChannel
@@ -15,8 +16,6 @@ import androidx.core.app.NotificationCompat
 import io.furryr.file.addon.AddonService
 import io.furryr.file.addon.AddonServiceHost
 import io.furryr.file.addon.App
-import io.furryr.file.addon.api.TransferAccess
-import io.furryr.file.addon.api.TransferProgress
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -30,7 +29,7 @@ import kotlinx.coroutines.launch
  * Foreground anchor for remote HTTP(S) block reads, owned by the browser addon.
  *
  * The addon provider may be read long after the activity is gone; this service
- * keeps the process alive and mirrors [TransferAccess.progress] as one ongoing
+ * keeps the process alive and mirrors [WebTransfers.progress] as one ongoing
  * notification per active handle.
  */
 class WebTransferService : AddonService {
@@ -62,11 +61,11 @@ class WebTransferService : AddonService {
         this.context = context.applicationContext
         createChannel()
         if (!foreground) {
-            val fallback = TransferAccess.progress.value.firstOrNull()
+            val fallback = WebTransfers.progress.value.firstOrNull()
             if (fallback != null) render(listOf(fallback)) else placeholder()
         }
         scope.launch {
-            TransferAccess.progress.collect { transfers ->
+            WebTransfers.progress.collect { transfers ->
                 val active = transfers.filter { it.reading > 0 }
                 if (active.isEmpty()) scheduleIdleStop() else render(active)
             }
@@ -103,19 +102,19 @@ class WebTransferService : AddonService {
         if (idleJob != null) return
         idleJob = scope.launch {
             delay(IDLE_STOP_MS)
-            if (TransferAccess.progress.value.none { it.reading > 0 }) {
+            if (WebTransfers.progress.value.none { it.reading > 0 }) {
                 app?.stopService(WebTransferService::class.java)
             }
         }
     }
 
-    private fun render(transfers: List<TransferProgress>) {
+    private fun render(transfers: List<BrowserTransfer>) {
         if (transfers.isEmpty()) return
         idleJob?.cancel()
         idleJob = null
 
         val manager = context?.getSystemService(NotificationManager::class.java) ?: return
-        val current = LinkedHashMap<Int, TransferProgress>()
+        val current = LinkedHashMap<Int, BrowserTransfer>()
         for (transfer in transfers) current[idFor(transfer.id)] = transfer
 
         val primary = current.entries.first()
@@ -158,7 +157,7 @@ class WebTransferService : AddonService {
             .build()
     }
 
-    private fun buildNotification(transfer: TransferProgress): Notification {
+    private fun buildNotification(transfer: BrowserTransfer): Notification {
         val res = resources
         val title = res?.getString(
             if (transfer.onDemand) R.string.web_download_on_demand_title
@@ -186,10 +185,21 @@ class WebTransferService : AddonService {
 
     private fun contentIntent(): PendingIntent {
         val context = requireContext()
+        val intent = app?.let { owner ->
+            runCatching {
+                val host = context.packageName
+                Intent().setClassName(host, "$host.AddonStandardActivityStub")
+                    .putExtra("io.furryr.file.addon.id", owner.addonId)
+                    .putExtra("io.furryr.file.addon.class", DownloadsActivity::class.java.name)
+            }.getOrNull()
+        }
+        if (intent != null) {
+            intent.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
         return PendingIntent.getActivity(
             context,
             0,
-            Intent().setClassName(context.applicationInfo.packageName, "io.furryr.file.MainActivity").apply {
+            intent ?: Intent().setClassName(context.applicationInfo.packageName, "io.furryr.file.MainActivity").apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
             },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,

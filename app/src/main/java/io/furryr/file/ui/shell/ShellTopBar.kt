@@ -39,8 +39,6 @@ import io.furryr.file.R
 import io.furryr.file.core.DirectoryStats
 import io.furryr.file.model.FileTab
 import io.furryr.file.model.OperationProgress
-import io.furryr.file.addon.api.TransferProgress
-import io.furryr.file.addon.api.TransferAccess
 import io.furryr.file.addon.api.RendererBase
 import io.furryr.file.addon.api.RendererMenuItem
 import io.furryr.file.render.RendererMenuItemRow
@@ -74,7 +72,6 @@ internal fun ShellTopBar(
     operationProgress: OperationProgress?,
     operationHidden: Boolean,
     copyMode: Boolean,
-    remoteTransfers: List<TransferProgress>,
     loadProgress: Int?,
     suggestionSource: PathSuggestionSource,
     suggestionAnchor: Rect?,
@@ -90,26 +87,6 @@ internal fun ShellTopBar(
 ) {
     val webLoading = loadProgress != null
     val webProgress = (loadProgress ?: 0) / 100f
-    // Idle handles stay registered until they close, so track the
-    // one that produced the newest block instead of summing all.
-    val transfer = remoteTransfers.maxByOrNull { it.updatedAt }
-    val transferReading = (transfer?.reading ?: 0) > 0
-    var transferLinger by remember { mutableStateOf(false) }
-    // The strip disappears right after the last block lands, but a
-    // short hold keeps it from flickering between 128 KiB blocks.
-    LaunchedEffect(remoteTransfers) {
-        if (transferReading) {
-            transferLinger = true
-        } else if (transferLinger) {
-            delay(700)
-            transferLinger = false
-        }
-    }
-    val transferProgress = if (transfer != null && transfer.totalBytes > 0L) {
-        (transfer.fetchedBytes.toFloat() / transfer.totalBytes).coerceIn(0f, 1f)
-    } else {
-        0f
-    }
     var showMoreMenu by remember(activeTab.currentPage.id) { mutableStateOf(false) }
     var menuChildren by remember(activeTab.currentPage.id) { mutableStateOf<List<RendererMenuItem>?>(null) }
     Column(
@@ -133,15 +110,6 @@ internal fun ShellTopBar(
                     .fillMaxWidth()
                     .height(2.dp)
                     .background(MaterialTheme.colorScheme.primary)
-            )
-        } else if (transfer != null && (transferReading || transferLinger)) {
-            // Remote block reads share the same 2 dp strip as page
-            // and copy progress: one bar, no extra layout.
-            LinearProgressIndicator(
-                progress = { transferProgress },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(2.dp),
             )
         } else if (webLoading) {
             // Same top strip as copy/move progress, so page loading

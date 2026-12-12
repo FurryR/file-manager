@@ -10,6 +10,7 @@ import io.furryr.file.addon.ConfigField
 import io.furryr.file.addon.ConfigType
 import io.furryr.file.addon.api.BookmarkAccess
 import io.furryr.file.addon.api.FactoryBinding
+import io.furryr.file.addon.api.PageIcon
 import io.furryr.file.addon.api.RendererMenuItem
 import io.furryr.file.adblock.AdBlockEngine
 import io.furryr.file.adblock.AdBlockSettings
@@ -22,6 +23,7 @@ import io.furryr.file.userscript.UserScriptStore
 import io.furryr.addon.browser.http.HttpProvider
 import io.furryr.addon.browser.http.WebLabels
 import io.furryr.addon.browser.http.WebTransferService
+import io.furryr.addon.browser.http.WebTransfers
 import io.furryr.file.addon.api.location.LocationStore
 import io.furryr.file.provider.ProviderSchemes
 import android.webkit.WebView
@@ -40,13 +42,33 @@ class BrowserAddon : Addon {
         WebLabels.resources = app.resources
         val store = app.require(LocationStore::class.java)
         app.drawerSection("network", { app.text("drawer_group_network") }, order = 20)
+        app.actions("drawer.tools", object : Action, DescribedAction {
+            override val id: String = "browser.downloads"
+            override val label: String get() = app.text("downloads_title")
+            override val icon = PageIcon.Vector(Icons.Filled.Download)
+            override val description: String? get() = app.text("downloads_desc")
+            override fun state(context: ActionContext) = ActionState()
+            override suspend fun invoke(context: ActionContext): Result<Unit> =
+                app.startActivity(context.context, DownloadsActivity::class.java)
+        })
         app.world { files ->
-            val provider = HttpProvider(ProviderSchemes.web, store) { key -> app.text(key) }
+            val provider = HttpProvider(
+                webSchemes = ProviderSchemes.web,
+                store = store,
+                text = { key -> app.text(key) },
+                cacheDir = app.context.cacheDir,
+            )
             for (scheme in provider.schemes) files.vfs.register(scheme, provider)
         }
         WebTransferService.app = app
         WebTransferService.resources = app.resources
-        app.transfers {
+        WebTransfers.setThreads(
+            (app.configValue("download_threads") ?: "4").toIntOrNull() ?: 4,
+        )
+        WebTransfers.setFiles(
+            (app.configValue("download_files") ?: "3").toIntOrNull() ?: 3,
+        )
+        WebTransfers.startService = {
             app.startService(WebTransferService::class.java)
         }
         for (mime in listOf("text/html", "application/xhtml+xml")) {
@@ -62,10 +84,9 @@ class BrowserAddon : Addon {
         app.binding(BrowserHost::class.java, AddonBrowserHost(app))
         app.backup(BrowserBackup)
         app.clearData {
-            for (name in listOf("search_settings", "adblock_settings", "userscript_settings")) {
-                context.getSharedPreferences(name, android.content.Context.MODE_PRIVATE)
-                    .edit().clear().commit()
-            }
+            BrowserDatabase.reset()
+            context.getSharedPreferences("search_settings", android.content.Context.MODE_PRIVATE)
+                .edit().clear().commit()
             java.io.File(context.filesDir, "userscripts").deleteRecursively()
             java.io.File(context.filesDir, "adblock").deleteRecursively()
             android.webkit.WebStorage.getInstance().deleteAllData()
@@ -100,6 +121,38 @@ class BrowserAddon : Addon {
                 SearchSettings.suggestionsEnabled(context).toString(),
                 priority = 500,
             ),
+        )
+        app.config(
+            "browse",
+            ConfigField(
+                "download_threads",
+                ConfigType.INTEGER,
+                { app.text("settings_download_threads") },
+                { app.text("settings_download_threads_desc") },
+                "4",
+                min = 1,
+                max = 16,
+                priority = 450,
+            ),
+            onChange = { _, value ->
+                WebTransfers.setThreads(value?.toIntOrNull() ?: 4)
+            },
+        )
+        app.config(
+            "browse",
+            ConfigField(
+                "download_files",
+                ConfigType.INTEGER,
+                { app.text("settings_download_files") },
+                { app.text("settings_download_files_desc") },
+                "3",
+                min = 1,
+                max = 8,
+                priority = 440,
+            ),
+            onChange = { _, value ->
+                WebTransfers.setFiles(value?.toIntOrNull() ?: 3)
+            },
         )
         app.settingsAction(
             "browse",

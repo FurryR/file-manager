@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="addon_name">ストレージアクセスフレームワーク</string>
+    <string name="addon_name">SAF ストレージ</string>
     <string name="addon_description">Android のシステムファイル選択画面で選んだフォルダーに、許可された権限でアクセスします。</string>
-    <string name="saf_provider_label">SAF ロケーション</string>
+    <string name="saf_provider_label">SAF の場所</string>
     <string name="saf_location_title">SAF ツリー</string>
     <string name="saf_location_desc">システムのファイル選択画面で許可されたフォルダー。</string>
     <string name="saf_location_name">名前</string>

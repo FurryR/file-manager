@@ -33,8 +33,7 @@ class AgentAddon : Addon {
         val addonResources = app.resources
         app.backup(AgentBackup)
         app.clearData {
-            app.context.getSharedPreferences(AgentSettings.PREFS, android.content.Context.MODE_PRIVATE)
-                .edit().clear().commit()
+            AgentDatabase.reset()
             java.io.File(app.context.filesDir, "agent").deleteRecursively()
         }
         app.settingsAction(

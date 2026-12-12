@@ -34,7 +34,7 @@ object OperationNotification {
         }
     }
 
-    fun show(context: Context, isCopy: Boolean, fromName: String) {
+    fun show(context: Context, progress: OperationProgress, fromName: String) {
         val intent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
             putExtra("show_operation", true)
@@ -43,17 +43,40 @@ object OperationNotification {
             context, 0, intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
+        val cancelIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra("cancel_operation", true)
+        }
+        val cancel = PendingIntent.getActivity(
+            context, 1, cancelIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
 
-        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setContentTitle(context.getString(if (isCopy) R.string.copying_title else R.string.moving_title))
-            .setContentText(context.getString(if (isCopy) R.string.copying_notification_text else R.string.moving_notification_text, fromName))
+        val builder = NotificationCompat.Builder(context, CHANNEL_ID)
+            .setContentTitle(context.getString(if (progress.isCopy) R.string.copying_title else R.string.moving_title))
+            .setContentText(
+                context.getString(
+                    if (progress.isCopy) R.string.copying_notification_text else R.string.moving_notification_text,
+                    fromName,
+                )
+            )
             .setSmallIcon(android.R.drawable.ic_menu_upload)
             .setContentIntent(pendingIntent)
+            .addAction(android.R.drawable.ic_menu_close_clear_cancel, context.getString(R.string.cancel), cancel)
+            .setOnlyAlertOnce(true)
             .setOngoing(true)
-            .build()
+
+        if (progress.totalBytes > 0L) {
+            val percent = (progress.copiedBytes * 100 / progress.totalBytes)
+                .toInt()
+                .coerceIn(0, 100)
+            builder.setProgress(100, percent, false)
+        } else {
+            builder.setProgress(0, 0, true)
+        }
 
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        nm.notify(NOTIFICATION_ID, notification)
+        nm.notify(NOTIFICATION_ID, builder.build())
     }
 
     fun cancel(context: Context) {

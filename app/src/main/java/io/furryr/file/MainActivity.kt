@@ -38,6 +38,10 @@ class MainActivity : ComponentActivity() {
     internal var terminalOpenRequest by mutableIntStateOf(0)
         private set
 
+    /** Notification cancel action delivered to the running copy/move. */
+    internal var cancelOperationRequest by mutableIntStateOf(0)
+        private set
+
     /** A file or link another app asked this one to show. */
     internal var openRequest by mutableStateOf<OpenRequest?>(null)
         private set
@@ -66,6 +70,9 @@ class MainActivity : ComponentActivity() {
         if (intent?.getBooleanExtra("show_operation", false) == true) {
             pendingReopenOperation = true
         }
+        if (intent?.getBooleanExtra("cancel_operation", false) == true) {
+            cancelOperationRequest++
+        }
 
         val prefs = getSharedPreferences("settings", MODE_PRIVATE)
         // chrome://inspect over adb.
@@ -93,6 +100,7 @@ class MainActivity : ComponentActivity() {
                                 world = world,
                                 darkTheme = darkTheme,
                                 terminalOpenRequest = terminalOpenRequest,
+                                cancelOperationRequest = cancelOperationRequest,
                                 openRequest = openRequest,
                                 onToggleTheme = {
                                     darkTheme = !darkTheme
@@ -112,6 +120,9 @@ class MainActivity : ComponentActivity() {
         handleIntent(intent)
         if (intent.getBooleanExtra("show_operation", false)) {
             pendingReopenOperation = true
+        }
+        if (intent.getBooleanExtra("cancel_operation", false)) {
+            cancelOperationRequest++
         }
     }
 

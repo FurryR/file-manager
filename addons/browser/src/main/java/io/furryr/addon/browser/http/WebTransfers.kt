@@ -1,10 +1,12 @@
 package io.furryr.addon.browser.http
 
 import android.util.Log
-import io.furryr.file.addon.api.TransferAccess
-import io.furryr.file.addon.api.TransferProgress
+import io.furryr.addon.browser.http.BrowserTransfer
+import java.io.IOException
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 
 /**
  * Live block-read progress for remote HTTP(S) handles.
@@ -20,7 +22,30 @@ import java.util.concurrent.TimeUnit
  * activity. Active reads also keep the browser-owned foreground notification
  * alive through the starter installed when the browser addon registers.
  */
+/** One live HTTP handle, as the download list and the shell strip show it. */
+internal data class BrowserTransfer(
+    val id: Long,
+    val url: String,
+    val name: String,
+    val onDemand: Boolean,
+    val fetchedBytes: Long,
+    val totalBytes: Long,
+    val reading: Int,
+    val updatedAt: Long,
+    val paused: Boolean = false,
+)
+
+/**
+ * Process-wide HTTP transfer registry.
+ */
 internal object WebTransfers {
+    private val state = MutableStateFlow<List<BrowserTransfer>>(emptyList())
+
+    /** The live handles; consumed by the download page and the notification service. */
+    val progress: StateFlow<List<BrowserTransfer>> = state
+
+    /** Installed by the browser addon; starts the foreground transfer service. */
+    var startService: (() -> Unit)? = null
 
     private class Entry(
         val id: Long,
@@ -30,12 +55,21 @@ internal object WebTransfers {
         val totalBytes: Long,
         var fetchedBytes: Long = 0L,
         var reading: Int = 0,
+        var paused: Boolean = false,
+        var cancelled: Boolean = false,
         var updatedAt: Long = System.nanoTime(),
     )
 
     private val lock = Any()
     private val entries = LinkedHashMap<Long, Entry>()
     private var nextId = 1L
+
+    /** Parallel block reads inside one file. */
+    private var threads = 4
+
+    /** Files allowed to read at the same time; the rest wait in [readStarted]. */
+    private var files = 3
+    private val activeFiles = HashSet<Long>()
     private var lastPublishedAt = 0L
     private var lastServiceAt = 0L
     private var publishScheduled = false
@@ -64,6 +98,54 @@ internal object WebTransfers {
     fun close(id: Long) {
         synchronized(lock) {
             entries.remove(id)
+            activeFiles -= id
+            (lock as Object).notifyAll()
+            publish(force = true)
+        }
+    }
+
+    /** Parallel block reads inside one file. New handles pick the value up. */
+    fun setThreads(value: Int) {
+        synchronized(lock) {
+            threads = value.coerceIn(1, 16)
+            (lock as Object).notifyAll()
+        }
+    }
+
+    /** Files allowed to download at once; further handles wait for a slot. */
+    fun setFiles(value: Int) {
+        synchronized(lock) {
+            files = value.coerceIn(1, 16)
+            (lock as Object).notifyAll()
+        }
+    }
+
+    /** Snapshot for a new range handle's worker pool. */
+    val blockThreads: Int get() = synchronized(lock) { threads }
+
+    fun pause(id: Long) {
+        synchronized(lock) {
+            val entry = entries[id] ?: return
+            entry.paused = true
+            publish(force = true)
+        }
+    }
+
+    fun resume(id: Long) {
+        synchronized(lock) {
+            val entry = entries[id] ?: return
+            entry.paused = false
+            (lock as Object).notifyAll()
+            publish(force = true)
+        }
+    }
+
+    fun cancel(id: Long) {
+        synchronized(lock) {
+            val entry = entries[id] ?: return
+            entry.cancelled = true
+            entry.paused = false
+            (lock as Object).notifyAll()
             publish(force = true)
         }
     }
@@ -72,6 +154,22 @@ internal object WebTransfers {
         var ensure = false
         synchronized(lock) {
             val entry = entries[id] ?: return
+            while (true) {
+                while (entry.paused && !entry.cancelled) awaitLock()
+                if (entry.cancelled) throw IOException("download cancelled")
+                if (entry.reading >= threads) {
+                    awaitLock()
+                    continue
+                }
+                // A handle that is not reading yet takes one of the file slots,
+                // so the file limit bounds downloads, not blocks in flight.
+                if (entry.reading == 0 && activeFiles.size >= files) {
+                    awaitLock()
+                    continue
+                }
+                break
+            }
+            if (entry.reading == 0) activeFiles += id
             entry.reading++
             entry.updatedAt = System.nanoTime()
             val now = System.nanoTime()
@@ -80,6 +178,16 @@ internal object WebTransfers {
             publish(force = false)
         }
         if (ensure) ensureService()
+    }
+
+    /** Caller holds [lock]; releases it while waiting for a permit or a resume. */
+    private fun awaitLock() {
+        try {
+            (lock as Object).wait()
+        } catch (interrupted: InterruptedException) {
+            Thread.currentThread().interrupt()
+            throw IOException("download interrupted", interrupted)
+        }
     }
 
     /** Count bytes that arrived; the caller clamps at the handle's total. */
@@ -95,14 +203,18 @@ internal object WebTransfers {
 
     fun readFinished(id: Long) {
         synchronized(lock) {
-            val entry = entries[id] ?: return
-            entry.reading = (entry.reading - 1).coerceAtLeast(0)
-            publish(force = false)
+            val entry = entries[id]
+            if (entry != null) {
+                entry.reading = (entry.reading - 1).coerceAtLeast(0)
+                if (entry.reading == 0) activeFiles -= id
+                publish(force = false)
+            }
+            (lock as Object).notifyAll()
         }
     }
 
     private fun ensureService() {
-        val starter = TransferAccess.ensureRunning ?: return
+        val starter = startService ?: return
         runCatching { starter() }
             .onFailure { Log.w("WebTransfers", "foreground transfer service start failed", it) }
     }
@@ -128,8 +240,8 @@ internal object WebTransfers {
     /** Caller holds [lock]. */
     private fun flush() {
         lastPublishedAt = System.nanoTime()
-        TransferAccess.publish(entries.values.map {
-            TransferProgress(
+        state.value = entries.values.filter { !it.cancelled }.map {
+            BrowserTransfer(
                 id = it.id,
                 url = it.url,
                 name = it.name,
@@ -138,8 +250,9 @@ internal object WebTransfers {
                 totalBytes = it.totalBytes,
                 reading = it.reading,
                 updatedAt = it.updatedAt,
+                paused = it.paused,
             )
-        })
+        }
     }
 
     private const val PUBLISH_INTERVAL_NS = 100_000_000L

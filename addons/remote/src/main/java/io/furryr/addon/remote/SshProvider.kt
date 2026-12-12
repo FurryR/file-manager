@@ -317,14 +317,22 @@ internal class SshProvider(
             }
         }
 
-    /** Only this SSH connection's own entries exist in its shell. */
+    /**
+     * Only this SSH connection's own entries exist in its shell.
+     *
+     * The comparison is address-only on purpose: the shell asks for this while
+     * composing the toolbar, so it must not read the encrypted location store
+     * (a SQLite query plus one Keystore AES decryption per connection) or the
+     * whole UI stalls on every recomposition.
+     */
     override fun terminalPath(cwd: VFolder, node: VNode): String? {
         if (node.provider !== this) return null
-        return runCatching {
-            val target = resolve(innerPath(cwd.path)).first
-            val (location, remote) = resolve(innerPath(node.path))
-            if (location.id == target.id) remote else null
-        }.getOrNull()
+        val target = cwd.path
+        val remote = node.path
+        if (remote.scheme != target.scheme) return null
+        if (remote.userInfo != target.userInfo) return null
+        if (remote.host != target.host || remote.port != target.port) return null
+        return "/" + remote.segmentList.joinToString("/")
     }
 
     private fun candidates(): List<SshLocation> =

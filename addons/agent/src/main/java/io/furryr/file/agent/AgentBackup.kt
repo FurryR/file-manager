@@ -48,14 +48,14 @@ internal object AgentBackup : Backup {
     private fun directory(app: App): File = File(app.context.filesDir, SESSIONS)
 
     private fun exportPrefs(context: Context): JSONObject = JSONObject().apply {
-        for ((key, value) in context.getSharedPreferences(AgentSettings.PREFS, Context.MODE_PRIVATE).all) {
+        for ((key, value) in AgentSettings.values(context)) {
             put(key, encode(value))
         }
     }
 
     private fun restorePrefs(context: Context, prefs: JSONObject?) {
         if (prefs == null) return
-        val editor = context.getSharedPreferences(AgentSettings.PREFS, Context.MODE_PRIVATE).edit()
+        val editor = AgentSettings.editor(context)
         for (key in prefs.keys()) {
             val entry = prefs.getJSONObject(key)
             when (entry.getString("type")) {

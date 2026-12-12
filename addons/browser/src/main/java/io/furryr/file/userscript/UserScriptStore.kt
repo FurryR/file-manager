@@ -2,6 +2,7 @@ package io.furryr.file.userscript
 
 import android.content.Context
 import android.net.Uri
+import io.furryr.addon.browser.BrowserDatabase
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
@@ -18,8 +19,8 @@ import java.util.zip.GZIPInputStream
 /**
  * File-backed user-script store. Script bodies, `@require`/`@resource` data and
  * GM values are ordinary files under `filesDir/userscripts/`, so the built-in
- * editor can open and change a script in place. Metadata stays in
- * `SharedPreferences("userscript_settings")`.
+ * editor can open and change a script in place. Metadata lives in this addon's
+ * database.
  */
 object UserScriptStore {
     internal const val PREFS = "userscript_settings"
@@ -34,7 +35,7 @@ object UserScriptStore {
 
     /** Number of installed scripts, for the settings row. */
     fun count(context: Context): Int =
-        runCatching { JSONArray(prefs(context).getString(KEY_SCRIPTS, "[]")).length() }
+        runCatching { JSONArray(BrowserDatabase.get(context, key()) ?: "[]").length() }
             .getOrDefault(0)
 
     /** Public so the settings row can open the source in the editor. */
@@ -270,11 +271,10 @@ object UserScriptStore {
         return newest
     }
 
-    private fun prefs(context: Context) =
-        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    private fun key() = "$PREFS.$KEY_SCRIPTS"
 
     private fun readScripts(context: Context): List<UserScript> {
-        val raw = prefs(context).getString(KEY_SCRIPTS, null) ?: return emptyList()
+        val raw = BrowserDatabase.get(context, key()) ?: return emptyList()
         val array = JSONArray(raw)
         return buildList {
             for (index in 0 until array.length()) {
@@ -327,7 +327,7 @@ object UserScriptStore {
                     .put("updated_at", script.updatedAt),
             )
         }
-        prefs(context).edit().putString(KEY_SCRIPTS, array.toString()).apply()
+        BrowserDatabase.put(context, key(), array.toString())
     }
 
     private fun writeParts(

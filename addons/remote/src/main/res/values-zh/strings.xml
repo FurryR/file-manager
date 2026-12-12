@@ -54,6 +54,9 @@
     <string name="remote_alist_desc">连接 AList 文件服务。</string>
     <string name="remote_error_host">请输入主机</string>
     <string name="remote_error_username">请输入用户名</string>
+    <string name="remote_error_ssh_target">请输入主机、端口和用户名</string>
+    <string name="remote_error_base_path">起始目录必须是绝对路径</string>
+    <string name="remote_error_alist_endpoint">请输入有效的 AList 服务器地址</string>
     <string name="remote_host_changed">SSH 主机密钥发生变化，连接已阻止。请联系服务器管理员核实。\n新指纹：%1$s</string>
     <string name="remote_directory_password_title">需要目录密码</string>
     <string name="remote_host_required">连接前需要验证此 SSH 主机密钥。</string>

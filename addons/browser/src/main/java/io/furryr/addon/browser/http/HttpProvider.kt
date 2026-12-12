@@ -25,7 +25,6 @@ import io.furryr.file.core.model.FileEntry
 import io.furryr.file.core.model.ProviderStat
 import io.furryr.file.core.source.FileSource
 import io.furryr.file.core.source.OpenMode
-import io.furryr.file.core.source.StreamFileSource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
@@ -49,6 +48,7 @@ internal class HttpProvider(
     private val webSchemes: Set<String>,
     private val store: LocationStore,
     private val text: (String) -> String,
+    private val cacheDir: java.io.File,
 ) : FileProvider, LocationSupport, io.furryr.file.addon.api.location.LocationEditing {
     override val schemes: Set<String> get() = webSchemes
 
@@ -257,14 +257,28 @@ internal class HttpProvider(
                 val meta = HttpFacts.probe(path, headers)
                 val displayName = meta.fileName ?: WebRequest.displayName(path)
                 if (meta.seekable && meta.size > 0L) {
-                    HttpRangeSource(path, meta.size, headers, displayName)
+                    val blocks = HttpBlockCache(
+                        root = java.io.File(cacheDir, "http-blocks"),
+                        url = path,
+                        size = meta.size,
+                        etag = meta.etag,
+                        lastModified = meta.lastModified,
+                    ).also {
+                        it.prepare()
+                        HttpBlockCache.trim(java.io.File(cacheDir, "http-blocks"))
+                    }
+                    HttpRangeSource(
+                        url = path,
+                        size = meta.size,
+                        headers = headers,
+                        name = displayName,
+                        cache = blocks,
+                        validator = meta.etag ?: meta.lastModified,
+                    )
                 } else {
                     HttpStreamSource(
-                        inner = StreamFileSource(
-                            inputStream = HttpFacts.openStream(path, headers),
-                            size = meta.size.coerceAtLeast(0L),
-                            absolutePath = path,
-                        ),
+                        stream = HttpFacts.openStream(path, headers),
+                        size = meta.size.coerceAtLeast(0L),
                         url = path,
                         name = displayName,
                     )

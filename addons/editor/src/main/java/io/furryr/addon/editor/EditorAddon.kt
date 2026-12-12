@@ -31,12 +31,7 @@ class EditorAddon : Addon {
         EditorText.install(app)
         EditorAssets.install(app.assets)
         app.backup(EditorBackup)
-        app.clearData {
-            app.context.getSharedPreferences(
-                io.furryr.file.lsp.LspConfigStore.PREFS,
-                android.content.Context.MODE_PRIVATE,
-            ).edit().clear().commit()
-        }
+        app.clearData { io.furryr.file.lsp.LspDatabase.reset() }
         EditorDaemon.api = app.api(DaemonApi::class.java)
         for (mime in ContentTypes.mimes) {
             if (ContentTypes.isHtmlMime(mime)) continue

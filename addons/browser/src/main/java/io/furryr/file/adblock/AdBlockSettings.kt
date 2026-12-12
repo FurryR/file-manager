@@ -3,6 +3,7 @@ package io.furryr.file.adblock
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
+import io.furryr.addon.browser.BrowserDatabase
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
@@ -42,8 +43,8 @@ data class AdBlockUpdateReport(
 /**
  * Filter-list configuration and cache files for the browser's ad blocker.
  *
- * Preferences live in `SharedPreferences("adblock_settings")`; list bodies
- * live under `filesDir/adblock/lists/` (text the editor can open) and the
+ * Preferences live in this addon's `browser.db` (`settings(id, value)`); list
+ * bodies live under `filesDir/adblock/lists/` (text the editor can open) and the
  * serialized engine under `cacheDir/adblock/`. The store never owns the
  * engine: [AdBlockEngine] builds and installs it.
  */
@@ -86,21 +87,20 @@ object AdBlockSettings {
         ),
     )
 
-    private fun prefs(context: Context) =
-        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    private fun key(name: String) = "$PREFS.$name"
 
-    fun isEnabled(context: Context): Boolean = prefs(context).getBoolean(KEY_ENABLED, false)
+    fun isEnabled(context: Context): Boolean = BrowserDatabase.getBoolean(context, key(KEY_ENABLED), false)
 
     fun setEnabled(context: Context, enabled: Boolean) {
-        prefs(context).edit().putBoolean(KEY_ENABLED, enabled).apply()
+        BrowserDatabase.putBoolean(context, key(KEY_ENABLED), enabled)
     }
 
-    fun lastUpdate(context: Context): Long = prefs(context).getLong(KEY_LAST_UPDATE, 0L)
+    fun lastUpdate(context: Context): Long = BrowserDatabase.getLong(context, key(KEY_LAST_UPDATE), 0L)
 
     /** All configured lists, with built-ins added on first use. */
     @Synchronized
     fun lists(context: Context): List<AdBlockList> {
-        val stored = prefs(context).getString(KEY_LISTS, null)
+        val stored = BrowserDatabase.get(context, key(KEY_LISTS))
         val current = if (stored == null) {
             mutableListOf<AdBlockList>()
         } else {
@@ -135,7 +135,7 @@ object AdBlockSettings {
                     .put("hosts", list.hosts),
             )
         }
-        prefs(context).edit().putString(KEY_LISTS, array.toString()).apply()
+        BrowserDatabase.put(context, key(KEY_LISTS), array.toString())
     }
 
     @Synchronized
@@ -252,7 +252,7 @@ object AdBlockSettings {
         }
         if (!hasBody) error("No filter list could be loaded")
         AdBlockEngine.rebuildNow(context).getOrThrow()
-        prefs(context).edit().putLong(KEY_LAST_UPDATE, System.currentTimeMillis()).apply()
+        BrowserDatabase.putLong(context, key(KEY_LAST_UPDATE), System.currentTimeMillis())
         return AdBlockUpdateReport(updated = updated, failed = failed)
     }
 

@@ -54,6 +54,9 @@
     <string name="remote_alist_desc">Connect to an AList file service.</string>
     <string name="remote_error_host">Host is required</string>
     <string name="remote_error_username">Username is required</string>
+    <string name="remote_error_ssh_target">Host, port and username are required</string>
+    <string name="remote_error_base_path">The starting directory must be an absolute path</string>
+    <string name="remote_error_alist_endpoint">Enter a valid AList server URL</string>
     <string name="remote_host_changed">SSH host key changed. The connection is blocked. Verify the server with its administrator.\nNew fingerprint: %1$s</string>
     <string name="remote_directory_password_title">Directory password required</string>
     <string name="remote_host_required">This SSH host key must be verified before connecting.</string>

@@ -3,7 +3,6 @@ package io.furryr.addon.remote
 import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
-import android.util.AtomicFile
 import android.util.Base64
 import io.furryr.addon.remote.api.AlistLocation
 import io.furryr.addon.remote.api.SshLocation
@@ -12,7 +11,6 @@ import io.furryr.file.provider.model.FtpServer
 import io.furryr.file.provider.model.SftpServer
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.File
 import java.security.KeyStore
 import java.security.MessageDigest
 import java.util.Locale
@@ -26,8 +24,8 @@ import javax.crypto.spec.GCMParameterSpec
  * Encrypted remote credentials: identities and trusted SSH host keys.
  *
  * A connection payload stores only an identity id; the secret itself and the
- * host key live here. The file is AES/GCM encrypted with an Android Keystore
- * key and never enters Android backup.
+ * host key live here. The envelope is AES/GCM encrypted with an Android Keystore
+ * key and stored in this addon's database, never in Android backup.
  */
 internal object RemoteSecrets {
     data class Identity(
@@ -48,7 +46,7 @@ internal object RemoteSecrets {
     }
 
     private const val ALIAS = "io.furryr.file.addon.remote.secrets"
-    private lateinit var storage: AtomicFile
+    private lateinit var context: Context
     private var store: LocationStore? = null
     private var loaded = false
     private var savedIdentities = emptyList<Identity>()
@@ -56,7 +54,8 @@ internal object RemoteSecrets {
 
     @Synchronized
     fun configure(context: Context, locations: LocationStore) {
-        storage = AtomicFile(File(context.noBackupFilesDir, "remote-secrets.enc"))
+        this.context = context.applicationContext
+        RemoteDatabase.reset()
         store = locations
         loaded = false
         savedIdentities = emptyList()
@@ -218,8 +217,8 @@ internal object RemoteSecrets {
     private fun load() {
         if (loaded) return
         loaded = true
-        if (!storage.baseFile.exists()) return
-        val root = JSONObject(decrypt())
+        val envelope = RemoteDatabase.envelope(context) ?: return
+        val root = JSONObject(decrypt(envelope))
         savedIdentities = root.optJSONArray("identities")?.let { rows ->
             (0 until rows.length()).map { index ->
                 rows.getJSONObject(index).let { row ->
@@ -242,11 +241,11 @@ internal object RemoteSecrets {
         }.orEmpty()
     }
 
-    private fun decrypt(): String {
-        val envelope = storage.openRead().use { JSONObject(it.readBytes().toString(Charsets.UTF_8)) }
+    private fun decrypt(envelope: ByteArray): String {
+        val root = JSONObject(envelope.toString(Charsets.UTF_8))
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, decode(envelope.getString("iv"))))
-        return String(cipher.doFinal(decode(envelope.getString("data"))), Charsets.UTF_8)
+        cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, decode(root.getString("iv"))))
+        return String(cipher.doFinal(decode(root.getString("data"))), Charsets.UTF_8)
     }
 
     private fun write() {
@@ -278,14 +277,10 @@ internal object RemoteSecrets {
         val envelope = JSONObject()
             .put("iv", encode(cipher.iv))
             .put("data", encode(cipher.doFinal(payload.toString().toByteArray(Charsets.UTF_8))))
-        val output = storage.startWrite()
-        try {
-            output.write(envelope.toString().toByteArray(Charsets.UTF_8))
-            storage.finishWrite(output)
-        } catch (failure: Throwable) {
-            storage.failWrite(output)
-            throw failure
-        }
+        RemoteDatabase.writeEnvelope(
+            context,
+            envelope.toString().toByteArray(Charsets.UTF_8),
+        )
     }
 
     private fun key(): SecretKey {

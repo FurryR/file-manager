@@ -21,6 +21,9 @@
     <string name="wizard_backend_no_root">未检测到 root 权限。</string>
     <string name="wizard_create_button">创建</string>
     <string name="wizard_creating">创建中</string>
+    <string name="wizard_create_done">容器已创建</string>
+    <string name="wizard_close">关闭</string>
+    <string name="creation_channel_name">容器创建</string>
     <string name="cancel">取消</string>
     <string name="confirm">确定</string>
     <string name="drawer_group_container">容器</string>

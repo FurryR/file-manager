@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import io.furryr.file.AddonHost
 import io.furryr.file.R
+import io.furryr.file.ui.util.errorText
 import io.furryr.file.addon.ActionContext
 import io.furryr.file.addon.AddonRegistry
 import io.furryr.file.addon.ConfigEntry
@@ -178,7 +179,7 @@ private fun AddonConfigRow(registry: AddonRegistry, entry: ConfigEntry, onChange
                     onFailure = { failure ->
                         Toast.makeText(
                             context,
-                            context.getString(R.string.settings_config_failed) + ": " + failure.localizedMessage,
+                            context.getString(R.string.settings_config_failed) + ": " + context.errorText(failure),
                             Toast.LENGTH_LONG,
                         ).show()
                     },

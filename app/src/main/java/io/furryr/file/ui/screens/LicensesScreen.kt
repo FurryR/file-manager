@@ -85,7 +85,7 @@ private val FALLBACK_LICENSES = listOf(
 )
 
 @Composable
-fun LicensesScreen(modifier: Modifier = Modifier) {
+fun LicensesScreen(query: String = "", modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val rows = remember(context) {
         @Suppress("DEPRECATION")
@@ -94,9 +94,18 @@ fun LicensesScreen(modifier: Modifier = Modifier) {
             if (entry.name == "File") entry.copy(version = version) else entry
         }
     }
-    val sections = remember(rows) {
+    val sections = remember(rows, query) {
         val order = listOf("Android / JVM", "Rust", "Bundled web", "Native")
-        rows.groupBy { it.group }
+        val needle = query.trim()
+        rows.filter { entry ->
+            needle.isEmpty() ||
+                entry.name.contains(needle, ignoreCase = true) ||
+                entry.license.contains(needle, ignoreCase = true) ||
+                entry.version?.contains(needle, ignoreCase = true) == true ||
+                entry.url?.contains(needle, ignoreCase = true) == true ||
+                entry.group?.contains(needle, ignoreCase = true) == true
+        }
+            .groupBy { it.group }
             .entries
             .sortedBy { (group, _) -> order.indexOf(group).let { if (it < 0) order.size else it } }
     }
@@ -114,6 +123,16 @@ fun LicensesScreen(modifier: Modifier = Modifier) {
                     style = MaterialTheme.typography.headlineSmall,
                     modifier = Modifier.padding(bottom = 16.dp)
                 )
+            }
+            if (sections.isEmpty() && query.isNotBlank()) {
+                item(key = "no-results") {
+                    Text(
+                        text = stringResource(R.string.no_results),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 12.dp),
+                    )
+                }
             }
             for ((group, entries) in sections) {
                 if (!group.isNullOrBlank()) {

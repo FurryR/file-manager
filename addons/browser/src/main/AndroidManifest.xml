@@ -37,5 +37,10 @@
             android:enableOnBackInvokedCallback="true"
             android:exported="false"
             android:theme="@android:style/Theme.Material.NoActionBar" />
+        <activity
+            android:name="io.furryr.addon.browser.DownloadsActivity"
+            android:enableOnBackInvokedCallback="true"
+            android:exported="false"
+            android:theme="@android:style/Theme.Material.NoActionBar" />
     </application>
 </manifest>

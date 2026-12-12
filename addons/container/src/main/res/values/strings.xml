@@ -21,6 +21,9 @@
     <string name="wizard_backend_no_root">No root access detected.</string>
     <string name="wizard_create_button">Create</string>
     <string name="wizard_creating">Creating</string>
+    <string name="wizard_create_done">Container created</string>
+    <string name="wizard_close">Close</string>
+    <string name="creation_channel_name">Container creation</string>
     <string name="cancel">Cancel</string>
     <string name="confirm">Confirm</string>
     <string name="drawer_group_container">Containers</string>

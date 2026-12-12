@@ -41,7 +41,6 @@ import io.furryr.file.addon.runtime.AddonGeneration
 import io.furryr.file.addon.runtime.AddonReloadParticipant
 import io.furryr.file.addon.runtime.AddonWorldException
 import io.furryr.file.addon.api.TerminalAccess
-import io.furryr.file.addon.api.TransferAccess
 import io.furryr.file.clipboard.ClipboardStore
 import io.furryr.file.shell.FileTabs
 import kotlinx.coroutines.runBlocking
@@ -124,8 +123,7 @@ object AddonHost {
     private fun checkReload() {
         if (!started) throw AddonHostReloadRefused(appContext.getString(R.string.addon_reload_not_started))
         if (externalResources) throw AddonHostReloadRefused(appContext.getString(R.string.addon_reload_external))
-        if (TransferAccess.progress.value.isNotEmpty() ||
-            TerminalAccess.api?.hasSessions() == true ||
+        if (TerminalAccess.api?.hasSessions() == true ||
             runtime.registry.runtimeWork().any { it.count > 0 } ||
             FileWorlds.snapshot().any { it.terminals.tabs.isNotEmpty() } ||
             FileTabs.pending?.isNotEmpty() == true ||

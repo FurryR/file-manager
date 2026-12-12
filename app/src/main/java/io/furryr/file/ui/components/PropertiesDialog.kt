@@ -61,6 +61,7 @@ import io.furryr.file.core.VNode
 import io.furryr.file.core.model.FileEntry
 import io.furryr.file.ui.icons.Icons
 import io.furryr.file.addon.api.formatModifiedTime
+import io.furryr.file.ui.util.errorText
 import io.furryr.file.ui.util.formatPermissions
 import io.furryr.file.ui.util.formatSize
 import java.time.Instant
@@ -234,7 +235,7 @@ fun EntryPropertiesDialog(
                     }.onFailure { error ->
                         Toast.makeText(
                             context,
-                            error.message ?: context.getString(R.string.toast_failed),
+                            context.errorText(error),
                             Toast.LENGTH_SHORT,
                         ).show()
                     }
@@ -261,7 +262,7 @@ fun EntryPropertiesDialog(
                     }.onFailure { error ->
                         Toast.makeText(
                             context,
-                            error.message ?: context.getString(R.string.toast_failed),
+                            context.errorText(error),
                             Toast.LENGTH_SHORT,
                         ).show()
                     }
@@ -316,7 +317,7 @@ fun EntryPropertiesDialog(
                     }.onFailure { error ->
                         Toast.makeText(
                             context,
-                            error.message ?: context.getString(R.string.toast_failed),
+                            context.errorText(error),
                             Toast.LENGTH_SHORT,
                         ).show()
                     }

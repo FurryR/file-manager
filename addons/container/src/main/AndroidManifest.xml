@@ -13,5 +13,10 @@
         <meta-data android:name="io.furryr.file.addon.hotReload" android:value="false" />
         <meta-data android:name="io.furryr.file.addon.apiExport" android:value="io.furryr.addon.container.api.ContainerApi" />
         <meta-data android:name="io.furryr.file.addon.api" android:value="io.furryr.addon.daemon.api.DaemonApi,optional:io.furryr.addon.pulse.api.PulseApi,optional:io.furryr.addon.wayland.api.WaylandApi,optional:io.furryr.file.agent.AgentRuntime" />
+        <activity
+            android:name="io.furryr.addon.container.ContainerCreateActivity"
+            android:enableOnBackInvokedCallback="true"
+            android:exported="false"
+            android:theme="@android:style/Theme.Material.NoActionBar" />
     </application>
 </manifest>

@@ -42,7 +42,6 @@ class RemoteAddon : Addon {
             for (record in store.allRecords()) {
                 if (record.provider in providers) store.delete(record.provider, record.id)
             }
-            java.io.File(app.context.noBackupFilesDir, "remote-secrets.enc").delete()
             RemoteSecrets.configure(app.context, store)
         }
         app.export(RemoteProviderApi::class.java, Api(app, store))

@@ -61,7 +61,6 @@
     <string name="editor_binary_file">バイナリ · 読み取り専用</string>
     <string name="editor_lossy_preview">デコード損失 · 読み取り専用</string>
     <string name="editor_invalid_encoding">この文字はエンコードできません。</string>
-    <string name="editor_large_plain_text">大きなテキスト · 強調と LSP は無効</string>
     <string name="settings_editor">編集</string>
     <string name="settings_editor_font">フォント</string>
     <string name="settings_editor_font_desc">既定では等幅フォント（TTF/OTF）</string>
@@ -69,7 +68,7 @@
     <string name="settings_editor_font_size_desc">エディターの既定の文字サイズ</string>
     <string name="editor_completion_desc">入力中に補完候補を表示</string>
     <string name="open_with_editor">テキスト編集</string>
-    <string name="addon_name">エディター</string>
+    <string name="addon_name">エディタ</string>
     <string name="addon_description">構文ハイライトと言語サーバーに対応したテキスト・ソースコードエディターです。</string>
     <string name="agent_provider_edit">編集</string>
 </resources>

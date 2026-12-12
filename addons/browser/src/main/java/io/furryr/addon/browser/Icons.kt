@@ -431,6 +431,27 @@ object Icons {
                 }
             }
         }
+        val Download: ImageVector by lazy {
+            icon("Download", autoMirror = false) {
+                path {
+                    moveTo(19f, 9f)
+                    horizontalLineToRelative(-4f)
+                    verticalLineTo(3f)
+                    horizontalLineTo(9f)
+                    verticalLineToRelative(6f)
+                    horizontalLineTo(5f)
+                    lineToRelative(7f, 7f)
+                    lineToRelative(7f, -7f)
+                    close()
+                    moveTo(5f, 18f)
+                    verticalLineToRelative(2f)
+                    horizontalLineToRelative(14f)
+                    verticalLineToRelative(-2f)
+                    horizontalLineTo(5f)
+                    close()
+                }
+            }
+        }
         val DragHandle: ImageVector by lazy {
             icon("DragHandle", autoMirror = false) {
                 path {

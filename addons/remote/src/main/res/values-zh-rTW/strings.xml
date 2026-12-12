@@ -54,6 +54,9 @@
     <string name="remote_alist_desc">連線至 AList 檔案服務。</string>
     <string name="remote_error_host">請輸入主機</string>
     <string name="remote_error_username">請輸入使用者名稱</string>
+    <string name="remote_error_ssh_target">請輸入主機、連接埠和使用者名稱</string>
+    <string name="remote_error_base_path">起始目錄必須是絕對路徑</string>
+    <string name="remote_error_alist_endpoint">請輸入有效的 AList 伺服器位址</string>
     <string name="remote_host_changed">SSH 主機金鑰已變更，連線已封鎖。請與伺服器管理員確認。\n新指紋：%1$s</string>
     <string name="remote_directory_password_title">需要目錄密碼</string>
     <string name="remote_host_required">連線前需要驗證此 SSH 主機金鑰。</string>

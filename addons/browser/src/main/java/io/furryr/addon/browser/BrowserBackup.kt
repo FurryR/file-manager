@@ -20,7 +20,7 @@ import java.io.File
  */
 internal object BrowserBackup : Backup {
     private const val SCHEMA = 1
-    private val PREFS = listOf("search_settings", AdBlockSettings.PREFS, UserScriptStore.PREFS)
+    private val PREFS = listOf("search_settings")
     private val DATA_DIRS = listOf("userscripts", "adblock/lists")
 
     override suspend fun export(app: App): BackupBlock {

@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="addon_name">リモートファイルサーバー</string>
+    <string name="addon_name">リモート接続</string>
     <string name="addon_description">FTP、SFTP、SSH、AList サーバーにアクセスできます。SSH 鍵とホスト検証に対応しています。</string>
-    <string name="provider_ftp">FTP ロケーション</string>
-    <string name="provider_sftp">SFTP ロケーション</string>
-    <string name="provider_ssh">SSH ロケーション</string>
+    <string name="provider_ftp">FTP の場所</string>
+    <string name="provider_sftp">SFTP の場所</string>
+    <string name="provider_ssh">SSH の場所</string>
     <string name="provider_alist">AList</string>
     <string name="drawer_group_network">ネットワーク</string>
     <string name="settings_remote">リモート</string>
@@ -45,7 +45,7 @@
     <string name="remote_port">ポート</string>
     <string name="remote_username">ユーザー名</string>
     <string name="remote_identity">認証情報</string>
-    <string name="remote_start_directory">開始ディレクトリ（絶対パス）</string>
+    <string name="remote_start_directory">開始フォルダー（絶対パス）</string>
     <string name="remote_token_label">API トークン（ユーザー名/パスワードを上書き）</string>
     <string name="remote_endpoint">サーバー URL</string>
     <string name="remote_ftp_desc">FTP ファイルサーバーに接続します。</string>
@@ -54,8 +54,11 @@
     <string name="remote_alist_desc">AList ファイルサービスに接続します。</string>
     <string name="remote_error_host">ホストを入力してください</string>
     <string name="remote_error_username">ユーザー名を入力してください</string>
+    <string name="remote_error_ssh_target">ホスト、ポート、ユーザー名を入力してください</string>
+    <string name="remote_error_base_path">開始フォルダーは絶対パスで指定してください</string>
+    <string name="remote_error_alist_endpoint">有効な AList サーバー URL を入力してください</string>
     <string name="remote_host_changed">SSH ホスト鍵が変更されました。接続はブロックされています。サーバー管理者に確認してください。\n新しいフィンガープリント：%1$s</string>
-    <string name="remote_directory_password_title">ディレクトリのパスワードが必要です</string>
+    <string name="remote_directory_password_title">フォルダーのパスワードが必要です</string>
     <string name="remote_host_required">接続する前にこの SSH ホスト鍵を確認する必要があります。</string>
     <string name="ssh_error_key_unlock">SSH 秘密鍵を解除できませんでした。形式とパスフレーズを確認してください。</string>
     <string name="ssh_error_connect">SSH 接続または認証に失敗しました。ホスト、ポート、認証情報を確認してください。</string>

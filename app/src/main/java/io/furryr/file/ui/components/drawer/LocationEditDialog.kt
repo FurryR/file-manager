@@ -23,6 +23,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.furryr.file.R
+import io.furryr.file.ui.util.errorText
 import io.furryr.file.core.LocationEntry
 import io.furryr.file.addon.api.location.LocationEditing
 import io.furryr.file.addon.api.location.LocationForm
@@ -107,7 +108,7 @@ internal fun LocationEditDialog(
                         }
                         saving = false
                         result.onSuccess { onSaved() }.onFailure {
-                            error = it.message ?: context.getString(R.string.location_invalid)
+                            error = context.errorText(it, R.string.location_invalid)
                         }
                     }
                 },
@@ -129,6 +130,7 @@ private fun RenameOnlyDialog(
 ) {
     val actions = entry.actions
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     var name by remember(entry.id) { mutableStateOf(entry.title) }
     var error by remember { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf(false) }
@@ -166,7 +168,7 @@ private fun RenameOnlyDialog(
                         }
                         saving = false
                         result.onSuccess { onSaved() }.onFailure {
-                            error = it.message
+                            error = context.errorText(it)
                         }
                     }
                 },

@@ -61,7 +61,6 @@
     <string name="editor_binary_file">二进制 · 只读</string>
     <string name="editor_lossy_preview">解码有损 · 只读</string>
     <string name="editor_invalid_encoding">所选编码无法表示这些字符。</string>
-    <string name="editor_large_plain_text">大文本 · 高亮和 LSP 已关闭</string>
     <string name="settings_editor">编辑</string>
     <string name="settings_editor_font">字体</string>
     <string name="settings_editor_font_desc">默认使用等宽字体（TTF/OTF）</string>

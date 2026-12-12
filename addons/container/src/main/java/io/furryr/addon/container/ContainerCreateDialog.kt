@@ -16,7 +16,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
@@ -25,7 +24,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -35,10 +33,6 @@ import androidx.compose.ui.unit.dp
 import io.furryr.addon.container.api.ContainerBackend
 import io.furryr.file.addon.App
 import io.furryr.file.addon.api.AddonThemed
-import io.furryr.file.container.ContainerManager
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 /**
  * New-container dialog, created and shown entirely by this addon.
@@ -75,41 +69,24 @@ internal object ContainerCreateDialog {
 
     @Composable
     private fun Content(app: App, close: () -> Unit) {
-        val scope = rememberCoroutineScope()
         var name by remember { mutableStateOf("") }
         var image by remember { mutableStateOf("library/alpine:latest") }
         val rootAvailable = ContainerServices.daemon.isRootAvailable()
         var chroot by remember { mutableStateOf(rootAvailable) }
-        var busy by remember { mutableStateOf(false) }
-        var progress by remember { mutableStateOf(0f) }
-        var error by remember { mutableStateOf<String?>(null) }
 
         fun create() {
-            if (busy || name.isBlank() || image.isBlank()) return
-            busy = true
-            error = null
-            scope.launch {
-                val result = withContext(Dispatchers.IO) {
-                    ContainerManager.createContainer(
-                        context = app.context,
-                        name = name.trim(),
-                        imageRef = image.trim(),
-                        backend = if (chroot) ContainerBackend.CHROOT else ContainerBackend.PROOT,
-                        progress = { current, total ->
-                            progress = if (total > 0) {
-                                (current.toFloat() / total).coerceIn(0f, 1f)
-                            } else 0f
-                        },
-                    )
-                }
-                busy = false
-                result.onSuccess { close() }
-                    .onFailure { error = it.message ?: it.javaClass.simpleName }
-            }
+            if (name.isBlank() || image.isBlank()) return
+            ContainerCreation.start(
+                app = app,
+                name = name.trim(),
+                image = image.trim(),
+                backend = if (chroot) ContainerBackend.CHROOT else ContainerBackend.PROOT,
+            )
+            close()
         }
 
         AlertDialog(
-            onDismissRequest = { if (!busy) close() },
+            onDismissRequest = { close() },
             title = { Text(app.text("wizard_create")) },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
@@ -159,7 +136,7 @@ internal object ContainerCreateDialog {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         RadioButton(
                             selected = !chroot,
-                            enabled = !busy,
+                            enabled = true,
                             onClick = { chroot = false },
                         )
                         Column {
@@ -179,30 +156,16 @@ internal object ContainerCreateDialog {
                             modifier = Modifier.padding(start = 48.dp, top = 4.dp),
                         )
                     }
-                    if (busy) {
-                        LinearProgressIndicator(
-                            progress = { progress },
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        Text(app.text("wizard_creating"))
-                    }
-                    error?.let {
-                        Text(
-                            it,
-                            color = androidx.compose.material3.MaterialTheme.colorScheme.error,
-                            modifier = Modifier.padding(top = 8.dp),
-                        )
-                    }
                 }
             },
             dismissButton = {
-                TextButton(enabled = !busy, onClick = close) {
+                TextButton(onClick = close) {
                     Text(app.text("cancel"))
                 }
             },
             confirmButton = {
                 TextButton(
-                    enabled = !busy && name.isNotBlank() && image.isNotBlank(),
+                    enabled = name.isNotBlank() && image.isNotBlank(),
                     onClick = ::create,
                 ) {
                     Text(app.text("wizard_create_button"))

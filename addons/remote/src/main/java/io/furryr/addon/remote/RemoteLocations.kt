@@ -201,12 +201,22 @@ internal object RemoteLocations {
         protocol = RemoteProtocol.SSH,
         from = { parseRemote("ssh", it) },
     ) { values ->
+        val host = values["host"].orEmpty().trim()
+        val username = values["username"].orEmpty()
+        val port = values["port"]?.toIntOrNull() ?: 22
+        val basePath = values["basePath"].orEmpty().ifBlank { "/" }
+        // The api's own invariant messages are developer text; the form owns
+        // the wording the user sees, like the FTP and SFTP wizards above.
+        require(host.isNotBlank() && username.isNotBlank() && port in 1..65535) {
+            RemoteStrings.text("remote_error_ssh_target")
+        }
+        require(basePath.startsWith('/')) { RemoteStrings.text("remote_error_base_path") }
         SshLocation(
-            name = values["name"].orEmpty().ifBlank { values["host"].orEmpty() },
-            basePath = values["basePath"].orEmpty().ifBlank { "/" },
-            host = values["host"].orEmpty().trim(),
-            port = values["port"]?.toIntOrNull() ?: 22,
-            username = values["username"].orEmpty(),
+            name = values["name"].orEmpty().ifBlank { host },
+            basePath = basePath,
+            host = host,
+            port = port,
+            username = username,
             identityId = values["identityId"].orEmpty(),
         ).also { it.validate() }
     }
@@ -219,14 +229,21 @@ internal object RemoteLocations {
         protocol = RemoteProtocol.ALIST,
         from = { parseRemote("alist", it) },
     ) { values ->
+        val endpoint = values["endpoint"].orEmpty().trim()
+        val basePath = values["basePath"].orEmpty().ifBlank { "/" }
+        require(basePath.startsWith('/')) { RemoteStrings.text("remote_error_base_path") }
         AlistLocation(
-            name = values["name"].orEmpty().ifBlank { values["endpoint"].orEmpty() },
-            basePath = values["basePath"].orEmpty().ifBlank { "/" },
-            endpoint = values["endpoint"].orEmpty().trim(),
+            name = values["name"].orEmpty().ifBlank { endpoint },
+            basePath = basePath,
+            endpoint = endpoint,
             username = values["username"].orEmpty(),
             token = values["token"].orEmpty(),
             identityId = values["identityId"].orEmpty(),
-        ).also { it.validate() }
+        ).also { location ->
+            runCatching { location.validate() }.onFailure {
+                throw IllegalArgumentException(RemoteStrings.text("remote_error_alist_endpoint"))
+            }
+        }
     }
 }
 

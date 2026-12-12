@@ -21,7 +21,6 @@ import java.nio.file.NoSuchFileException
 
 /** User configuration is read on each hub request; credentials never enter shell environments. */
 object AgentSettings {
-    internal const val PREFS = "agent_settings"
     private const val KEY_ALIAS = "io.furryr.file.agent.api_key"
     private const val PROVIDERS = "providers"
     private const val ACTIVE_PROVIDER = "active_provider"
@@ -511,8 +510,12 @@ object AgentSettings {
         "https://api.deepseek.com",
     )
 
-    private fun prefs(context: Context) =
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    private fun prefs(context: Context): AgentPreferences = AgentPreferences(context)
+
+    /** All stored settings, for backup export. */
+    internal fun values(context: Context): Map<String, Any> = prefs(context).all()
+
+    internal fun editor(context: Context): AgentPreferences.Editor = prefs(context).edit()
 
     private fun writeProviders(context: Context, providers: List<Provider>) {
         val array = JSONArray()

@@ -36,7 +36,7 @@
     <string name="used">使用済み</string>
     <string name="open_source_licenses">オープンソースライセンス</string>
     <string name="open_source_licenses_desc">このアプリと依存関係のライセンス</string>
-    <string name="licenses_title">オープンソースライセンス</string>
+    <string name="licenses_title">ライセンス</string>
     <string name="licenses_group_android">Android / JVM</string>
     <string name="licenses_group_rust">Rust</string>
     <string name="licenses_group_web">Web コンポーネント</string>
@@ -48,9 +48,9 @@
     <string name="cancel">キャンセル</string>
     <string name="delete">削除</string>
     <string name="properties_title">プロパティ</string>
-    <string name="properties_location">ディレクトリ</string>
+    <string name="properties_location">フォルダー</string>
     <string name="properties_size">サイズ</string>
-    <string name="properties_permissions">パーミッション</string>
+    <string name="properties_permissions">権限</string>
     <string name="properties_owner">所有者</string>
     <string name="properties_group">グループ</string>
     <string name="properties_apply_files">すべてのサブファイルに適用</string>
@@ -68,7 +68,7 @@
     <string name="share">共有</string>
     <string name="confirm">確定</string>
     <string name="name_label">名前</string>
-    <string name="filter_title">フィルター</string>
+    <string name="filter_title">絞り込み</string>
     <string name="no_results">結果なし</string>
     <string name="copying_title">コピー中</string>
     <string name="moving_title">移動中</string>

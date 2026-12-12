@@ -61,7 +61,6 @@
     <string name="editor_binary_file">Binary · read-only</string>
     <string name="editor_lossy_preview">Decoding loss · read-only</string>
     <string name="editor_invalid_encoding">Cannot encode these characters.</string>
-    <string name="editor_large_plain_text">Large text · highlighting and LSP off</string>
     <string name="settings_editor">Editor</string>
     <string name="settings_editor_font">Font</string>
     <string name="settings_editor_font_desc">Monospace by default (TTF/OTF)</string>

@@ -23,8 +23,8 @@
     <string name="apk_version_code">バージョンコード</string>
     <string name="apk_target_sdk">対象 SDK</string>
     <string name="apk_min_sdk">最小 SDK</string>
-    <string name="apk_internal_dir">内部ディレクトリ</string>
-    <string name="apk_external_dir">外部ディレクトリ</string>
+    <string name="apk_internal_dir">内部フォルダー</string>
+    <string name="apk_external_dir">外部フォルダー</string>
     <string name="apk_path">アプリのパス</string>
     <string name="apk_actions">操作</string>
     <string name="apk_launch">起動</string>

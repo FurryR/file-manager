@@ -61,7 +61,6 @@
     <string name="editor_binary_file">二進位 · 唯讀</string>
     <string name="editor_lossy_preview">解碼有損 · 唯讀</string>
     <string name="editor_invalid_encoding">所選編碼無法表示這些字元。</string>
-    <string name="editor_large_plain_text">大型文字 · 強調與 LSP 已關閉</string>
     <string name="settings_editor">編輯</string>
     <string name="settings_editor_font">字型</string>
     <string name="settings_editor_font_desc">預設使用等寬字型（TTF/OTF）</string>

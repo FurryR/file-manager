@@ -21,6 +21,9 @@
     <string name="wizard_backend_no_root">root アクセスが検出されません。</string>
     <string name="wizard_create_button">作成</string>
     <string name="wizard_creating">作成中</string>
+    <string name="wizard_create_done">コンテナを作成しました</string>
+    <string name="wizard_close">閉じる</string>
+    <string name="creation_channel_name">コンテナ作成</string>
     <string name="cancel">キャンセル</string>
     <string name="confirm">確定</string>
     <string name="drawer_group_container">コンテナ</string>

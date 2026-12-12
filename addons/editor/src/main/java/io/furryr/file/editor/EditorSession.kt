@@ -1483,6 +1483,5 @@ private fun documentNotice(session: EditorRendererSession): String? = when {
     session.pagedDocument != null -> null
     session.document?.lossy == true -> EditorText.get("editor_lossy_preview")
     session.document?.binary == true -> EditorText.get("editor_binary_file")
-    session.lightweight -> EditorText.get("editor_large_plain_text")
     else -> null
 }

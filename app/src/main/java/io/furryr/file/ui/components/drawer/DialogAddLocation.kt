@@ -31,6 +31,7 @@ import io.furryr.file.addon.api.location.LocationSupport
 import io.furryr.file.addon.api.location.LocationWizard
 import io.furryr.file.core.FileProvider
 import io.furryr.file.store.LocationDatabase
+import io.furryr.file.ui.util.errorText
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -119,7 +120,7 @@ internal fun AddLocationDialog(
             }
             saving = false
             result.onSuccess { onCreated() }.onFailure {
-                error = it.message ?: context.getString(R.string.location_invalid)
+                error = context.errorText(it, R.string.location_invalid)
             }
         }
     }
@@ -170,7 +171,7 @@ internal fun AddLocationDialog(
                         key(adding) {
                             adding.AddActions(enabled = !saving) { result ->
                                 result.onSuccess { onCreated() }.onFailure {
-                                    error = it.message ?: context.getString(R.string.location_invalid)
+                                    error = context.errorText(it, R.string.location_invalid)
                                 }
                             }
                         }

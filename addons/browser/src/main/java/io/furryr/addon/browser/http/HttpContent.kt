@@ -1,10 +1,13 @@
 package io.furryr.addon.browser.http
 
 import io.furryr.file.core.source.FileSource
-import io.furryr.file.core.source.StreamFileSource
 import java.io.IOException
 import java.io.InputStream
 import java.net.HttpURLConnection
+import java.util.concurrent.CancellationException
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.Executors
+import java.util.concurrent.Future
 
 /** HEAD-only facts: enough to decide page vs file without a body request. */
 internal data class HttpHead(
@@ -20,6 +23,8 @@ internal class HttpMeta(
     val seekable: Boolean,
     val head: ByteArray,
     val fileName: String?,
+    val etag: String? = null,
+    val lastModified: String? = null,
 )
 
 /**
@@ -103,6 +108,8 @@ internal object HttpFacts {
         var rangeStatus = 0
         var total: Long? = null
         var head = ByteArray(0)
+        var etag: String? = null
+        var lastModified: String? = null
 
         // A small ranged GET both validates range support and supplies the
         // first bytes for magic-byte sniffing. Its headers win over HEAD:
@@ -123,6 +130,8 @@ internal object HttpFacts {
                     )
                 }
                 if (size < 0) size = connection.contentLengthLong
+                etag = connection.getHeaderField("ETag")
+                lastModified = connection.getHeaderField("Last-Modified")
                 if (rangeStatus == HttpURLConnection.HTTP_PARTIAL) {
                     total = parseContentRangeTotal(
                         connection.getHeaderField("Content-Range"),
@@ -143,6 +152,8 @@ internal object HttpFacts {
             seekable = seekable,
             head = head,
             fileName = fileName,
+            etag = etag,
+            lastModified = lastModified,
         )
     }
 
@@ -178,6 +189,9 @@ internal class HttpRangeSource(
     override val size: Long,
     private val headers: Map<String, String> = emptyMap(),
     name: String = "",
+    threads: Int = WebTransfers.blockThreads,
+    private val cache: HttpBlockCache? = null,
+    private val validator: String? = null,
 ) : FileSource() {
     override val readable: Boolean get() = true
     override val writable: Boolean get() = false
@@ -189,20 +203,48 @@ internal class HttpRangeSource(
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, ByteArray>?): Boolean =
             size > CACHE_BLOCKS
     }
-    private var position = 0L
+
+    /** Blocks already being fetched, so two readers never request one twice. */
+    private val pending = HashMap<Long, Future<ByteArray>>()
+    private val workers = Executors.newFixedThreadPool(threads.coerceAtLeast(1)) { runnable ->
+        Thread(runnable, "http-range-block").apply { isDaemon = true }
+    }
+
+    /** Blocks fetched beyond the current one; a sequential copy keeps them busy. */
+    private val readAhead = minOf(threads, CACHE_BLOCKS - 1).coerceAtLeast(0)
     private val transfer = WebTransfers.open(url, size, name, onDemand = true)
+    /** `If-Range` value: a cached block is only reused while the file matches it. */
+    private val rangeGuard: Map<String, String> =
+        validator?.takeIf { it.isNotBlank() }?.let { headers + ("If-Range" to it) } ?: headers
 
     override fun readAt(offset: Long, len: Int): ByteArray {
         if (len <= 0 || offset >= size) return ByteArray(0)
         val want = minOf(len.toLong(), size - offset).toInt()
+        val first = offset / BLOCK_SIZE
+        val last = (offset + want - 1) / BLOCK_SIZE
+        // Submit every missing block of this read at once, then wait for them
+        // together: a full-block read is a copy chunk, and its latency overlaps
+        // instead of being paid twice.
+        val waits = ArrayList<Future<ByteArray>>(4)
+        for (index in first..last) {
+            if (cached(index) != null) continue
+            waits += requestBlock(index)
+        }
+        if (want >= BLOCK_SIZE && readAhead > 0) {
+            val ahead = minOf(last + readAhead, (size - 1) / BLOCK_SIZE)
+            var index = last + 1
+            while (index <= ahead) {
+                if (cached(index) == null) requestBlock(index)
+                index++
+            }
+        }
+        for (task in waits) await(task)
         val out = ByteArray(want)
         var filled = 0
         while (filled < want) {
             val absolute = offset + filled
             val index = absolute / BLOCK_SIZE
-            val block = synchronized(lock) { blocks[index] } ?: fetchBlock(index).also { bytes ->
-                synchronized(lock) { blocks[index] = bytes }
-            }
+            val block = cached(index) ?: throw IOException("range block $index was not fetched")
             val startInBlock = (absolute % BLOCK_SIZE).toInt()
             val take = minOf(block.size - startInBlock, want - filled)
             // Every cached block is complete. A short one would shift the
@@ -219,15 +261,52 @@ internal class HttpRangeSource(
 
     override fun seek(position: Long) {
         require(position >= 0) { "negative seek" }
-        this.position = position
     }
 
     override fun truncate(newSize: Long) =
         throw UnsupportedOperationException("web resources are read-only")
 
     override fun close() {
-        synchronized(lock) { blocks.clear() }
+        synchronized(lock) {
+            blocks.clear()
+            pending.clear()
+        }
+        workers.shutdownNow()
         WebTransfers.close(transfer)
+    }
+
+    private fun cached(index: Long): ByteArray? {
+        synchronized(lock) { blocks[index] }?.let { return it }
+        val stored = cache?.read(index) ?: return null
+        synchronized(lock) { blocks[index] = stored }
+        return stored
+    }
+
+    /** Fetch [index] on the worker pool, sharing an in-flight request. */
+    private fun requestBlock(index: Long): Future<ByteArray> = synchronized(lock) {
+        pending[index] ?: workers.submit<ByteArray> {
+            try {
+                val bytes = fetchBlock(index)
+                synchronized(lock) { blocks[index] = bytes }
+                cache?.write(index, bytes)
+                bytes
+            } finally {
+                synchronized(lock) { pending.remove(index) }
+            }
+        }.also { pending[index] = it }
+    }
+
+    private fun await(task: Future<ByteArray>) {
+        try {
+            task.get()
+        } catch (failure: ExecutionException) {
+            throw failure.cause ?: failure
+        } catch (interrupted: InterruptedException) {
+            Thread.currentThread().interrupt()
+            throw IOException("download interrupted", interrupted)
+        } catch (cancelled: CancellationException) {
+            throw IOException("download cancelled", cancelled)
+        }
     }
 
     private fun fetchBlock(index: Long): ByteArray {
@@ -236,9 +315,16 @@ internal class HttpRangeSource(
         if (end < start) return ByteArray(0)
         WebTransfers.readStarted(transfer)
         var connection: HttpURLConnection? = null
+        var complete = false
         try {
-            connection = WebRequest.connection(url, "GET", headers, "bytes=$start-$end")
+            connection = WebRequest.connection(url, "GET", rangeGuard, "bytes=$start-$end")
             val code = connection.responseCode
+            // A 200 means the server ignored the range: the validator no longer
+            // matches, so every stored block may belong to another version.
+            if (code == HttpURLConnection.HTTP_OK) {
+                cache?.clear()
+                throw IOException("remote file changed while downloading")
+            }
             // `readAt` clamps every request to the advertised size, so a 416
             // here means the server no longer agrees with it.
             if (code != HttpURLConnection.HTTP_PARTIAL) {
@@ -260,47 +346,156 @@ internal class HttpRangeSource(
             if (filled != expected) {
                 throw IOException("short range response: expected $expected, got $filled")
             }
+            complete = true
             return bytes
         } finally {
             WebTransfers.readFinished(transfer)
-            connection?.disconnect()
+            // A fully drained body returns the socket to the pool, so the next
+            // block reuses the same TLS connection. Disconnecting here instead
+            // cost one TCP+TLS handshake per block, and a sequential copy then
+            // ran at block size divided by the request latency.
+            if (!complete) connection?.disconnect()
         }
     }
 
     private companion object {
-        const val BLOCK_SIZE = 128L * 1024L
-        const val CACHE_BLOCKS = 16
+        const val BLOCK_SIZE = 256L * 1024L
+        const val CACHE_BLOCKS = 24
     }
 }
 
 /**
  * Stream-only HTTP body (server ignored `Range`) reported to [WebTransfers] as
- * a full download. Its reads are sequential, so the wrapper only counts bytes
- * and starts/stops the foreground notification around each block.
+ * a full download.
+ *
+ * One pump thread drains the body into a bounded buffer, so the socket keeps
+ * running at wire speed while [readAt] hands back only what arrived: a fast
+ * link fills the whole request, a slow one returns each slice as it lands
+ * instead of stalling on a fixed fill. [WebTransfers] gating happens on the
+ * pump read, so pause, cancel and the download limits still apply.
  */
 internal class HttpStreamSource(
-    private val inner: StreamFileSource,
-    url: String,
+    private val stream: InputStream,
+    override val size: Long,
+    private val url: String,
     name: String,
 ) : FileSource() {
-    private val transfer = WebTransfers.open(url, inner.size, name, onDemand = false)
+    private val transfer = WebTransfers.open(url, size, name, onDemand = false)
+    private val lock = Object()
+    private val buffered = ArrayDeque<ByteArray>()
+    private var bufferedBytes = 0
+    private var position = 0L
+    private var endOfStream = false
+    private var failure: Throwable? = null
     private var closed = false
+
+    private val pump = Thread({
+        val chunk = ByteArray(PUMP_CHUNK)
+        try {
+            while (true) {
+                WebTransfers.readStarted(transfer)
+                val read = try {
+                    stream.read(chunk, 0, chunk.size)
+                } finally {
+                    WebTransfers.readFinished(transfer)
+                }
+                if (read <= 0) break
+                WebTransfers.advance(transfer, read)
+                val stopped = synchronized(lock) {
+                    while (bufferedBytes >= BUFFER_LIMIT && !closed) awaitLock()
+                    if (closed) {
+                        true
+                    } else {
+                        buffered.addLast(chunk.copyOf(read))
+                        bufferedBytes += read
+                        wakeLocked()
+                        false
+                    }
+                }
+                if (stopped) break
+            }
+        } catch (failure: Throwable) {
+            synchronized(lock) { this.failure = failure }
+        } finally {
+            synchronized(lock) {
+                endOfStream = true
+                wakeLocked()
+            }
+        }
+    }, "http-stream-pump").apply { isDaemon = true }
+
+    init {
+        pump.start()
+    }
 
     override val readable: Boolean get() = true
     override val writable: Boolean get() = false
     override val seekable: Boolean get() = false
-    override val size: Long get() = inner.size
-    override val absolutePath: String? get() = inner.absolutePath
+    override val absolutePath: String? get() = url
 
     override fun readAt(offset: Long, len: Int): ByteArray {
-        WebTransfers.readStarted(transfer)
-        try {
-            val bytes = inner.readAt(offset, len)
-            WebTransfers.advance(transfer, bytes.size)
-            return bytes
-        } finally {
-            WebTransfers.readFinished(transfer)
+        require(offset == position) { "stream source only supports sequential reads" }
+        if (len <= 0) return ByteArray(0)
+        synchronized(lock) {
+            while (bufferedBytes == 0 && failure == null && !endOfStream && !closed) awaitLock()
+            if (closed) throw IOException("stream closed")
+            if (bufferedBytes == 0) {
+                failure?.let { throw it }
+                return ByteArray(0)
+            }
+            val out = ByteArray(minOf(len, maxOf(bufferedBytes, PUMP_CHUNK)))
+            var filled = drainLocked(out)
+            // Wait out the rest of the period, then hand back whatever landed.
+            val deadline = System.nanoTime() + READ_WINDOW_NS
+            while (filled < out.size && failure == null && !endOfStream) {
+                val remaining = deadline - System.nanoTime()
+                if (remaining <= 0) break
+                awaitLock(remaining / 1_000_000L, (remaining % 1_000_000L).toInt())
+                if (bufferedBytes == 0) continue
+                filled += drainLocked(out, filled)
+            }
+            if (filled == 0) failure?.let { throw it }
+            position += filled
+            return out.copyOf(filled)
         }
+    }
+
+    /** Move buffered bytes into [out] from [at]; the caller holds [lock]. */
+    private fun drainLocked(out: ByteArray, at: Int = 0): Int {
+        var filled = at
+        while (filled < out.size && buffered.isNotEmpty()) {
+            val head = buffered.first()
+            val take = minOf(head.size, out.size - filled)
+            System.arraycopy(head, 0, out, filled, take)
+            filled += take
+            bufferedBytes -= take
+            buffered.removeFirst()
+            if (take < head.size) buffered.addFirst(head.copyOfRange(take, head.size))
+        }
+        wakeLocked()
+        return filled
+    }
+
+    private fun awaitLock() {
+        try {
+            (lock as Object).wait()
+        } catch (interrupted: InterruptedException) {
+            Thread.currentThread().interrupt()
+            throw IOException("stream read interrupted", interrupted)
+        }
+    }
+
+    private fun awaitLock(millis: Long, nanos: Int) {
+        try {
+            (lock as Object).wait(millis, nanos)
+        } catch (interrupted: InterruptedException) {
+            Thread.currentThread().interrupt()
+            throw IOException("stream read interrupted", interrupted)
+        }
+    }
+
+    private fun wakeLocked() {
+        (lock as Object).notifyAll()
     }
 
     override fun writeAt(offset: Long, data: ByteArray) =
@@ -313,9 +508,19 @@ internal class HttpStreamSource(
         throw UnsupportedOperationException("web resources are read-only")
 
     override fun close() {
-        if (closed) return
-        closed = true
-        runCatching { inner.close() }
+        synchronized(lock) {
+            if (closed) return
+            closed = true
+            wakeLocked()
+        }
+        runCatching { stream.close() }
         WebTransfers.close(transfer)
+    }
+
+    private companion object {
+        const val PUMP_CHUNK = 64 * 1024
+        const val BUFFER_LIMIT = 1024 * 1024
+        /** How long one read may wait for more of the requested length. */
+        const val READ_WINDOW_NS = 100_000_000L
     }
 }

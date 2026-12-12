@@ -5,8 +5,8 @@
     <string name="pulse_settings_enabled_desc">コンテナ用の常駐 PulseAudio ホスト</string>
     <string name="pulse_settings_mic">コンテナのマイク</string>
     <string name="pulse_settings_mic_desc">有効な間、コンテナがこのデバイスのマイクから録音できるようにします</string>
-    <string name="pulse_settings_buffer">オーディオバッファー</string>
-    <string name="addon_name">オーディオサービス</string>
+    <string name="pulse_settings_buffer">音声バッファー</string>
+    <string name="addon_name">音声サービス</string>
     <string name="addon_description">Linux コンテナ向けに PulseAudio の音声再生と、任意で有効にできるマイク入力を提供します。</string>
     <string name="pulse_mic_channel">マイク</string>
     <string name="pulse_mic_active">マイク使用中</string>

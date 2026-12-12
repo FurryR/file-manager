@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="addon_name">ブラウザー</string>
+    <string name="addon_name">ブラウザ</string>
     <string name="addon_description">ウェブページや HTTP(S) のファイルを開けます。ダウンロード、広告ブロック、ユーザースクリプトに対応しています。</string>
     <string name="web_provider_label">ウェブ</string>
     <string name="open_with_browser">ウェブを閲覧</string>
@@ -63,8 +63,21 @@
     <string name="userscripts_version">バージョン %1$s</string>
     <string name="web_copy_link_text">リンクテキストをコピー</string>
     <string name="web_copy_url">URL をコピー</string>
-    <string name="web_download_on_demand_title">ファイルをオンデマンドでダウンロード中</string>
+    <string name="web_download_on_demand_title">ファイルを必要に応じてダウンロード中</string>
     <string name="web_download_title">ファイルをダウンロード中</string>
+    <string name="downloads_title">ダウンロードマネージャー</string>
+    <string name="downloads_desc">HTTP(S) ダウンロードを管理</string>
+    <string name="downloads_empty">進行中のダウンロードはありません。</string>
+    <string name="downloads_pause">一時停止</string>
+    <string name="downloads_resume">再開</string>
+    <string name="downloads_cancel">キャンセル</string>
+    <string name="downloads_paused">一時停止中</string>
+    <string name="downloads_downloaded">ダウンロード済み %1$s</string>
+    <string name="downloads_progress">%1$s / %2$s</string>
+    <string name="settings_download_threads">ダウンロードスレッド数</string>
+    <string name="settings_download_threads_desc">ファイルごとの並列レンジ読み込み数</string>
+    <string name="settings_download_files">同時ダウンロード数</string>
+    <string name="settings_download_files_desc">同時にダウンロードするファイル数</string>
     <string name="web_follow">開く</string>
     <string name="web_hit_image">画像</string>
     <string name="web_hit_link">リンク</string>

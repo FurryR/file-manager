@@ -25,4 +25,3 @@ object AddonBindings {
         get() = registry?.folderFactory
 }
 
-internal class TransferStarter(val start: () -> Unit)

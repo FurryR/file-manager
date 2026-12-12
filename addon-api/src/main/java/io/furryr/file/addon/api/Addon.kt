@@ -14,7 +14,6 @@ import io.furryr.file.addon.api.AddonApiScope
 import io.furryr.file.addon.api.FactoryBinding
 import io.furryr.file.addon.api.RendererBase
 import io.furryr.file.addon.api.TerminalApi
-import io.furryr.file.addon.api.TransferStarter
 import io.furryr.file.core.VFolder
 import io.furryr.file.core.Vfs
 import kotlinx.coroutines.CoroutineScope
@@ -81,7 +80,6 @@ class AddonContext(
 
     fun terminal(api: TerminalApi) = binding(TerminalApi::class.java, api)
 
-    fun transfers(starter: () -> Unit) = binding(TransferStarter::class.java, TransferStarter(starter))
 
     fun lifecycle(start: suspend () -> Unit, stop: suspend () -> Unit) = registry.declare {
         managedLifecycles += object : AddonLifecycle {

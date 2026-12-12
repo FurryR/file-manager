@@ -43,17 +43,15 @@ internal data class LspUserConfig(
 )
 
 /**
- * LSP user configuration in the same SharedPreferences family as the rest of
- * the app settings. The stored representation is internal; the user edits it
- * through [io.furryr.addon.editor.LspSettingsActivity].
+ * LSP user configuration in the editor addon's database. The stored
+ * representation is internal; the user edits it through
+ * [io.furryr.addon.editor.LspSettingsActivity].
  */
 internal object LspConfigStore {
-    internal const val PREFS = "lsp_settings"
-    private const val CONFIG = "config"
-    private const val GENERATION = "generation"
+    private const val ROW = "config"
 
     fun load(context: Context): LspUserConfig {
-        val raw = prefs(context).getString(CONFIG, null) ?: return LspUserConfig()
+        val raw = row(context)?.first ?: return LspUserConfig()
         val root = runCatching { JSONObject(raw) }.getOrNull() ?: return LspUserConfig()
         val languages = mutableListOf<LspLanguageRule>()
         root.optJSONObject("languages")?.let { objectValue ->
@@ -74,14 +72,19 @@ internal object LspConfigStore {
     }
 
     fun save(context: Context, config: LspUserConfig) {
-        val prefs = prefs(context)
-        prefs.edit()
-            .putString(CONFIG, toJson(config).toString())
-            .putInt(GENERATION, prefs.getInt(GENERATION, 0) + 1)
-            .apply()
+        write(context, toJson(config).toString(), generation(context) + 1)
     }
 
-    fun generation(context: Context): Int = prefs(context).getInt(GENERATION, 0)
+    fun generation(context: Context): Int = row(context)?.second ?: 0
+
+    /** Raw stored JSON, used by backup export. */
+    fun export(context: Context): String? = row(context)?.first
+
+    /** Replace the stored configuration, e.g. from a restored backup. */
+    fun import(context: Context, raw: String?) {
+        if (raw.isNullOrBlank()) return
+        write(context, raw, generation(context) + 1)
+    }
 
     /** JSON view used by the resolver; null when the user has no overrides. */
     fun json(context: Context): JSONObject? {
@@ -189,5 +192,18 @@ internal object LspConfigStore {
         }
     }
 
-    private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    private fun row(context: Context): Pair<String, Int>? =
+        LspDatabase.open(context).rawQuery(
+            "SELECT json, generation FROM config WHERE id=?",
+            arrayOf(ROW),
+        ).use { cursor ->
+            if (cursor.moveToFirst()) cursor.getString(0) to cursor.getInt(1) else null
+        }
+
+    private fun write(context: Context, raw: String, generation: Int) {
+        LspDatabase.open(context).execSQL(
+            "INSERT OR REPLACE INTO config (id, json, generation) VALUES (?, ?, ?)",
+            arrayOf<Any?>(ROW, raw, generation),
+        )
+    }
 }

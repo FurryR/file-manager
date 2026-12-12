@@ -13,8 +13,17 @@ concurrency:
 
 jobs:
   build:
-    name: Build universal and per-ABI APKs
+    name: Build ${{ matrix.abi }} APK
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        abi:
+          - universal
+          - arm64-v8a
+          - armeabi-v7a
+          - x86
+          - x86_64
 
     steps:
       - name: Check out source
@@ -26,7 +35,7 @@ jobs:
           path: |
             ${{ github.workspace }}/cache/file-manager
             ${{ github.workspace }}/cache/native/proot-*
-          key: native-downloads-${{ runner.os }}-${{ hashFiles('native/build-libsepol.sh', 'native/build-xkbcommon.sh', 'native/build-pulse.sh', 'native/build-proot.sh', 'scripts/fetch-xkbdata.sh') }}
+          key: native-downloads-${{ matrix.abi }}-${{ runner.os }}-${{ hashFiles('native/build-libsepol.sh', 'native/build-xkbcommon.sh', 'native/build-pulse.sh', 'native/build-proot.sh', 'scripts/fetch-xkbdata.sh') }}
 
       - name: Install Nix
         uses: cachix/install-nix-action@v31
@@ -37,28 +46,19 @@ jobs:
       - name: Check flake
         run: nix flake check --no-write-lock-file --no-update-lock-file
 
-      - name: Build universal debug APK
-        run: |
-          nix develop --command bash -c '
-            set -euo pipefail
-            gradle clean :app:assembleDebug -Pabi=universal --no-daemon
-          '
-          # Every later gradle invocation rewrites the same
-          # app/build/outputs/apk/debug/app-debug.apk, so park the universal APK
-          # outside the build directory. Verification and the uploads must never
-          # read whichever single-ABI build happened to finish last.
-          mkdir -p dist
-          cp app/build/outputs/apk/debug/app-debug.apk dist/app-debug-universal.apk
-
-      - name: Build per-ABI debug APKs
+      - name: Build debug APK
         run: |
           set -euo pipefail
+          # Each matrix entry is a clean runner, so it builds the native payload
+          # for its own ABI selection (`-Pabi` drives both `ndk.abiFilters` and
+          # `buildNativeDebug`). DevTools is synced here as well instead of
+          # reusing a staged tree that does not exist in this job.
+          nix develop --command bash -c '
+            set -euo pipefail
+            gradle clean :app:assembleDebug -Pabi=${{ matrix.abi }} --no-daemon
+          '
           mkdir -p dist
-          for abi in arm64-v8a armeabi-v7a x86 x86_64; do
-            nix develop --command gradle :app:assembleDebug \
-              -Pabi="$abi" -PskipNativeBuild -PskipDevToolsBuild --no-daemon
-            cp app/build/outputs/apk/debug/app-debug.apk "dist/app-debug-$abi.apk"
-          done
+          cp app/build/outputs/apk/debug/app-debug.apk "dist/app-debug_${{ matrix.abi }}.apk"
 
       - name: Verify packaged native artifacts
         run: |
@@ -68,29 +68,46 @@ jobs:
           # host APK. scripts/verify-packaged-natives.sh decompresses each
           # addon, checks the expected ABIs and entries, and rejects an addon
           # binary left in the host.
-          bash scripts/verify-packaged-natives.sh \
-            dist/app-debug-universal.apk \
-            arm64-v8a armeabi-v7a x86 x86_64
-          for abi in arm64-v8a armeabi-v7a x86 x86_64; do
-            bash scripts/verify-packaged-natives.sh "dist/app-debug-$abi.apk" "$abi"
-          done
+          if [ "${{ matrix.abi }}" = universal ]; then
+            bash scripts/verify-packaged-natives.sh \
+              "dist/app-debug_universal.apk" \
+              arm64-v8a armeabi-v7a x86 x86_64
+          else
+            bash scripts/verify-packaged-natives.sh \
+              "dist/app-debug_${{ matrix.abi }}.apk" "${{ matrix.abi }}"
+          fi
 
-      - name: Upload universal APK
+      - name: Upload APK
         uses: actions/upload-artifact@v7
         with:
-          name: app-debug-universal-${{ github.sha }}
-          path: dist/app-debug-universal.apk
+          name: app-debug_${{ matrix.abi }}.apk
+          path: dist/app-debug_${{ matrix.abi }}.apk
+          # A raw APK is already compressed: store the file itself instead of
+          # wrapping it in a zip (v7 `archive: false`).
+          archive: false
           if-no-files-found: error
           retention-days: 14
 
-      - name: Upload per-ABI APKs
-        uses: actions/upload-artifact@v7
+  release:
+    name: Publish release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download APKs
+        uses: actions/download-artifact@v8
         with:
-          name: app-debug-abis-${{ github.sha }}
-          path: |
-            dist/app-debug-arm64-v8a.apk
-            dist/app-debug-armeabi-v7a.apk
-            dist/app-debug-x86.apk
-            dist/app-debug-x86_64.apk
-          if-no-files-found: error
-          retention-days: 14
+          path: dist
+          merge-multiple: true
+
+      - name: Create GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/app-debug_*.apk
+          # One changelog from every commit since the previous tag.
+          generate_release_notes: true
+          draft: false
+          prerelease: false

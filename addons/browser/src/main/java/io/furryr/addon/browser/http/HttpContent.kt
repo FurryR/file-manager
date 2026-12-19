@@ -322,6 +322,7 @@ internal class HttpRangeSource(
             // A 200 means the server ignored the range: the validator no longer
             // matches, so every stored block may belong to another version.
             if (code == HttpURLConnection.HTTP_OK) {
+                synchronized(lock) { blocks.clear() }
                 cache?.clear()
                 throw IOException("remote file changed while downloading")
             }

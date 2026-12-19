@@ -85,6 +85,9 @@ class BrowserAddon : Addon {
         app.backup(BrowserBackup)
         app.clearData {
             BrowserDatabase.reset()
+            AdBlockEngine.clear()
+            AdBlockSettings.engineCache(context).delete()
+            java.io.File(context.cacheDir, "http-blocks").deleteRecursively()
             context.getSharedPreferences("search_settings", android.content.Context.MODE_PRIVATE)
                 .edit().clear().commit()
             java.io.File(context.filesDir, "userscripts").deleteRecursively()

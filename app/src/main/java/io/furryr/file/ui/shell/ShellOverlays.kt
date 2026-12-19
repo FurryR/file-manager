@@ -128,16 +128,14 @@ internal fun EntryInfoOverlay(
 internal fun OperationProgressOverlay(
     progress: OperationProgress?,
     hidden: Boolean,
-    sourceParent: String,
-    targetPath: String,
     onHide: () -> Unit,
     onCancel: () -> Unit,
 ) {
     if (progress == null || hidden) return
     OperationProgressDialog(
         progress = progress,
-        sourceParent = sourceParent,
-        targetPath = targetPath,
+        sourceParent = progress.sourceParent,
+        targetPath = progress.targetPath,
         onHide = onHide,
         onCancel = onCancel,
     )

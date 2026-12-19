@@ -151,7 +151,7 @@
     <string name="cd_new_tab">New tab</string>
 
     <string name="terminal_drawer_title">Terminals</string>
-    <string name="drawer_new_terminal">New terminal</string>
+    <string name="drawer_new_terminal">New</string>
     <string name="terminal_empty">No terminal open</string>
     <string name="terminal_retry">Retry</string>
     <string name="terminal_close">Close</string>

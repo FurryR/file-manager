@@ -97,7 +97,7 @@ internal object WebTransfers {
 
     fun close(id: Long) {
         synchronized(lock) {
-            entries.remove(id)
+            entries.remove(id)?.cancelled = true
             activeFiles -= id
             (lock as Object).notifyAll()
             publish(force = true)
@@ -155,8 +155,13 @@ internal object WebTransfers {
         synchronized(lock) {
             val entry = entries[id] ?: return
             while (true) {
-                while (entry.paused && !entry.cancelled) awaitLock()
-                if (entry.cancelled) throw IOException("download cancelled")
+                if (entries[id] !== entry || entry.cancelled) {
+                    throw IOException("download cancelled")
+                }
+                if (entry.paused) {
+                    awaitLock()
+                    continue
+                }
                 if (entry.reading >= threads) {
                     awaitLock()
                     continue

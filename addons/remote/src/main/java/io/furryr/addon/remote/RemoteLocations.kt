@@ -207,10 +207,17 @@ internal object RemoteLocations {
         val basePath = values["basePath"].orEmpty().ifBlank { "/" }
         // The api's own invariant messages are developer text; the form owns
         // the wording the user sees, like the FTP and SFTP wizards above.
-        require(host.isNotBlank() && username.isNotBlank() && port in 1..65535) {
+        require(
+            host.isNotBlank() &&
+                host.none { it.isWhitespace() || it == '/' || it == '\u0000' } &&
+                username.isNotBlank() &&
+                port in 1..65535,
+        ) {
             RemoteStrings.text("remote_error_ssh_target")
         }
-        require(basePath.startsWith('/')) { RemoteStrings.text("remote_error_base_path") }
+        require(basePath.startsWith('/') && '\u0000' !in basePath) {
+            RemoteStrings.text("remote_error_base_path")
+        }
         SshLocation(
             name = values["name"].orEmpty().ifBlank { host },
             basePath = basePath,
@@ -231,7 +238,9 @@ internal object RemoteLocations {
     ) { values ->
         val endpoint = values["endpoint"].orEmpty().trim()
         val basePath = values["basePath"].orEmpty().ifBlank { "/" }
-        require(basePath.startsWith('/')) { RemoteStrings.text("remote_error_base_path") }
+        require(basePath.startsWith('/') && '\u0000' !in basePath) {
+            RemoteStrings.text("remote_error_base_path")
+        }
         AlistLocation(
             name = values["name"].orEmpty().ifBlank { endpoint },
             basePath = basePath,

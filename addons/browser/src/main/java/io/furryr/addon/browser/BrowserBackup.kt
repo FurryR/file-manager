@@ -29,6 +29,7 @@ internal object BrowserBackup : Backup {
         AdBlockSettings.lists(context)
         val root = JSONObject()
             .put("prefs", exportPrefs(context))
+            .put("database", JSONObject(BrowserDatabase.all(context)))
             .put("files", exportFiles(context))
         return BackupBlock(app.addonId, SCHEMA, root.toString().toByteArray(Charsets.UTF_8))
     }
@@ -42,6 +43,12 @@ internal object BrowserBackup : Backup {
         require(block.schemaVersion == SCHEMA) { "Unsupported browser backup schema" }
         val root = JSONObject(String(block.payload, Charsets.UTF_8))
         restorePrefs(app.context, root.optJSONObject("prefs"))
+        root.optJSONObject("database")?.let { database ->
+            val values = buildMap {
+                for (key in database.keys()) put(key, database.optString(key))
+            }
+            BrowserDatabase.restore(app.context, values)
+        }
         restoreFiles(app.context, root.optJSONObject("files"))
         AdBlockSettings.engineCache(app.context).delete()
         AdBlockEngine.clear()

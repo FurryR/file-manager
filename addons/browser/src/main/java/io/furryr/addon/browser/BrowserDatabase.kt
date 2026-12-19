@@ -61,6 +61,33 @@ internal object BrowserDatabase {
 
     fun putLong(context: Context, key: String, value: Long) = put(context, key, value.toString())
 
+    /** All stored records, for addon backup export. */
+    fun all(context: Context): Map<String, String> = open(context).rawQuery(
+        "SELECT id, value FROM settings",
+        null,
+    ).use { cursor ->
+        buildMap {
+            while (cursor.moveToNext()) put(cursor.getString(0), cursor.getString(1))
+        }
+    }
+
+    /** Merge restored records, for addon backup import. */
+    fun restore(context: Context, values: Map<String, String>) {
+        val db = open(context)
+        db.beginTransaction()
+        try {
+            for ((key, value) in values) {
+                db.execSQL(
+                    "INSERT OR REPLACE INTO settings (id, value) VALUES (?, ?)",
+                    arrayOf<Any?>(key, value),
+                )
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
     private fun create(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE IF NOT EXISTS settings (id TEXT NOT NULL PRIMARY KEY, value TEXT NOT NULL)")
     }

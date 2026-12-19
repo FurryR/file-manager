@@ -150,7 +150,7 @@
     <string name="cd_new_tab">新しいタブ</string>
 
     <string name="terminal_drawer_title">ターミナル</string>
-    <string name="drawer_new_terminal">新しいターミナル</string>
+    <string name="drawer_new_terminal">新規作成</string>
     <string name="terminal_empty">ターミナルが開かれていません</string>
     <string name="terminal_retry">再試行</string>
     <string name="terminal_close">閉じる</string>

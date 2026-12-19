@@ -86,8 +86,6 @@ class WebTransferService : AddonService {
         if (foreground) host?.clearForeground(remove = true)
         foreground = false
         primaryId = 0
-        app = null
-        resources = null
         context = null
     }
 
@@ -188,7 +186,7 @@ class WebTransferService : AddonService {
         val intent = app?.let { owner ->
             runCatching {
                 val host = context.packageName
-                Intent().setClassName(host, "$host.AddonStandardActivityStub")
+                Intent().setClassName(host, "io.furryr.file.addon.runtime.AddonStandardActivityStub")
                     .putExtra("io.furryr.file.addon.id", owner.addonId)
                     .putExtra("io.furryr.file.addon.class", DownloadsActivity::class.java.name)
             }.getOrNull()

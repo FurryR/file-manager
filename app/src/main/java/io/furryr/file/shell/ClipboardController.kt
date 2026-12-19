@@ -16,6 +16,7 @@ import io.furryr.file.ui.util.OperationNotification
 import io.furryr.file.ui.util.errorText
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
@@ -53,6 +54,8 @@ internal class ClipboardController(
         }
     }
 
+    private var transferJob: Job? = null
+
     /** Run the standard clipboard list into the current renderer's sink. */
     fun paste() {
         val state = ClipboardStore.state
@@ -61,18 +64,29 @@ internal class ClipboardController(
         if (!sink.accepts(state)) return
         val folder = sink.destinationFolder() ?: return
         val isCopy = state.action == ClipboardAction.COPY
+        val sourceParent = state.sourceParent
+        val targetPath = folder.path.toString()
+        // Opening the progress dialog leaves copy/move mode immediately: the
+        // frozen payload is in the job below, so the toolbar and selection
+        // options must not stay active behind the modal.
+        clear()
         onHidden(false)
-        currentJob()?.cancel()
-        val job = scope.launch {
+        val previous = transferJob
+        val shellJob = currentJob()
+        lateinit var job: Job
+        job = scope.launch(start = CoroutineStart.LAZY) {
             onProgress(
                 OperationProgress(
                     0, 0, state.entries.firstOrNull()?.name.orEmpty(), isCopy,
+                    sourceParent = sourceParent,
+                    targetPath = targetPath,
                 )
             )
             var lastBytes = 0L
             var lastTime = System.currentTimeMillis()
             var speed = 0L
             var failure: Throwable? = null
+            var cancelled = false
             try {
                 ClipboardTransfer.run(state, folder, nodeOps) { progress ->
                     if (!progress.finished) {
@@ -91,38 +105,48 @@ internal class ClipboardController(
                                 progress.currentName.ifBlank { state.entries.first().name },
                                 isCopy,
                                 speed,
+                                sourceParent = sourceParent,
+                                targetPath = targetPath,
                             )
                         )
                     }
                 }.onFailure { failure = it }
             } catch (e: CancellationException) {
-                OperationNotification.cancel(context)
+                cancelled = true
                 throw e
             } catch (e: Exception) {
                 failure = e
+            } finally {
+                if (transferJob === job) {
+                    transferJob = null
+                    OperationNotification.cancel(context)
+                    onTaskIds(null)
+                    onJob(null)
+                    if (!cancelled) {
+                        val error = failure
+                        Toast.makeText(
+                            context,
+                            if (error == null) {
+                                context.getString(
+                                    if (isCopy) R.string.toast_copied else R.string.toast_moved,
+                                    state.entries.firstOrNull()?.name.orEmpty(),
+                                )
+                            } else {
+                                context.errorText(error)
+                            },
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                    onProgress(null)
+                    onRefresh()
+                }
             }
-            OperationNotification.cancel(context)
-            onTaskIds(null)
-            Toast.makeText(
-                context,
-                if (failure == null) {
-                    context.getString(
-                        if (isCopy) R.string.toast_copied else R.string.toast_moved,
-                        state.entries.firstOrNull()?.name.orEmpty(),
-                    )
-                } else {
-                    failure?.let { context.errorText(it) } ?: context.getString(R.string.toast_failed)
-                },
-                Toast.LENGTH_SHORT
-            ).show()
-            if (failure == null) {
-                clear()
-            }
-            onProgress(null)
-            onJob(null)
-            onRefresh()
         }
+        transferJob = job
         onJob(job)
+        previous?.cancel()
+        if (shellJob != null && shellJob !== previous) shellJob.cancel()
+        job.start()
     }
 
     private companion object {

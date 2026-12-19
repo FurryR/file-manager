@@ -51,6 +51,7 @@ import io.furryr.file.addon.api.execution.ExecProvider
 import io.furryr.file.addon.api.TerminalAccess
 import io.furryr.file.addon.api.TerminalSpawnSpec
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -244,6 +245,11 @@ class FolderRenderer(
     /** The renderer's own delete confirmation. */
     var deleteEntries by mutableStateOf<List<FileEntry>?>(null)
         internal set
+
+    /** The renderer's own running delete progress. */
+    var deleteProgress by mutableStateOf<DeleteProgress?>(null)
+        internal set
+    private var deleteJob: Job? = null
 
     /** The renderer's own single-entry rename dialog. */
     var renameEntry by mutableStateOf<FileEntry?>(null)
@@ -528,31 +534,58 @@ class FolderRenderer(
 
     internal fun delete(context: Context, entries: List<FileEntry>) {
         deleteEntries = null
-        folderSession.scope.launch {
+        if (entries.isEmpty() || deleteProgress != null) return
+        val total = entries.size
+        deleteProgress = DeleteProgress(total, 0, entries.first().name)
+        lateinit var job: Job
+        job = folderSession.scope.launch(start = CoroutineStart.LAZY) {
             var failure: Throwable? = null
-            withContext(Dispatchers.IO) {
+            var cancelled = false
+            try {
                 val delete = listing.loadedCapabilities.delete ?: error("cannot delete here")
-                for (entry in entries) {
-                    val result = runCatching { delete(entry.name).getOrThrow() }
+                for ((index, entry) in entries.withIndex()) {
+                    deleteProgress = DeleteProgress(total, index, entry.name)
+                    val result = withContext(Dispatchers.IO) {
+                        runCatching { delete(entry.name).getOrThrow() }
+                    }
                     if (result.isFailure) {
                         failure = result.exceptionOrNull()
                         break
                     }
+                    deleteProgress = DeleteProgress(total, index + 1, entry.name)
+                }
+            } catch (cancelledError: kotlinx.coroutines.CancellationException) {
+                cancelled = true
+                throw cancelledError
+            } catch (error: Throwable) {
+                failure = error
+            } finally {
+                if (deleteJob === job) {
+                    deleteJob = null
+                    deleteProgress = null
+                    if (!cancelled) {
+                        val error = failure
+                        Toast.makeText(
+                            context,
+                            when {
+                                error != null -> error.errorText()
+                                entries.size == 1 -> context.folderText("toast_deleted", entries.first().name)
+                                else -> context.folderText("toast_deleted_count", entries.size)
+                            },
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                        listing.clearSelection()
+                    }
+                    listing.refresh(animate = true)
                 }
             }
-            val error = failure
-            Toast.makeText(
-                context,
-                when {
-                    error != null -> error.errorText()
-                    entries.size == 1 -> context.folderText("toast_deleted", entries.first().name)
-                    else -> context.folderText("toast_deleted_count", entries.size)
-                },
-                Toast.LENGTH_SHORT,
-            ).show()
-            listing.clearSelection()
-            listing.refresh(animate = true)
         }
+        deleteJob = job
+        job.start()
+    }
+
+    internal fun cancelDelete() {
+        deleteJob?.cancel()
     }
 
     internal fun rename(context: Context, entry: FileEntry, newName: String) {
@@ -715,6 +748,12 @@ internal class FolderSessionView(
                     entries = entries,
                     onDismiss = { renderer.deleteEntries = null },
                     onConfirm = { renderer.delete(context, entries) },
+                )
+            }
+            renderer.deleteProgress?.let { progress ->
+                DeleteProgressDialog(
+                    progress = progress,
+                    onCancel = { renderer.cancelDelete() },
                 )
             }
             renderer.renameEntry?.let { entry ->

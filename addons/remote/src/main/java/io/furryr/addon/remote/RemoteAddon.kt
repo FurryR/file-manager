@@ -40,8 +40,13 @@ class RemoteAddon : Addon {
         app.clearData {
             val providers = setOf("ftp", "sftp", RemoteSchemes.SSH, RemoteSchemes.ALIST)
             for (record in store.allRecords()) {
-                if (record.provider in providers) store.delete(record.provider, record.id)
+                if (record.provider in providers) {
+                    store.delete(record.provider, record.id)
+                    RemoteProviders.forget(record.id)
+                }
             }
+            AlistDirectoryPasswords.clear()
+            java.io.File(app.context.noBackupFilesDir, "remote-secrets.enc").delete()
             RemoteSecrets.configure(app.context, store)
         }
         app.export(RemoteProviderApi::class.java, Api(app, store))

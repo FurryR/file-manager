@@ -43,23 +43,29 @@ internal object ContainerCreation {
         mutable.value = State(name, image, null, null, false)
         publish(app)
         app.scope.launch {
-            val result = withContext(Dispatchers.IO) {
-                ContainerManager.createContainer(
-                    context = app.context,
-                    name = name,
-                    imageRef = image,
-                    backend = backend,
-                    progress = { currentBytes, totalBytes ->
-                        mutable.value = mutable.value?.copy(
-                            progress = if (totalBytes > 0) {
-                                (currentBytes.toFloat() / totalBytes).coerceIn(0f, 1f)
-                            } else {
-                                null
-                            },
-                        )
-                        publish(app)
-                    },
-                )
+            val result = try {
+                withContext(Dispatchers.IO) {
+                    ContainerManager.createContainer(
+                        context = app.context,
+                        name = name,
+                        imageRef = image,
+                        backend = backend,
+                        progress = { currentBytes, totalBytes ->
+                            mutable.value = mutable.value?.copy(
+                                progress = if (totalBytes > 0) {
+                                    (currentBytes.toFloat() / totalBytes).coerceIn(0f, 1f)
+                                } else {
+                                    null
+                                },
+                            )
+                            publish(app)
+                        },
+                    )
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (failure: Throwable) {
+                Result.failure(failure)
             }
             mutable.value = mutable.value?.copy(
                 progress = null,
@@ -84,7 +90,7 @@ internal object ContainerCreation {
         }
         val pending = runCatching {
             val host = app.context.packageName
-            val intent = Intent().setClassName(host, "$host.AddonStandardActivityStub")
+            val intent = Intent().setClassName(host, "io.furryr.file.addon.runtime.AddonStandardActivityStub")
                 .putExtra("io.furryr.file.addon.id", app.addonId)
                 .putExtra("io.furryr.file.addon.class", ContainerCreateActivity::class.java.name)
             intent.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP

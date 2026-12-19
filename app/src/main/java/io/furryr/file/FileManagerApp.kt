@@ -278,14 +278,17 @@ fun FileManagerApp(
 
 
     LaunchedEffect(operationHidden, operationJob) {
-        if (operationHidden && operationJob != null) {
-            while (operationJob?.isActive == true) {
-                delay(500)
-                if (MainActivity.pendingReopenOperation) {
-                    MainActivity.pendingReopenOperation = false
-                    operationHidden = false
-                    break
-                }
+        val job = operationJob
+        if (!operationHidden || job == null) {
+            MainActivity.pendingReopenOperation = false
+            return@LaunchedEffect
+        }
+        while (job.isActive) {
+            delay(500)
+            if (MainActivity.pendingReopenOperation) {
+                MainActivity.pendingReopenOperation = false
+                operationHidden = false
+                break
             }
         }
     }
@@ -2106,7 +2109,11 @@ fun FileManagerApp(
     LaunchedEffect(operationProgress, operationHidden) {
         val progress = operationProgress
         if (operationHidden && progress != null) {
-            OperationNotification.show(context, progress, progress.currentName)
+            OperationNotification.show(
+                context,
+                progress,
+                progress.sourceParent.ifBlank { progress.currentName },
+            )
         }
     }
 
@@ -2531,23 +2538,18 @@ fun FileManagerApp(
         onChanged = { refreshFileList() },
     )
 
-    val operationClipboard = ClipboardStore.state
     OperationProgressOverlay(
         progress = operationProgress,
         hidden = operationHidden,
-        sourceParent = operationClipboard.sourceParent,
-        targetPath = currentTab().path,
         onHide = {
             operationHidden = true
-            // Hiding the progress dialog also leaves selection mode; the
-            // transfer keeps its captured payload and reports through the notification.
-            clipboardController.clear()
         },
         onCancel = {
             OperationNotification.cancel(context)
             operationJob?.cancel()
             operationJob = null
             operationProgress = null
+            operationHidden = false
             refreshFileList()
         },
     )

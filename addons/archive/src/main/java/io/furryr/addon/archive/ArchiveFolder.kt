@@ -3,158 +3,156 @@ package io.furryr.addon.archive
 import io.furryr.file.core.ContentTypes
 import io.furryr.file.core.DirectoryCapabilities
 import io.furryr.file.core.DirectoryStats
-import io.furryr.file.core.Path
 import io.furryr.file.core.VFile
 import io.furryr.file.core.VFolder
 import io.furryr.file.core.VNode
 import io.furryr.file.core.model.FileEntry
 import io.furryr.file.core.model.ProviderStat
-import io.furryr.file.core.runCatchingCancellable
 import io.furryr.file.core.source.FileSource
 import io.furryr.file.core.source.OpenMode
 
-/** One entry reported by a container index (zip, tar, ...). */
-data class ArchiveEntry(
-    val name: String,
-    val isDirectory: Boolean,
-    val size: Long = 0L,
-    val modifiedAt: Long = 0L,
-)
-
-/**
- * Read-only container backend. Implementations parse one archive format and
- * expose entries relative to the archive root. They are Kotlin-side and only
- * depend on [FileSource], never on a provider or a daemon API.
- */
-interface ArchiveSource {
-    val label: String
-
-    suspend fun entries(path: List<String>): Result<List<ArchiveEntry>>
-    suspend fun open(path: List<String>, mode: OpenMode): Result<FileSource>
-    suspend fun close()
-}
-
-/**
- * Folder inside a container. [backing] is the file that was opened (which may
- * itself live inside another [ArchiveFolder]); [segments] is relative to the
- * archive root. Identity is the backing path plus one view level, so a
- * container inside a container is simply a longer chain — and providers never
- * see any of it.
- */
-class ArchiveFolder(
-    val backing: VFile,
-    val source: ArchiveSource,
-    val segments: List<String> = emptyList(),
+/** Paths within a view use slash-separated SDK names. Only the node identity adds a `!` level. */
+internal class ArchiveFolder(
+    private val proxy: ArchiveProxy,
+    private val backing: VFile,
+    val writable: Boolean,
+    private val key: String = "",
 ) : VFolder {
-    override val path: Path = backing.path.enterView(segments)
+    override val path = backing.path.enterView(if (key.isEmpty()) emptyList() else key.split('/'))
+    override val name get() = if (key.isEmpty()) backing.name else key.substringAfterLast('/')
+    override val parent get() = if (key.isEmpty()) backing.parent else
+        ArchiveFolder(proxy, backing, writable, key.substringBeforeLast('/', ""))
 
-    override val name: String get() = segments.lastOrNull() ?: backing.name
-
-    override val parent: VFolder?
-        get() = if (segments.isEmpty()) {
-            backing.parent
-        } else {
-            ArchiveFolder(backing, source, segments.dropLast(1))
-        }
-
-    override suspend fun list(): Result<List<FileEntry>> = listNodes().map { nodes ->
-        nodes.map(::entryOf)
+    private fun resolve(name: String): String {
+        require(validName(name)) { proxy.app.text("archive_bad_name") }
+        return if (key.isEmpty()) name else "$key/$name"
     }
 
-    override suspend fun listWithNodes(): Result<Pair<List<FileEntry>, List<VNode>>> =
-        listNodes().map { nodes -> nodes.map(::entryOf) to nodes }
+    private fun node(item: UpdateItem): VNode = if (item.directory) {
+        ArchiveFolder(proxy, backing, writable, item.path)
+    } else ArchiveFile(proxy, backing, writable, item.path)
 
-    private fun entryOf(node: VNode): FileEntry {
-        val entry = when (node) {
-            is ArchiveFolder -> ArchiveEntry(node.name, true)
-            is ArchiveFile -> node.entry
-            else -> ArchiveEntry(node.name, false)
-        }
-        return FileEntry(
-            name = entry.name,
-            path = node.path.toString(),
-            isDirectory = entry.isDirectory,
-            modifiedAt = entry.modifiedAt,
-            size = entry.size,
-        )
+    override suspend fun listWithNodes() = proxy.io {
+        proxy.image(backing).use { image -> entries(image) }
     }
 
-    override suspend fun listNodes(): Result<List<VNode>> =
-        source.entries(segments).map { entries ->
-            entries.map { entry ->
-                val childPath = segments + entry.name
-                if (entry.isDirectory) {
-                    ArchiveFolder(backing, source, childPath)
-                } else {
-                    ArchiveFile(backing, source, childPath, entry)
-                }
+    suspend fun listWithNodes(
+        onProgress: (Int) -> Unit,
+    ) = proxy.io {
+        proxy.image(backing, refresh = true, onProgress = onProgress).use { image -> entries(image) }
+    }
+
+    private fun entries(image: ArchiveImage): Pair<List<FileEntry>, List<VNode>> {
+        val items = image.list(key)
+        val nodes = items.map(::node)
+        return items.mapIndexed { i, item ->
+            FileEntry(nodes[i].name, nodes[i].path.toString(), item.directory, item.modifiedAt, size = item.size)
+        } to nodes
+    }
+
+    override suspend fun list() = listWithNodes().map { it.first }
+    override suspend fun listNodes() = listWithNodes().map { it.second }
+    override suspend fun info() = DirectoryStats()
+    override suspend fun capabilities() = if (!writable) DirectoryCapabilities() else
+        DirectoryCapabilities(::create, ::mkdir, ::renameChild, ::deleteChild)
+
+    override suspend fun child(name: String) = proxy.io {
+        proxy.image(backing).use { node(it.entry(resolve(name))) }
+    }
+    override suspend fun folder(name: String) = child(name).mapCatching { it as VFolder }
+    override suspend fun file(name: String) = child(name).mapCatching { it as VFile }
+
+    private fun checkAvailable(image: ArchiveImage, target: String) {
+        if (key.isNotEmpty()) check(image.entry(key).directory)
+        check(image.find(target) == null) { proxy.app.text("archive_exists") }
+    }
+
+    private suspend fun add(name: String, directory: Boolean): Result<VNode> = proxy.io {
+        check(writable)
+        val item = UpdateItem(resolve(name), directory)
+        proxy.edit(backing) { image ->
+            checkAvailable(image, item.path)
+            image.items + item
+        }
+        node(item)
+    }
+
+    override suspend fun create(name: String) = add(name, false).map { it as VFile }
+    override suspend fun mkdir(name: String) = add(name, true).map { it as VFolder }
+
+    /** Pasting creates the entry only after the full copy succeeds. */
+    override suspend fun destination(name: String): Result<VFile> = proxy.io {
+        check(writable)
+        val target = resolve(name)
+        proxy.image(backing).use { image ->
+            val entry = image.find(target)
+            if (entry == null) checkAvailable(image, target) else check(!entry.directory)
+            ArchiveFile(proxy, backing, writable, target, create = entry == null)
+        }
+    }
+
+    suspend fun addArchive(name: String, data: FileSource) {
+        check(writable)
+        val item = UpdateItem(resolve(name), false, data.size, read = data::readAt)
+        proxy.edit(backing) { image ->
+            checkAvailable(image, item.path)
+            image.items + item
+        }
+    }
+
+    internal suspend fun renameChild(name: String, newName: String) = proxy.io {
+        check(writable)
+        val from = resolve(name)
+        val to = resolve(newName)
+        proxy.edit(backing) { image ->
+            image.entry(from)
+            checkAvailable(image, to)
+            image.items.map { item ->
+                if (item.path == from || item.path.startsWith("$from/")) {
+                    item.copy(path = to + item.path.removePrefix(from), renamed = true)
+                } else item
             }
         }
+        child(newName).getOrThrow()
+    }
 
-    override suspend fun capabilities(): DirectoryCapabilities = DirectoryCapabilities()
-
-    override suspend fun info(): DirectoryStats = DirectoryStats()
-
-    override suspend fun child(name: String): Result<VNode> = runCatchingCancellable {
-        require(name.isNotEmpty() && name != "." && name != ".." && '/' !in name) {
-            "invalid child name: $name"
-        }
-        val entry = source.entries(segments).getOrThrow().firstOrNull { it.name == name }
-            ?: error("not found: $name")
-        val childPath = segments + entry.name
-        if (entry.isDirectory) {
-            ArchiveFolder(backing, source, childPath)
-        } else {
-            ArchiveFile(backing, source, childPath, entry)
+    internal suspend fun deleteChild(name: String) = proxy.io {
+        check(writable)
+        val target = resolve(name)
+        proxy.edit(backing) { image ->
+            image.entry(target)
+            image.items.filterNot { it.path == target || it.path.startsWith("$target/") }
         }
     }
 
-    override suspend fun folder(name: String): Result<VFolder> = child(name).mapCatching { node ->
-        node as? VFolder ?: error("not a folder: $name")
-    }
-
-    override suspend fun file(name: String): Result<VFile> = child(name).mapCatching { node ->
-        node as? VFile ?: error("not a file: $name")
-    }
-
-    override fun toString(): String = "ArchiveFolder($path)"
-
-    private fun displayPath(segments: List<String>): String =
-        "/" + segments.joinToString("/")
+    override suspend fun rename(newName: String): Result<VNode> =
+        if (key.isEmpty()) super.rename(newName) else (parent as ArchiveFolder).renameChild(name, newName)
+    override suspend fun delete(): Result<Unit> =
+        if (key.isEmpty()) super.delete() else (parent as ArchiveFolder).deleteChild(name)
 }
 
-/** File inside a container. It is read-only for archive sources. */
-class ArchiveFile(
+internal class ArchiveFile(
+    private val proxy: ArchiveProxy,
     val backing: VFile,
-    val source: ArchiveSource,
-    val segments: List<String>,
-    val entry: ArchiveEntry,
+    override val writable: Boolean,
+    val key: String,
+    private val create: Boolean = false,
 ) : VFile {
-    override val path: Path = backing.path.enterView(segments)
+    override val path = backing.path.enterView(key.split('/'))
+    override val name = key.substringAfterLast('/')
+    override val parent get() = ArchiveFolder(proxy, backing, writable, key.substringBeforeLast('/', ""))
+    override suspend fun rename(newName: String) = parent.renameChild(name, newName)
+    override suspend fun delete() = parent.deleteChild(name)
 
-    override val name: String get() = entry.name
-
-    override val parent: VFolder
-        get() = ArchiveFolder(backing, source, segments.dropLast(1))
-
-    override suspend fun stat(): Result<ProviderStat> = Result.success(
-        ProviderStat(
-            exists = true,
-            isDirectory = false,
-            size = entry.size,
-            mime = ContentTypes.fromName(entry.name),
-        )
-    )
-
-    override suspend fun open(mode: OpenMode): Result<FileSource> {
-        if (mode != OpenMode.READ) {
-            return Result.failure(UnsupportedOperationException("archive entries are read-only"))
+    override suspend fun stat() = proxy.io {
+        proxy.image(backing).use { image ->
+            val entry = image.entry(key)
+            ProviderStat(exists = true, size = entry.size, modifiedAt = entry.modifiedAt, mime = ContentTypes.fromName(name))
         }
-        return source.open(segments, mode)
     }
 
-    /** Archive entries never accept a write handle. */
-    override val writable: Boolean get() = false
-
-    override fun toString(): String = "ArchiveFile($path)"
+    override suspend fun open(mode: OpenMode) = proxy.io {
+        check(writable || mode == OpenMode.READ)
+        proxy.openEntry(backing, key, mode, create)
+    }
 }

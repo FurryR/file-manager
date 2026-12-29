@@ -223,14 +223,7 @@ private fun ProvidersPage(onBack: () -> Unit) {
                                 ?: info?.optLong("context_window", 0L) ?: 0L,
                             maxOutput = config.maxOutput.takeIf { it > 0 }
                                 ?: info?.optLong("max_output", 0L) ?: 0L,
-                            inputPerMillion = config.inputPerMillion.takeIf { it > 0.0 }
-                                ?: info?.optDouble("input_per_million", 0.0) ?: 0.0,
-                            outputPerMillion = config.outputPerMillion.takeIf { it > 0.0 }
-                                ?: info?.optDouble("output_per_million", 0.0) ?: 0.0,
-                            cacheReadPerMillion = config.cacheReadPerMillion.takeIf { it > 0.0 }
-                                ?: info?.optDouble("cache_read_per_million", 0.0) ?: 0.0,
-                            cacheWritePerMillion = config.cacheWritePerMillion.takeIf { it > 0.0 }
-                                ?: info?.optDouble("cache_write_per_million", 0.0) ?: 0.0,
+                            rates = if (config.manualPricing) config.rates else info?.rates() ?: config.rates,
                             thinking = info?.optBoolean("thinking", config.thinking)
                                 ?: config.thinking,
                             toolCall = info?.optBoolean("tool_call", config.toolCall)
@@ -428,11 +421,13 @@ private fun ProvidersPage(onBack: () -> Unit) {
                             if (model.maxOutput > 0) {
                                 stringResource(R.string.agent_model_summary_output, model.maxOutput)
                             } else null,
-                            if (model.inputPerMillion > 0.0 || model.outputPerMillion > 0.0) {
+                            if (model.rates.request != null) {
+                                stringResource(R.string.agent_model_request_price, formatPrice(model.rates.request))
+                            } else if (model.rates.input != null || model.rates.output != null) {
                                 stringResource(
                                     R.string.agent_model_summary_price,
-                                    formatPrice(model.inputPerMillion),
-                                    formatPrice(model.outputPerMillion),
+                                    formatPrice(model.rates.input),
+                                    formatPrice(model.rates.output),
                                 )
                             } else null,
                             if (model.thinking) stringResource(R.string.agent_model_thinking) else null,
@@ -527,12 +522,8 @@ private fun SectionLabel(text: String) {
 }
 
 /** Compact dollars-per-million text: 0.15, 3, 1.2345. */
-private fun formatPrice(value: Double): String {
-    if (value <= 0.0) return "0"
-    val scaled = kotlin.math.round(value * 10000.0).toLong()
-    val fraction = (scaled % 10000).toString().padStart(4, '0').trimEnd('0')
-    return if (fraction.isEmpty()) "${scaled / 10000}" else "${scaled / 10000}.$fraction"
-}
+private fun formatPrice(value: Double?): String = value?.toBigDecimal()?.setScale(10, java.math.RoundingMode.HALF_UP)
+    ?.stripTrailingZeros()?.toPlainString() ?: "?"
 
 private fun presetFor(provider: AgentSettings.Provider): ProviderPreset =
     PRESETS.firstOrNull { provider.type.isNotBlank() && it.id == provider.type }
@@ -664,10 +655,10 @@ private fun ModelConfigDialog(
     var id by remember { mutableStateOf(model.id) }
     var context by remember { mutableStateOf(model.contextWindow.takeIf { it > 0 }?.toString().orEmpty()) }
     var output by remember { mutableStateOf(model.maxOutput.takeIf { it > 0 }?.toString().orEmpty()) }
-    var input by remember { mutableStateOf(model.inputPerMillion.takeIf { it > 0.0 }?.toString().orEmpty()) }
-    var outputPrice by remember { mutableStateOf(model.outputPerMillion.takeIf { it > 0.0 }?.toString().orEmpty()) }
-    var cacheRead by remember { mutableStateOf(model.cacheReadPerMillion.takeIf { it > 0.0 }?.toString().orEmpty()) }
-    var cacheWrite by remember { mutableStateOf(model.cacheWritePerMillion.takeIf { it > 0.0 }?.toString().orEmpty()) }
+    var input by remember { mutableStateOf(model.rates.input?.toString().orEmpty()) }
+    var outputPrice by remember { mutableStateOf(model.rates.output?.toString().orEmpty()) }
+    var cacheRead by remember { mutableStateOf(model.rates.cacheRead?.toString().orEmpty()) }
+    var cacheWrite by remember { mutableStateOf(model.rates.cacheWrite?.toString().orEmpty()) }
     var thinking by remember { mutableStateOf(model.thinking) }
     var vision by remember { mutableStateOf(model.vision) }
     var toolCall by remember { mutableStateOf(model.toolCall) }
@@ -761,15 +752,16 @@ private fun ModelConfigDialog(
             TextButton(
                 enabled = !isNew || id.isNotBlank(),
                 onClick = {
+                    fun price(text: String) = text.toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0 }
+                    val edited = AgentRates(price(input), price(outputPrice), price(cacheRead), price(cacheWrite))
+                    val changed = edited != model.rates.copy(request = null)
                     onSave(
                         model.copy(
                             id = if (isNew) id.trim() else model.id,
                             contextWindow = context.toLongOrNull()?.coerceAtLeast(0) ?: 0,
                             maxOutput = output.toLongOrNull()?.coerceAtLeast(0) ?: 0,
-                            inputPerMillion = input.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0,
-                            outputPerMillion = outputPrice.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0,
-                            cacheReadPerMillion = cacheRead.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0,
-                            cacheWritePerMillion = cacheWrite.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0,
+                            rates = if (changed) edited else model.rates,
+                            manualPricing = if (changed) edited != AgentRates() else model.manualPricing,
                             thinking = thinking,
                             toolCall = toolCall,
                             vision = vision,
@@ -829,6 +821,8 @@ private fun ProviderDialog(
         )
     }
     var apiKey by remember { mutableStateOf(initial?.apiKey.orEmpty()) }
+    var responses by remember { mutableStateOf(initial?.kind == AGENT_PROVIDER_RESPONSES) }
+    var pricingGroup by remember { mutableStateOf(initial?.pricingGroup.orEmpty()) }
     var typeExpanded by remember { mutableStateOf(false) }
     val valid = preset != null && name.isNotBlank() &&
         (preset?.fixedUrl == true || AgentSettings.validEndpoint(baseUrl))
@@ -919,6 +913,16 @@ private fun ProviderDialog(
                             modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                         )
                     }
+                    if (selected.id == "new_api") {
+                        CapabilityRow(stringResource(R.string.agent_provider_type_responses), responses) { responses = it }
+                        OutlinedTextField(
+                            value = pricingGroup,
+                            onValueChange = { pricingGroup = it },
+                            singleLine = true,
+                            label = { Text(stringResource(R.string.agent_pricing_group)) },
+                            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                        )
+                    }
                     OutlinedTextField(
                         value = apiKey,
                         onValueChange = { apiKey = it },
@@ -944,8 +948,15 @@ private fun ProviderDialog(
                             name = name.trim(),
                             baseUrl = (preset?.takeIf { it.fixedUrl }?.baseUrl ?: baseUrl).trim(),
                             apiKey = apiKey.trim(),
-                            kind = preset?.kind ?: initial?.kind ?: AGENT_PROVIDER_COMPATIBLE,
-                            models = initial?.models.orEmpty(),
+                            kind = if (preset?.id == "new_api" && responses) AGENT_PROVIDER_RESPONSES
+                                else preset?.kind ?: initial?.kind ?: AGENT_PROVIDER_COMPATIBLE,
+                            pricingGroup = if (preset?.id == "new_api") pricingGroup.trim() else "",
+                            models = initial?.models.orEmpty().map { model ->
+                                if (!model.manualPricing && (baseUrl.trim() != initial?.baseUrl ||
+                                        pricingGroup.trim() != initial.pricingGroup || apiKey.trim() != initial.apiKey)) {
+                                    model.copy(rates = AgentRates())
+                                } else model
+                            },
                             type = preset?.id.orEmpty(),
                         ),
                     )

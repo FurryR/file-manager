@@ -32,10 +32,7 @@ impl Input {
     pub fn set(&mut self, value: String) {
         let mut clean = text::sanitize(&value);
         if clean.len() > MAX_BYTES {
-            clean.truncate(MAX_BYTES);
-            while !clean.is_char_boundary(clean.len()) {
-                clean.pop();
-            }
+            clean.truncate(clean.floor_char_boundary(MAX_BYTES));
         }
         self.cursor = clean.len();
         self.text = clean;
@@ -170,7 +167,8 @@ impl Input {
     }
 
     pub fn row_count(&self, width: usize) -> usize {
-        let text_width = width.max(1).saturating_sub(3).max(1);
+        // Keep one cell for the caret at the end of a full row.
+        let text_width = crate::markdown::block_width(width);
         let mut rows = 1usize;
         let mut column = 0usize;
         for grapheme in self.text.graphemes(true) {
@@ -191,7 +189,7 @@ impl Input {
 
     pub fn view(&self, width: usize, max_rows: usize, active: bool) -> InputView {
         let width = width.max(1);
-        let text_width = width.saturating_sub(3).max(1);
+        let text_width = crate::markdown::block_width(width);
         let mut rows: Vec<String> = Vec::new();
         let mut row = String::new();
         let mut column = 0usize;

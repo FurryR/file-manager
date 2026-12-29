@@ -5,8 +5,8 @@ import io.furryr.file.addon.api.FolderIcons
 import io.furryr.file.addon.api.PageIcon
 
 import io.furryr.file.core.FileProvider
+import io.furryr.file.core.Path
 import io.furryr.file.core.ProviderFeature
-import io.furryr.file.core.model.CopyProgress
 import io.furryr.file.core.model.FileEntry
 import io.furryr.file.core.model.ProviderStat
 import io.furryr.file.core.source.FileSource
@@ -16,12 +16,10 @@ import io.furryr.file.addon.api.location.LocationStore
 import io.furryr.file.addon.api.location.LocationSupport
 import io.furryr.file.addon.api.location.LocationWizard
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.runInterruptible
 import java.io.File
 import java.io.FileNotFoundException
+import java.net.URI
 
 /** The AList provider; file bytes are staged because the API is not seekable. */
 internal class AlistProvider(
@@ -46,7 +44,6 @@ internal class AlistProvider(
             locationId = locationId,
             decode = { RemoteLocations.decodeAlist(it) },
             encode = { RemoteLocations.encodeAlist(it as AlistLocation) },
-            rebuild = ::rebuildRemote,
         ).asEdit()
     }
 
@@ -58,7 +55,6 @@ internal class AlistProvider(
             locationId = locationId,
             decode = { RemoteLocations.decodeAlist(it) },
             encode = { RemoteLocations.encodeAlist(it as AlistLocation) },
-            rebuild = ::rebuildRemote,
         )
         return editor.save(values)
     }
@@ -85,7 +81,7 @@ internal class AlistProvider(
                     }
 
                     override suspend fun delete(): Result<Unit> =
-                        store.delete(RemoteSchemes.ALIST, location.id)
+                        store.delete(RemoteSchemes.ALIST, location.id).onSuccess { RemoteProviders.forget(location.id) }
                 },
             )
         }
@@ -112,7 +108,8 @@ internal class AlistProvider(
                 validName(entry.name)
                 FileEntry(
                     name = entry.name,
-                    path = "${RemoteSchemes.ALIST}://${location.pathAuthority}${remote.trimEnd('/')}/${entry.name}",
+                    path = "${RemoteSchemes.ALIST}://${location.pathAuthority}" +
+                        "${remote.trimEnd('/')}/${entry.name}".replace("!", "!!"),
                     isDirectory = entry.isDirectory,
                     modifiedAt = entry.modifiedAt,
                     isSymlink = entry.isSymlink,
@@ -152,43 +149,49 @@ internal class AlistProvider(
         AlistBackend(location).delete(mutablePath(remote))
     }
 
+    override suspend fun prepareMoveSource(path: String, directory: Boolean) =
+        remoteRemoval(path, directory, ::resolve) { location, remote ->
+            val client = AlistBackend(location)
+            // AList removal is recursive. Refresh first so newly added children survive a move.
+            if (directory) {
+                check(client.stat(remote)?.isDirectory == true) { "Source directory changed during transfer" }
+                check(client.list(remote).isEmpty()) { "Source directory is no longer empty" }
+            }
+            client.delete(mutablePath(remote))
+        }
+
     override suspend fun rename(path: String, newName: String): Result<Unit> = io {
         val (location, remote) = resolve(path)
         AlistBackend(location).rename(mutablePath(remote), validName(newName))
     }
 
-    override suspend fun open(path: String, mode: OpenMode): Result<FileSource> = io {
+    override suspend fun open(path: String, mode: OpenMode): Result<FileSource> = openRemote {
         val (location, remote) = resolve(path)
         val client = AlistBackend(location)
-        val display = "${RemoteSchemes.ALIST}://${location.pathAuthority}$remote"
-        if (mode == OpenMode.WRITE) {
-            val file = newCache()
-            return@io try {
-                mutablePath(remote)
-                SeekableCacheFileSource(file, mode, display, commit = { input, length -> client.upload(remote, input, length) })
-            } catch (failure: Throwable) {
-                file.delete()
-                throw failure
-            }
-        }
-        val info = client.stat(remote) ?: throw FileNotFoundException("Remote file does not exist")
-        require(!info.isDirectory) { "Cannot open a directory as a file" }
+        val display = "${RemoteSchemes.ALIST}://${location.pathAuthority}${remote.replace("!", "!!")}"
+        if (mode != OpenMode.READ) mutablePath(remote)
+        val info = if (mode == OpenMode.WRITE) null else client.stat(remote) ?: throw FileNotFoundException(remote)
+        require(info?.isDirectory != true) { "Cannot open a directory as a file" }
         val file = newCache()
         try {
             SeekableCacheFileSource(
                 file,
                 mode,
                 display,
+                commit = if (mode != OpenMode.READ) { input, length ->
+                    check(resolve(path).first == location) { "Connection changed during transfer" }
+                    client.upload(remote, input, length)
+                } else null,
                 // The preload runs inside the constructor, so a directory password
                 // failure surfaces from open() as the typed error the caller
                 // prompts for, before any handle is handed out.
-                preload = { cache ->
+                preload = if (info != null) { cache ->
                     var offset = 0L
-                    client.download(remote) { bytes, length ->
+                    client.download(remote, info.size) { bytes, length ->
                         cache.writeAt(offset, bytes.copyOf(length))
                         offset += length
                     }
-                },
+                } else null,
             )
         } catch (failure: Throwable) {
             file.delete()
@@ -196,44 +199,22 @@ internal class AlistProvider(
         }
     }
 
-    override fun copy(from: String, to: String, isCopy: Boolean): Flow<CopyProgress> = flow {
-        require(from != to) { "Source and destination are the same file" }
-        val source = open(from, OpenMode.READ).getOrThrow()
-        source.use { copy(it, to, isCopy).collect { progress -> emit(progress) } }
-    }.flowOn(Dispatchers.IO)
+    private fun AlistLocation.serverRoot(): Path {
+        val url = URI(endpoint).normalize()
+        val port = if (url.port != -1) url.port else if (url.scheme == "https") 443 else 80
+        return Path.of(scheme, host = url.host.lowercase(), port = port, segments = url.rawPath.split('/'))
+    }
 
-    override fun copy(src: FileSource, destPath: String, isCopy: Boolean): Flow<CopyProgress> = flow {
-        val (location, remote) = resolve(destPath)
-        val client = AlistBackend(location)
-        mutablePath(remote)
-        val staged = newCache()
-        val target = try {
-            SeekableCacheFileSource(
-                staged,
-                OpenMode.WRITE,
-                commit = { input, length -> client.upload(remote, input, length) },
-            )
-        } catch (failure: Throwable) {
-            staged.delete()
-            throw failure
-        }
-        try {
-            var offset = 0L
-            while (true) {
-                interrupted()
-                val bytes = src.readChunk(offset, 256 * 1024)
-                if (bytes.isEmpty()) break
-                target.writeAt(offset, bytes)
-                offset += bytes.size
-                emit(CopyProgress(src.size, offset, remote, false, isCopy))
-            }
-            interrupted()
-            target.close()
-            emit(CopyProgress(offset, offset, remote, true, isCopy))
-        } finally {
-            runCatching { target.close() }
-        }
-    }.flowOn(Dispatchers.IO)
+    override fun transferPath(path: Path): Path {
+        if (path.host == null) return path
+        val (location, remote) = resolve(innerPath(path))
+        return remote.split('/').filter(String::isNotEmpty).fold(location.serverRoot(), Path::child)
+    }
+
+    override fun copy(from: String, to: String, isCopy: Boolean) =
+        copyRemote(from, to, isCopy, ::resolve) { a, b -> a.serverRoot() == b.serverRoot() }
+
+    override fun copy(src: FileSource, destPath: String, isCopy: Boolean) = copyStaged(src, destPath, isCopy)
 
     private fun candidates(): List<AlistLocation> =
         store.records(RemoteSchemes.ALIST).mapNotNull { RemoteLocations.decodeAlist(it.payload) }
@@ -243,7 +224,6 @@ internal class AlistProvider(
         val inner = path.trimStart('/')
         val authority = inner.substringBefore('/')
         val location = candidates().firstOrNull { it.id == authority }
-            ?: candidates().firstOrNull { it.pathAuthority == authority }
             ?: error("Remote connection $authority no longer exists; edit the location")
         return location to normalizeRemotePath(if ('/' in inner) "/" + inner.substringAfter('/') else "/")
     }

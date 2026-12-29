@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="addon_name">图像</string>
+    <string name="addon_description">在标签页中查看图像，支持缩放、平移和旋转。</string>
+    <string name="open_with_image">图像查看器</string>
+    <string name="open_with_video">视频播放器</string>
+    <string name="image_fit">适应屏幕</string>
+    <string name="image_view">查看</string>
+    <string name="image_actual_size">原始大小</string>
+    <string name="image_rotate_left">向左旋转</string>
+    <string name="image_rotate_right">向右旋转</string>
+    <string name="image_open_failed">无法打开这张图片。</string>
+    <string name="image_too_large">图片过大，无法打开。</string>
+    <string name="image_decode_failed">无法解码这张图片。</string>
+    <string name="video_open_failed">无法播放这个视频。</string>
+</resources>

@@ -10,6 +10,9 @@ import io.furryr.file.addon.ConfigField
 import io.furryr.file.addon.ConfigType
 import io.furryr.file.addon.api.BookmarkAccess
 import io.furryr.file.addon.api.FactoryBinding
+import io.furryr.file.addon.api.FileIconBinding
+import io.furryr.file.addon.api.FileIconTint
+import io.furryr.file.addon.api.FolderIcons
 import io.furryr.file.addon.api.PageIcon
 import io.furryr.file.addon.api.RendererMenuItem
 import io.furryr.file.adblock.AdBlockEngine
@@ -72,6 +75,13 @@ class BrowserAddon : Addon {
             app.startService(WebTransferService::class.java)
         }
         for (mime in listOf("text/html", "application/xhtml+xml")) {
+            app.fileIcon(
+                FileIconBinding(
+                    mime = mime,
+                    icon = FolderIcons.Code,
+                    tint = FileIconTint.Secondary,
+                ),
+            )
             app.factory(
                 FactoryBinding(
                     mime = mime,
@@ -94,6 +104,7 @@ class BrowserAddon : Addon {
             java.io.File(context.filesDir, "adblock").deleteRecursively()
             android.webkit.WebStorage.getInstance().deleteAllData()
             android.webkit.CookieManager.getInstance().removeAllCookies(null)
+            io.furryr.file.render.WebDialogGuards.clear()
         }
         app.lifecycle(
             start = { AdBlockEngine.install(context, app.scope) },

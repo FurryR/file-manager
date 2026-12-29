@@ -70,6 +70,7 @@ import io.furryr.file.AddonHost
 import io.furryr.file.picker.PickerDocuments
 import io.furryr.file.settings.BiometricGate
 import io.furryr.file.settings.SettingsBackup
+import io.furryr.file.settings.ShellSettings
 import io.furryr.file.ui.theme.FileManagerTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -112,6 +113,7 @@ private fun SettingsMainPage(
     var showLanguageDialog by remember { mutableStateOf(false) }
     var showColorSchemeDialog by remember { mutableStateOf(false) }
     var amoledBlack by remember { mutableStateOf(PaletteStore.amoled(context)) }
+    var autoHideAddressBar by remember { mutableStateOf(ShellSettings.autoHideAddressBar(context)) }
     var showAboutDialog by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
@@ -151,6 +153,16 @@ private fun SettingsMainPage(
                 onCheckedChange = { enabled ->
                     amoledBlack = enabled
                     PaletteStore.setAmoled(context, enabled)
+                },
+            )
+            SettingsDivider()
+            SettingsRow(
+                title = stringResource(R.string.settings_auto_hide_address_bar),
+                summary = stringResource(R.string.settings_auto_hide_address_bar_desc),
+                checked = autoHideAddressBar,
+                onCheckedChange = { enabled ->
+                    autoHideAddressBar = enabled
+                    ShellSettings.setAutoHideAddressBar(context, enabled)
                 },
             )
             SettingsDivider()

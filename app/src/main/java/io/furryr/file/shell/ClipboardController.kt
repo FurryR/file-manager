@@ -7,6 +7,8 @@ import io.furryr.file.addon.api.ClipboardAction
 import io.furryr.file.clipboard.ClipboardStore
 import io.furryr.file.clipboard.ClipboardTransfer
 import io.furryr.file.core.NodeOps
+import io.furryr.file.core.runCatchingCancellable
+import io.furryr.file.core.model.CopyProgress
 import io.furryr.file.core.model.FileEntry
 import io.furryr.file.model.OperationProgress
 import io.furryr.file.model.Page
@@ -63,6 +65,8 @@ internal class ClipboardController(
         val sink = currentRenderer()?.clipboardSink ?: return
         if (!sink.accepts(state)) return
         val folder = sink.destinationFolder() ?: return
+        val operation = state.operation
+        val operationTitle = operation?.title
         val isCopy = state.action == ClipboardAction.COPY
         val sourceParent = state.sourceParent
         val targetPath = folder.path.toString()
@@ -80,6 +84,7 @@ internal class ClipboardController(
                     0, 0, state.entries.firstOrNull()?.name.orEmpty(), isCopy,
                     sourceParent = sourceParent,
                     targetPath = targetPath,
+                    title = operationTitle,
                 )
             )
             var lastBytes = 0L
@@ -87,30 +92,35 @@ internal class ClipboardController(
             var speed = 0L
             var failure: Throwable? = null
             var cancelled = false
+            fun report(progress: CopyProgress) {
+                val now = System.currentTimeMillis()
+                val elapsed = now - lastTime
+                if (elapsed >= SPEED_SAMPLE_MS) {
+                    val delta = progress.copiedBytes - lastBytes
+                    if (delta >= 0) speed = delta * 1000 / elapsed
+                    lastBytes = progress.copiedBytes
+                    lastTime = now
+                }
+                onProgress(
+                    OperationProgress(
+                        progress.totalBytes,
+                        progress.copiedBytes,
+                        progress.currentName.ifBlank { state.entries.first().name },
+                        isCopy,
+                        speed,
+                        sourceParent = sourceParent,
+                        targetPath = targetPath,
+                        title = operationTitle,
+                    )
+                )
+            }
             try {
-                ClipboardTransfer.run(state, folder, nodeOps) { progress ->
-                    if (!progress.finished) {
-                        val now = System.currentTimeMillis()
-                        val elapsed = now - lastTime
-                        if (elapsed >= SPEED_SAMPLE_MS) {
-                            val delta = progress.copiedBytes - lastBytes
-                            if (delta >= 0) speed = delta * 1000 / elapsed
-                            lastBytes = progress.copiedBytes
-                            lastTime = now
-                        }
-                        onProgress(
-                            OperationProgress(
-                                progress.totalBytes,
-                                progress.copiedBytes,
-                                progress.currentName.ifBlank { state.entries.first().name },
-                                isCopy,
-                                speed,
-                                sourceParent = sourceParent,
-                                targetPath = targetPath,
-                            )
-                        )
-                    }
-                }.onFailure { failure = it }
+                val result = if (operation != null) {
+                    runCatchingCancellable { operation.run(folder, ::report) }
+                } else {
+                    ClipboardTransfer.run(state, folder, nodeOps, ::report)
+                }
+                result.onFailure { failure = it }
             } catch (e: CancellationException) {
                 cancelled = true
                 throw e
@@ -127,7 +137,7 @@ internal class ClipboardController(
                         Toast.makeText(
                             context,
                             if (error == null) {
-                                context.getString(
+                                operation?.successMessage ?: context.getString(
                                     if (isCopy) R.string.toast_copied else R.string.toast_moved,
                                     state.entries.firstOrNull()?.name.orEmpty(),
                                 )

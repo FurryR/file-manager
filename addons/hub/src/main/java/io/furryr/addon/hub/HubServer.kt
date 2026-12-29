@@ -111,13 +111,19 @@ class HubServer internal constructor(
                                         AgentEvents.unsubscribe(events)
                                     }
                                 }
-                            } else if (request!!.opCase == HubRequest.OpCase.AGENT_COMPACT) {
+                            } else if (request!!.hasAgentCompact() || request.hasAgentPrompt()) {
                                 val id = request.id
                                 val session = state.agent
                                 if (session == null) {
                                     send(client, Reply(failure(id, "agent is not attached")))
                                 } else {
-                                    session.setEmitter { event ->
+                                    val prompt = request.agentPrompt.takeIf { request.hasAgentPrompt() }
+                                    val job = session.start(
+                                        prompt?.text,
+                                        prompt?.model ?: request.agentCompact.model,
+                                        prompt?.effort ?: request.agentCompact.effort,
+                                        resume = prompt?.resume == true,
+                                    ) { event ->
                                         send(
                                             client,
                                             Reply(
@@ -126,59 +132,8 @@ class HubServer internal constructor(
                                             ),
                                         )
                                     }
-                                    val job = launch {
-                                        try {
-                                            session.compact(
-                                                request.agentCompact.model,
-                                                request.agentCompact.effort,
-                                            )
-                                        } catch (e: CancellationException) {
-                                            throw e
-                                        } catch (e: Exception) {
-                                            runCatching {
-                                                send(client, Reply(failure(id, e.message ?: "compact failed")))
-                                            }
-                                        } finally {
-                                            state.agentJobs.remove(id)
-                                        }
-                                    }
                                     state.agentJobs[id] = job
-                                }
-                            } else if (request!!.opCase == HubRequest.OpCase.AGENT_PROMPT) {
-                                val id = request.id
-                                val session = state.agent
-                                if (session == null) {
-                                    send(client, Reply(failure(id, "agent is not attached")))
-                                } else {
-                                    if (request.agentPrompt.model.isNotBlank()) {
-                                        session.model = request.agentPrompt.model
-                                    }
-                                    if (request.agentPrompt.effort.isNotBlank()) {
-                                        session.effort = request.agentPrompt.effort
-                                    }
-                                    session.setEmitter { event ->
-                                        send(
-                                            client,
-                                            Reply(
-                                                HubResponse.newBuilder().setId(id).setOk(true)
-                                                    .setAgentEvent(event).build(),
-                                            ),
-                                        )
-                                    }
-                                    val job = launch {
-                                        try {
-                                            session.startPrompt(request.agentPrompt.text).join()
-                                        } catch (e: CancellationException) {
-                                            throw e
-                                        } catch (e: Exception) {
-                                            runCatching {
-                                                send(client, Reply(failure(id, e.message ?: "agent failed")))
-                                            }
-                                        } finally {
-                                            state.agentJobs.remove(id)
-                                        }
-                                    }
-                                    state.agentJobs[id] = job
+                                    job.invokeOnCompletion { state.agentJobs.remove(id, job) }
                                 }
                             } else if (request!!.opCase == HubRequest.OpCase.REMOTE_MCP_CALL) {
                                 val id = request.id

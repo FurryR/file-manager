@@ -34,7 +34,9 @@ internal class SshExecBackend(private val location: SshLocation) {
     fun canWrite(path: String): Boolean = probe(path).canWrite
     fun space(path: String): Pair<Long, Long>? = probe(path).space
     fun download(path: String, destination: File) {
-        openRead(path, stat(path)?.size ?: 0).use { source ->
+        val entry = stat(path) ?: throw java.io.FileNotFoundException(path)
+        require(!entry.isDirectory) { "Cannot download a directory" }
+        openRead(path, entry.size).use { source ->
             destination.outputStream().use { output ->
                 var offset = 0L
                 while (true) {
@@ -114,10 +116,11 @@ internal class SshExecBackend(private val location: SshLocation) {
             var from = if (covered) fromLong.toInt() else 0
             if (!covered) {
                 val contiguous = offset == previous && sequential > 0
-                val wanted = minOf(if (contiguous) CHUNK.toLong() else len.toLong(), size - offset)
-                    .coerceAtLeast(1)
+                val wanted = minOf((if (contiguous) maxOf(CHUNK, len) else len).toLong(), size - offset)
                 val current = worker ?: SshWorkers.acquire(location).also { worker = it }
-                buffer = current.read(path, offset, wanted.toInt())
+                val chunk = current.read(path, offset, wanted.toInt(), size)
+                if (chunk.size != wanted.toInt()) throw SshException(SshError.FILE_CHANGED)
+                buffer = chunk
                 bufferStart = offset
                 from = 0
             }
@@ -206,6 +209,12 @@ internal class SshExecBackend(private val location: SshLocation) {
     }
     fun delete(path: String) {
         control("rm -rf -- ${quote(mutablePath(path))}")
+        invalidate(location.id)
+    }
+    fun removeMovedEntry(path: String, directory: Boolean) {
+        // A new child must block removal; the normal recursive Delete action would discard it.
+        val command = if (directory) "rmdir" else "rm"
+        control("$command -- ${quote(mutablePath(path))}")
         invalidate(location.id)
     }
     fun rename(path: String, newName: String) {
@@ -362,7 +371,7 @@ internal class SshExecBackend(private val location: SshLocation) {
 
     // Short metadata and mutation commands share the location's control shell;
     // only streaming transfers pay for their own channel.
-    private fun capture(script: String): ByteArray = SshControls.get(location).run(script)
+    private fun capture(script: String): ByteArray = SshControls.get(location).run(script, retryable = true)
 
     private fun control(script: String) {
         SshControls.get(location).run(script)
@@ -372,9 +381,9 @@ internal class SshExecBackend(private val location: SshLocation) {
         p=${quote(path)}
         [ -d "${'$'}p" ] || exit 45
         if find "${'$'}p" -mindepth 1 -maxdepth 1 -printf '' >/dev/null 2>&1; then
-            find "${'$'}p" -mindepth 1 -maxdepth 1 -printf '%f\0%Y\0%s\0%T@\0%y\0%m\0%U\0%G\0%u\0%g\0'
+            find "${'$'}p" -mindepth 1 -maxdepth 1 -printf '%f\0%y\0%s\0%T@\0%y\0%m\0%U\0%G\0%u\0%g\0' || exit 70
         else
-            find "${'$'}p" -mindepth 1 -maxdepth 1 -exec sh -c ${quote(METADATA)} sh {} +
+            find "${'$'}p" -mindepth 1 -maxdepth 1 -exec sh -c ${quote(METADATA)} sh {} + || exit 70
         fi
         w=n
         if [ -w "${'$'}p" ] && [ -x "${'$'}p" ]; then w=y; fi
@@ -388,13 +397,17 @@ internal class SshExecBackend(private val location: SshLocation) {
         cachedProbe(key)?.let { return it }
         val fields = capture(probeScript(path)).toString(Charsets.UTF_8).split('\u0000').dropLast(1)
         val result = parseProbe(path, fields)
-        storeProbe(key, result)
+        // Only directories need the follow-up space and write-access probes. In particular,
+        // a cached empty file must not hide newly written bytes when a move opens the source.
+        if (result.entry?.isDirectory == true) storeProbe(key, result)
         return result
     }
 
     private fun probeScript(path: String): String = """
         p=${quote(path)}
-        v=${'$'}(stat -c '%s %Y' -- "${'$'}p" 2>/dev/null) || v=${'$'}(stat -f '%z %m' "${'$'}p" 2>/dev/null) || { printf 'M\000'; exit 0; }
+        follow=
+        if [ -L "${'$'}p" ] && [ -f "${'$'}p" ]; then follow=-L; fi
+        v=${'$'}(stat ${'$'}follow -c '%s %Y' -- "${'$'}p" 2>/dev/null) || v=${'$'}(stat ${'$'}follow -f '%z %m' "${'$'}p" 2>/dev/null) || { printf 'M\000'; exit 0; }
         set -- ${'$'}v
         [ "${'$'}#" -eq 2 ] || { printf 'M\000'; exit 0; }
         k=f
@@ -639,8 +652,7 @@ internal class SshExecBackend(private val location: SshLocation) {
     private object Discard : OutputStream() { override fun write(value: Int) = Unit; override fun write(bytes: ByteArray, offset: Int, length: Int) = Unit }
 
     private fun parseListing(path: String, bytes: ByteArray): List<FileEntry> {
-        if (bytes.isEmpty()) return emptyList()
-        require(bytes.last() == 0.toByte()) { "Incomplete SSH metadata response" }
+        require(bytes.lastOrNull() == 0.toByte()) { "Incomplete SSH metadata response" }
         val fields = bytes.toString(Charsets.UTF_8).split('\u0000').dropLast(1)
         require(fields.size % 10 == 0) { "Invalid SSH metadata response; a login script may be writing to stdout" }
         val entries = ArrayList<FileEntry>(fields.size / 10)
@@ -685,7 +697,7 @@ internal class SshExecBackend(private val location: SshLocation) {
                 group = values[9],
             )
         }
-        dirProbe?.let { storeProbe(location.id + '\u0000' + path, it) }
+        storeProbe(location.id + '\u0000' + path, requireNotNull(dirProbe) { "Missing SSH directory metadata" })
         return entries
     }
     companion object {
@@ -716,7 +728,7 @@ internal class SshExecBackend(private val location: SshLocation) {
             }
         }
 
-        private fun invalidate(id: String) {
+        fun invalidate(id: String) {
             synchronized(probes) { probes.keys.removeAll { it.startsWith("$id\u0000") } }
         }
 

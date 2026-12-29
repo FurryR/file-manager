@@ -1,5 +1,6 @@
 package io.furryr.file.agent
 
+import io.furryr.file.proto.agent.AgentRetry
 import io.furryr.file.proto.hub.ChatEvent
 import io.furryr.file.proto.hub.TokenUsage
 import kotlinx.coroutines.Dispatchers
@@ -12,8 +13,6 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
-import java.io.InputStreamReader
-import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.zip.GZIPInputStream
@@ -41,10 +40,22 @@ object AiService {
     @Volatile
     private var modelsDevCache: Pair<Long, JSONObject>? = null
 
-    private data class Resolved(
+    private data class CatalogKey(val name: String, val base: String, val group: String, val newApi: Boolean)
+    private fun AgentAiProvider.key() = CatalogKey(name, baseUrl, pricingGroup, newApi)
+    private data class Metadata(val rates: AgentRates, val responsesOnly: Boolean)
+    private val metadata = java.util.concurrent.ConcurrentHashMap<CatalogKey, Map<String, Metadata>>()
+
+    private class Resolved(
         val provider: AgentAiProvider,
         val model: String,
-    )
+    ) {
+        private val config = provider.models.firstOrNull { it.id == model }
+        private val live get() = metadata[provider.key()]?.get(model)
+        val rates get() = config?.takeIf { it.manualPricing }?.rates ?: live?.rates ?: config?.rates ?: AgentRates()
+        val responses get() = provider.kind == AGENT_PROVIDER_RESPONSES ||
+            provider.baseUrl.trimEnd('/').endsWith("/responses") || live?.responsesOnly == true
+        fun url(responses: Boolean) = apiBase(provider) + if (responses) "/responses" else "/chat/completions"
+    }
 
     /** A qualified model is `Provider/model`; the longest provider name wins. */
     private fun resolve(config: AgentAiConfig, model: String): Resolved {
@@ -96,8 +107,12 @@ object AiService {
     ): ChatResult? {
         val resolved = resolve(config, model)
         val provider = resolved.provider
-        val responses = provider.kind == AGENT_PROVIDER_RESPONSES
-        val url = if (responses) responsesEndpoint(provider.baseUrl) else endpoint(provider.baseUrl)
+        // The terminal fetches the catalogue asynchronously. The first turn can
+        // arrive earlier, including a model that only has a Responses route.
+        if (provider.newApi && !metadata.containsKey(provider.key())) withContext(Dispatchers.IO) {
+            metadata.computeIfAbsent(provider.key()) { loadProvider(Catalog(), provider, null) }
+        }
+        val responses = resolved.responses
         val body = if (responses) {
             responsesBody(resolved.model, effort, system, history, toolsJson)
         } else {
@@ -116,15 +131,45 @@ object AiService {
                 }
             }
         }
-        return withContext(Dispatchers.IO) {
+        // Rebuild every parser and accumulator per attempt. Only a complete response
+        // can publish usage or supply executable tool calls to the session loop.
+        val (result, usage) = try {
+            post(resolved, responses, body, session, stream = true, onRetry = {
+                emit(ChatEvent.newBuilder().setRetry(it).build())
+            }) { input -> readCompletion(input, responses, resolved.rates, emit) }
+        } catch (error: ProviderFailure) {
+            emitError(emit, error.message.orEmpty())
+            return null
+        }
+        emit(ChatEvent.newBuilder().setUsage(usage).build())
+        if (result.toolCalls.length() > 0) {
+            emit(ChatEvent.newBuilder().setToolCallsJson(result.toolCalls.toString()).build())
+        }
+        emit(ChatEvent.newBuilder().setDone(true).build())
+        return result
+    }
+
+    private suspend fun <T> post(
+        resolved: Resolved,
+        responses: Boolean,
+        body: JSONObject,
+        session: String,
+        stream: Boolean,
+        onRetry: suspend (AgentRetry) -> Unit,
+        read: suspend (BufferedReader) -> T,
+    ): T {
+        val url = resolved.url(responses)
+        val provider = resolved.provider
+        val payload = body.toString().toByteArray()
+        return AgentNetwork.request(provider, resolved.model, onRetry) {
             val connection = (URL(url).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 doOutput = true
                 instanceFollowRedirects = false
-                connectTimeout = 20_000
-                readTimeout = 600_000
+                connectTimeout = if (stream) 20_000 else 15_000
+                readTimeout = if (stream) 600_000 else 20_000
                 setRequestProperty("Content-Type", "application/json")
-                setRequestProperty("Accept", "text/event-stream")
+                setRequestProperty("Accept", if (stream) "text/event-stream" else "application/json")
                 setRequestProperty("User-Agent", USER_AGENT)
                 if (provider.apiKey.isNotEmpty()) {
                     setRequestProperty("Authorization", "Bearer ${provider.apiKey}")
@@ -144,53 +189,10 @@ object AiService {
                 }
             }
             try {
-                connection.outputStream.use { it.write(body.toString().toByteArray()) }
+                connection.outputStream.use { it.write(payload) }
                 val status = connection.responseCode
-                if (status !in 200..299) {
-                    emitError(emit, "API returned HTTP $status; check the model, API key and provider limits.")
-                    return@withContext null
-                }
-                val reader = BufferedReader(InputStreamReader(connection.inputStream, Charsets.UTF_8))
-                val calls = ArrayList<CallBuilder>()
-                val content = StringBuilder()
-                val reasoning = StringBuilder()
-                val emitEvent: suspend (ChatEvent) -> Unit = { event ->
-                    if (event.hasContentDelta()) content.append(event.contentDelta)
-                    if (event.hasReasoningDelta()) reasoning.append(event.reasoningDelta)
-                    emit(event)
-                }
-                var toolCalling = false
-                var done = false
-                var received = 0
-                reader.use { input ->
-                    while (!done) {
-                        currentCoroutineContext().ensureActive()
-                        val line = input.readLine() ?: break
-                        received += line.length
-                        if (received > 8 * 1024 * 1024) {
-                            emitError(emitEvent, "API response is too large.")
-                            return@withContext null
-                        }
-                        done = applyLine(line, calls, emitEvent) {
-                            if (!toolCalling) {
-                                toolCalling = true
-                                true
-                            } else {
-                                false
-                            }
-                        }
-                    }
-                }
-                val toolCalls = buildToolCalls(calls)
-                if (toolCalls.length() > 0) {
-                    emitEvent(ChatEvent.newBuilder().setToolCallsJson(toolCalls.toString()).build())
-                }
-                emitEvent(ChatEvent.newBuilder().setDone(true).build())
-                ChatResult(content.toString(), reasoning.toString(), toolCalls)
-            } catch (e: Exception) {
-                currentCoroutineContext().ensureActive()
-                emitError(emit, e.message ?: "Could not read the API response.")
-                null
+                if (status !in 200..299) throw AgentNetwork.http(connection, status)
+                connection.inputStream.bufferedReader().use { read(it) }
             } finally {
                 cancelWatcher.cancel()
                 runCatching { connection.disconnect() }
@@ -198,24 +200,78 @@ object AiService {
         }
     }
 
-    private fun generateTitle(model: String, firstUser: String, session: String): String? {
+    private suspend fun readCompletion(
+        input: BufferedReader,
+        responses: Boolean,
+        rates: AgentRates,
+        emit: suspend (ChatEvent) -> Unit,
+    ): Pair<ChatResult, TokenUsage> {
+        val calls = ArrayList<CallBuilder>()
+        val usage = RequestUsage(rates)
+        val content = StringBuilder()
+        val reasoning = StringBuilder()
+        val emitEvent: suspend (ChatEvent) -> Unit = { event ->
+            if (event.hasContentDelta()) content.append(event.contentDelta)
+            if (event.hasReasoningDelta()) reasoning.append(event.reasoningDelta)
+            emit(event)
+        }
+        var toolCalling = false
+        var finished = false
+        var received = 0
+        var eventName = ""
+        val limit = 8 * 1024 * 1024
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            var line = input.readLine() ?: break
+            if (received == 0 && line.trimStart().startsWith('{') && !line.trimEnd().endsWith('}')) {
+                // Some gateways ignore stream=true and send an indented JSON document.
+                val document = StringBuilder(line)
+                while (document.length <= limit) {
+                    val next = input.readLine() ?: break
+                    document.append('\n').append(next)
+                }
+                line = document.toString()
+            }
+            received += line.length
+            if (received > limit) throw ProviderFailure("API response exceeds 8 MiB.")
+            if (line.startsWith("event:")) {
+                eventName = line.substringAfter(':').trim()
+                continue
+            }
+            if (line.isBlank()) { eventName = ""; continue }
+            // A chat finish_reason may be followed by a usage-only event before [DONE].
+            val done = applyLine(line, eventName, calls, content, usage, emitEvent, { finished = true }) {
+                val first = !toolCalling
+                toolCalling = true
+                first
+            }
+            if (done) {
+                finished = true
+                break
+            }
+        }
+        if (!finished) {
+            val api = if (responses) "Responses" else "Chat Completions"
+            throw ProviderFailure("$api stream ended before completion ($received characters received)", true)
+        }
+        return ChatResult(content.toString(), reasoning.toString(), buildToolCalls(calls)) to usage.finish()
+    }
+
+    suspend fun titleFor(model: String, firstUser: String, session: String, account: suspend (TokenUsage) -> Unit): String? {
         val config = runCatching { AgentEnvironment.aiConfigProvider?.invoke() }.getOrNull()
             ?: return null
         val selected = config.titleModel.ifBlank { model.ifBlank { config.model } }
         val resolved = resolve(config, selected)
-        val responses = resolved.provider.kind == AGENT_PROVIDER_RESPONSES
-        val url = runCatching {
-            if (responses) responsesEndpoint(resolved.provider.baseUrl)
-            else endpoint(resolved.provider.baseUrl)
-        }.getOrNull() ?: return null
+        val responses = resolved.responses
         val prompt = "Create a short title (at most 8 words) for the conversation that starts " +
             "with the user message below. Reply with only the title, without quotes."
         val body = JSONObject().apply {
             put("model", resolved.model)
             put("stream", false)
             if (responses) {
+                put("store", false)
                 put("instructions", prompt)
-                put("input", firstUser.take(2000))
+                put("input", JSONArray().put(JSONObject().put("role", "user").put("content", firstUser.take(2000))))
                 put("max_output_tokens", 256)
             } else {
                 put("max_tokens", 256)
@@ -225,36 +281,17 @@ object AiService {
                 })
             }
         }
-        val connection = (URL(url).openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"
-            doOutput = true
-            instanceFollowRedirects = false
-            connectTimeout = 15_000
-            readTimeout = 20_000
-            setRequestProperty("Content-Type", "application/json")
-            setRequestProperty("Accept", "application/json")
-            setRequestProperty("User-Agent", USER_AGENT)
-            if (resolved.provider.apiKey.isNotEmpty()) {
-                setRequestProperty("Authorization", "Bearer ${resolved.provider.apiKey}")
-            }
-            opencodeSession(resolved.provider.baseUrl, session)?.let {
-                setRequestProperty("x-opencode-session", it)
-            }
-        }
         return try {
-            connection.outputStream.use { it.write(body.toString().toByteArray()) }
-            if (connection.responseCode !in 200..299) return null
-            val text = connection.inputStream.bufferedReader().use { it.readText() }
-            val root = JSONObject(text)
-            val content = if (responses) {
-                root.optString("output_text").ifBlank {
-                    root.optJSONArray("output")
-                        ?.optJSONObject(0)
-                        ?.optJSONArray("content")
-                        ?.optJSONObject(0)
-                        ?.optString("text")
-                        .orEmpty()
+            val root = post(resolved, responses, body, session, stream = false, onRetry = {}) { input ->
+                JSONObject(input.readText()).also {
+                    if (!it.isNull("error")) throw AgentNetwork.failure(it, "Title request failed")
                 }
+            }
+            val usage = RequestUsage(resolved.rates)
+            root.optJSONObject("usage")?.let(usage::observe)
+            account(usage.finish())
+            val content = if (responses) {
+                responseText(root)
             } else {
                 root.optJSONArray("choices")
                     ?.optJSONObject(0)
@@ -269,15 +306,12 @@ object AiService {
                 .trim()
                 .take(60)
                 .takeIf { it.isNotEmpty() }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (_: Exception) {
-            null
-        } finally {
-            runCatching { connection.disconnect() }
+            null // Generating a title is optional and must not interrupt the conversation.
         }
     }
-
-    suspend fun titleFor(model: String, firstUser: String, session: String): String? =
-        generateTitle(model, firstUser, session)
 
     suspend fun catalog(): String {
         val config = requireNotNull(AgentEnvironment.aiConfigProvider) {
@@ -296,31 +330,32 @@ object AiService {
         val catalog = Catalog()
         // Generic providers are deliberately excluded: an editable endpoint can
         // be a gateway whose prices differ from the upstream provider's list.
-        val modelsDev = if (providers.any { it.wellKnown }) modelsDevProviders() else emptyMap()
+        val modelsDev = if (providers.any { it.usesReference() }) modelsDevProviders() else emptyMap()
+        metadata.keys.retainAll(providers.map { it.key() }.toSet())
         for (provider in providers) {
-            val chatUrl = runCatching { endpoint(provider.baseUrl) }.getOrNull()
-            if (chatUrl != null && provider.kind != AGENT_PROVIDER_RESPONSES) {
-                for (pricingUrl in pricingEndpoints(chatUrl)) {
-                    val json = getJson(pricingUrl, provider.apiKey) ?: continue
-                    catalog.applyPricing(json, provider.name)
-                    if (catalog.hasModels(provider.name)) break
-                }
-            }
-            val live = chatUrl?.let { modelsEndpoint(it) }
-                ?.let { getJson(it, provider.apiKey) }
-                ?.let(::modelEntries)
-                .orEmpty()
-            val reference = if (provider.wellKnown) {
+            val reference = if (provider.usesReference()) {
                 normalizedApi(provider.baseUrl)?.let(modelsDev::get)
             } else {
                 null
             }
-            catalog.applyProvider(provider, live, reference)
+            metadata.compute(provider.key()) { _, _ -> loadProvider(catalog, provider, reference) }
         }
         if (catalog.models.isEmpty()) {
             catalog.models.addAll(catalog.info.keys.sorted())
         }
         return catalog.toJson()
+    }
+
+    private fun loadProvider(catalog: Catalog, provider: AgentAiProvider, reference: JSONObject?): Map<String, Metadata> {
+        val base = runCatching { apiBase(provider) }.getOrNull()
+        val live = base?.let { getJson("$it/models", provider.apiKey) }?.let(::modelEntries).orEmpty()
+        // The public price list can be wider than the models allowed by a token.
+        // Never send the token to a guessed path outside its API base.
+        val gateway = provider.newApi || live.any { it.has("supported_endpoint_types") }
+        val pricing = if (base != null && gateway) {
+            getJson(base.removeSuffix("/v1") + "/api/pricing", "")?.takeIf { it.optBoolean("success", true) }
+        } else null
+        return catalog.applyProvider(provider, live, reference, pricing)
     }
 
     /** Model objects from either `{"data":[...]}` or a bare array. */
@@ -358,13 +393,14 @@ object AiService {
     ): JSONObject = JSONObject().apply {
         put("model", model)
         put("stream", true)
+        put("store", false)
         if (system.isNotBlank()) put("instructions", system)
         val input = JSONArray()
         for (index in 0 until history.length()) {
             val message = history.optJSONObject(index) ?: continue
             when (message.optString("role")) {
                 "assistant" -> {
-                    val content = message.optString("content")
+                    val content = message.text("content")
                     if (content.isNotBlank()) {
                         input.put(JSONObject().put("role", "assistant").put("content", content))
                     }
@@ -408,6 +444,7 @@ object AiService {
                 converted.put(
                     JSONObject()
                         .put("type", "function")
+                        .put("strict", false)
                         .put("name", tool.optString("name"))
                         .put("description", tool.optString("description"))
                         .put("parameters", tool.optJSONObject("parameters") ?: JSONObject()),
@@ -431,24 +468,37 @@ object AiService {
      */
     private suspend fun applyLine(
         line: String,
+        eventName: String,
         calls: MutableList<CallBuilder>,
+        content: StringBuilder,
+        usage: RequestUsage,
         emit: suspend (ChatEvent) -> Unit,
+        onFinish: () -> Unit,
         toolCalling: () -> Boolean,
     ): Boolean {
         val trimmed = line.trim()
-        if (!trimmed.startsWith("data:")) return false
+        if (trimmed.startsWith('<')) throw ProviderFailure("Expected a model response, received HTML. Check the API base URL.")
+        if (!trimmed.startsWith("data:") && !trimmed.startsWith('{')) return false
         val data = trimmed.removePrefix("data:").trim()
         if (data.isEmpty()) return false
         if (data == "[DONE]") return true
         val chunk = try {
             JSONObject(data)
-        } catch (error: org.json.JSONException) {
-            throw IOException("API returned an invalid JSON stream event.", error)
+        } catch (_: org.json.JSONException) {
+            if (eventName == "error") throw ProviderFailure("API error: $data")
+            val truncated = data.startsWith('{') && !data.endsWith('}')
+            throw ProviderFailure(if (truncated) "Truncated JSON stream event" else "Invalid JSON stream event", truncated)
         }
-        val type = chunk.optString("type")
-        return if (type.startsWith("response.") || type == "error") {
-            applyResponsesEvent(chunk, type, calls, emit, toolCalling)
+        if (eventName == "error" || !chunk.isNull("error") || !chunk.optBoolean("success", true) ||
+            (chunk.has("message") && chunk.has("code") && !chunk.has("choices"))) {
+            throw AgentNetwork.failure(chunk, "API error")
+        }
+        chunk.optJSONObject("usage")?.let(usage::observe)
+        val type = chunk.text("type").ifBlank { eventName }
+        return if (type.startsWith("response.") || type == "error" || chunk.has("output")) {
+            applyResponsesEvent(chunk, type.ifBlank { "response.completed" }, calls, content, usage, emit, toolCalling)
         } else {
+            if (chunk.optJSONArray("choices")?.optJSONObject(0)?.text("finish_reason").orEmpty().isNotBlank()) onFinish()
             applyChatChunk(chunk, calls, emit, toolCalling)
         }
     }
@@ -460,15 +510,13 @@ object AiService {
         emit: suspend (ChatEvent) -> Unit,
         toolCalling: () -> Boolean,
     ): Boolean {
-        chunk.optJSONObject("usage")?.let { usage -> emit(usageEvent(usage)) }
         val choice = chunk.optJSONArray("choices")?.optJSONObject(0) ?: return false
-        val delta = choice.optJSONObject("delta") ?: return false
-        val reasoning = delta.optString("reasoning_content")
-            .ifBlank { delta.optString("reasoning") }
+        val delta = choice.optJSONObject("delta") ?: choice.optJSONObject("message") ?: return false
+        val reasoning = delta.text("reasoning_content").ifBlank { delta.text("reasoning") }
         if (reasoning.isNotEmpty()) {
             emit(ChatEvent.newBuilder().setReasoningDelta(reasoning).build())
         }
-        val content = delta.optString("content")
+        val content = delta.text("content")
         if (content.isNotEmpty()) {
             emit(ChatEvent.newBuilder().setContentDelta(content).build())
         }
@@ -500,7 +548,22 @@ object AiService {
                 }
             }
         }
-        return false
+        return choice.optJSONObject("message") != null && !choice.has("delta")
+    }
+
+    // Android's optString turns JSON null into the literal string "null".
+    private fun JSONObject.text(key: String) = if (isNull(key)) "" else optString(key)
+
+    private fun responseText(response: JSONObject): String = buildString {
+        val output = response.optJSONArray("output") ?: JSONArray()
+        for (index in 0 until output.length()) {
+            val parts = output.optJSONObject(index)?.optJSONArray("content") ?: continue
+            for (part in 0 until parts.length()) {
+                val item = parts.optJSONObject(part) ?: continue
+                if (item.text("type") == "output_text") append(item.text("text"))
+            }
+        }
+        if (isEmpty()) append(response.text("output_text"))
     }
 
     /** One typed event of the OpenAI Responses API. */
@@ -508,32 +571,39 @@ object AiService {
         event: JSONObject,
         type: String,
         calls: MutableList<CallBuilder>,
+        content: StringBuilder,
+        usage: RequestUsage,
         emit: suspend (ChatEvent) -> Unit,
         toolCalling: () -> Boolean,
     ): Boolean {
+        val position = event.optInt("output_index", -1)
         when (type) {
             "response.output_item.added" -> functionItem(event.optJSONObject("item"))?.let { item ->
                 if (toolCalling()) {
                     emit(ChatEvent.newBuilder().setToolCalling(true).build())
                 }
-                val builder = itemBuilder(calls, item.itemId)
-                if (builder.id.isEmpty()) builder.id = item.callId
-                if (builder.name.isEmpty()) builder.name = item.name
+                finalizeItem(calls, item, position)
             }
 
             "response.function_call_arguments.delta" ->
-                itemBuilder(calls, event.optString("item_id"))
-                    .arguments += event.optString("delta")
+                itemBuilder(calls, event.text("item_id"), position).arguments += event.text("delta")
 
             "response.function_call_arguments.done" ->
-                itemBuilder(calls, event.optString("item_id"))
-                    .arguments = event.optString("arguments")
+                event.text("arguments").takeIf { it.isNotEmpty() }?.let {
+                    itemBuilder(calls, event.text("item_id"), position).arguments = it
+                }
 
             "response.output_item.done" ->
-                functionItem(event.optJSONObject("item"))?.let { finalizeItem(calls, it) }
+                functionItem(event.optJSONObject("item"))?.let { finalizeItem(calls, it, position) }
 
+            "response.output_text.done" -> {
+                val full = event.text("text")
+                if (full.length > content.length && full.startsWith(content)) {
+                    emit(ChatEvent.newBuilder().setContentDelta(full.substring(content.length)).build())
+                }
+            }
             "response.output_text.delta" -> {
-                val delta = event.optString("delta")
+                val delta = event.text("delta")
                 if (delta.isNotEmpty()) {
                     emit(ChatEvent.newBuilder().setContentDelta(delta).build())
                 }
@@ -541,58 +611,47 @@ object AiService {
 
             "response.reasoning_text.delta",
             "response.reasoning_summary_text.delta" -> {
-                val delta = event.optString("delta")
+                val delta = event.text("delta")
                 if (delta.isNotEmpty()) {
                     emit(ChatEvent.newBuilder().setReasoningDelta(delta).build())
                 }
             }
 
-            "response.completed", "response.incomplete" -> {
-                val response = event.optJSONObject("response")
-                response?.optJSONObject("usage")?.let { emit(usageEvent(it)) }
-                response?.optJSONArray("output")?.let { output ->
+            "response.completed", "response.done" -> {
+                val response = event.optJSONObject("response") ?: event
+                if (!response.isNull("error") || response.text("status") in setOf("failed", "incomplete", "cancelled")) {
+                    throw AgentNetwork.failure(event, "Responses: ${response.text("status").ifBlank { "failed" }}")
+                }
+                response.optJSONObject("usage")?.let(usage::observe)
+                val full = responseText(response)
+                if (full.length > content.length && full.startsWith(content)) {
+                    emit(ChatEvent.newBuilder().setContentDelta(full.substring(content.length)).build())
+                }
+                response.optJSONArray("output")?.let { output ->
                     for (index in 0 until output.length()) {
-                        functionItem(output.optJSONObject(index))?.let { finalizeItem(calls, it) }
+                        functionItem(output.optJSONObject(index))?.let { finalizeItem(calls, it, index) }
                     }
                 }
                 return true
             }
 
-            "response.failed" -> {
-                val message = event.optJSONObject("response")
-                    ?.optJSONObject("error")
-                    ?.optString("message")
-                    .orEmpty()
-                if (message.isNotEmpty()) {
-                    emit(ChatEvent.newBuilder().setError(message).build())
-                }
-                return true
-            }
-
-            "error" -> {
-                val message = event.optJSONObject("error")?.optString("message")
-                    ?.ifBlank { event.optString("message") }
-                    .orEmpty()
-                if (message.isNotEmpty()) {
-                    emit(ChatEvent.newBuilder().setError(message).build())
-                }
-                return true
-            }
+            "response.failed", "response.incomplete", "response.cancelled", "error" ->
+                throw AgentNetwork.failure(event, type)
         }
         return false
     }
 
-    private fun endpoint(base: String): String {
-        val trimmed = base.trim().trimEnd('/')
-        val address = if (trimmed.endsWith("/chat/completions")) trimmed
-        else "$trimmed/chat/completions"
-        val url = URL(address)
-        require(url.protocol == "http" || url.protocol == "https") {
-            "AI base URL must be HTTP(S)"
-        }
-        require(url.host.isNotBlank()) { "AI base URL has no host" }
-        return address
+    private fun apiBase(provider: AgentAiProvider): String {
+        val trimmed = provider.baseUrl.trim().trimEnd('/')
+        val base = trimmed.removeSuffix("/chat/completions").removeSuffix("/responses").removeSuffix("/models")
+        val url = URL(base)
+        require(url.protocol in setOf("http", "https") && url.host.isNotBlank() &&
+            url.userInfo == null && url.query == null && url.ref == null) { "Invalid AI base URL" }
+        return if (!base.endsWith("/v1") && (provider.newApi || (url.path.isEmpty() && trimmed == base))) "$base/v1" else base
     }
+
+    private fun AgentAiProvider.usesReference() = wellKnown ||
+        (!newApi && baseUrl.startsWith("https://") && normalizedApi(baseUrl) == "api.openai.com")
 
     /**
      * The routing session header OpenCode Go requires. The native agent session
@@ -607,32 +666,6 @@ object AiService {
             if (ch.isLetterOrDigit() || ch == '_' || ch == '-') ch else '-'
         }.joinToString("").trim('-', '_').ifEmpty { "agent" }
         return if (cleaned.startsWith("ses_")) cleaned else "ses_$cleaned"
-    }
-
-    private fun responsesEndpoint(base: String): String {
-        val trimmed = base.trim().trimEnd('/')
-        val address = if (trimmed.endsWith("/responses")) trimmed else "$trimmed/responses"
-        val url = URL(address)
-        require(url.protocol == "http" || url.protocol == "https") {
-            "AI base URL must be HTTP(S)"
-        }
-        require(url.host.isNotBlank()) { "AI base URL has no host" }
-        return address
-    }
-
-    private fun pricingEndpoints(chat: String): List<String> {
-        val url = URL(chat)
-        val path = url.path.removeSuffix("/chat/completions").removeSuffix("/v1")
-        val derived = URL(url.protocol, url.host, url.port, "$path/api/pricing".replace("//", "/"))
-        val origin = URL(url.protocol, url.host, url.port, "/api/pricing")
-        return if (derived.toString() == origin.toString()) listOf(derived.toString())
-        else listOf(derived.toString(), origin.toString())
-    }
-
-    private fun modelsEndpoint(chat: String): String? {
-        val url = URL(chat)
-        val path = url.path.removeSuffix("/chat/completions")
-        return URL(url.protocol, url.host, url.port, "$path/models".replace("//", "/")).toString()
     }
 
     /**
@@ -694,7 +727,9 @@ object AiService {
                 connection.inputStream
             }
             val text = stream.bufferedReader().use { it.readText() }
-            if (text.toByteArray().size > maxBytes) null else runCatching { JSONObject(text) }.getOrNull()
+            if (text.toByteArray().size > maxBytes) null
+            else if (text.trimStart().startsWith('[')) JSONObject().put("data", JSONArray(text))
+            else JSONObject(text)
         } catch (_: Exception) {
             null
         } finally {
@@ -708,6 +743,7 @@ object AiService {
         // Responses API item id (`fc_...`) used to route argument deltas; the
         // id above is the `call_id` the caller must answer.
         var itemId: String = ""
+        var outputIndex: Int = -1
         var type: String = ""
         var name: String = ""
         var arguments: String = ""
@@ -731,12 +767,12 @@ object AiService {
 
     private fun functionItem(item: JSONObject?): FunctionItem? {
         if (item == null || item.optString("type") != "function_call") return null
-        val itemId = item.optString("id")
+        val itemId = item.text("id")
         return FunctionItem(
             itemId = itemId,
-            callId = item.optString("call_id").ifBlank { itemId },
-            name = item.optString("name"),
-            arguments = item.optString("arguments"),
+            callId = item.text("call_id"),
+            name = item.text("name"),
+            arguments = item.text("arguments"),
         )
     }
 
@@ -760,19 +796,21 @@ object AiService {
     }
 
     /** Find (or start) the builder of one Responses API function-call item. */
-    private fun itemBuilder(calls: MutableList<CallBuilder>, itemId: String): CallBuilder {
-        if (itemId.isNotEmpty()) {
-            calls.lastOrNull { it.itemId == itemId || (it.id.isNotEmpty() && it.id == itemId) }
-                ?.let { return it }
-            return CallBuilder().apply { this.itemId = itemId }.also(calls::add)
+    private fun itemBuilder(calls: MutableList<CallBuilder>, itemId: String, position: Int, callId: String = ""): CallBuilder {
+        val known = calls.lastOrNull {
+            (itemId.isNotEmpty() && (it.itemId == itemId || it.id == itemId)) || (callId.isNotEmpty() && it.id == callId)
+        } ?: calls.lastOrNull {
+            position >= 0 && it.outputIndex == position && (it.id.isEmpty() || callId.isEmpty() || it.id == callId)
+        } ?: calls.lastOrNull()?.takeIf { position < 0 && itemId.isEmpty() && callId.isEmpty() }
+        return (known ?: CallBuilder().also(calls::add)).apply {
+            if (itemId.isNotEmpty()) this.itemId = itemId
+            if (position >= 0) outputIndex = position
         }
-        return calls.lastOrNull() ?: CallBuilder().also(calls::add)
     }
 
     /** Apply the authoritative complete form of a function-call item. */
-    private fun finalizeItem(calls: MutableList<CallBuilder>, item: FunctionItem) {
-        val builder = itemBuilder(calls, item.itemId)
-        builder.itemId = item.itemId
+    private fun finalizeItem(calls: MutableList<CallBuilder>, item: FunctionItem, position: Int) {
+        val builder = itemBuilder(calls, item.itemId, position, item.callId)
         if (item.callId.isNotEmpty()) builder.id = item.callId
         if (item.name.isNotEmpty()) builder.name = item.name
         if (item.arguments.isNotEmpty()) builder.arguments = item.arguments
@@ -788,6 +826,7 @@ object AiService {
         val positions = HashMap<String, Int>()
         for (builder in calls) {
             if (builder.name.isBlank()) continue
+            if (builder.id.isBlank()) builder.id = builder.itemId.ifBlank { "call_${java.util.UUID.randomUUID()}" }
             if (builder.id.isNotEmpty()) {
                 val existing = positions[builder.id]
                 if (existing != null) {
@@ -803,73 +842,9 @@ object AiService {
         return array
     }
 
-    // Chat Completions reports prompt/completion tokens; the Responses API
-    // reports input/output tokens.
-    private fun usageEvent(usage: JSONObject): ChatEvent {
-        val prompt = usage.optLong("prompt_tokens")
-            .takeIf { it > 0 } ?: usage.optLong("input_tokens")
-        val completion = usage.optLong("completion_tokens")
-            .takeIf { it > 0 } ?: usage.optLong("output_tokens")
-        val total = usage.optLong("total_tokens")
-        // Reasoning tokens are sometimes reported as a subset of completion
-        // tokens and sometimes as a separate bucket. Prefer the billed total
-        // when available, then fall back to the larger explicit count, so CoT
-        // is not silently excluded (and not double-counted when included).
-        val reasoning = sequenceOf("completion_tokens_details", "output_tokens_details")
-            .mapNotNull { usage.optJSONObject(it)?.optLong("reasoning_tokens") }
-            .firstOrNull { it > 0 }
-            ?: usage.optLong("reasoning_tokens").takeIf { it > 0 }
-            ?: 0L
-        val fromTotal = if (total > prompt) total - prompt else 0L
-        val billed = maxOf(completion, fromTotal)
-        val completionWithReasoning = if (reasoning > billed) billed + reasoning else billed
-        return ChatEvent.newBuilder()
-            .setUsage(
-                TokenUsage.newBuilder()
-                    .setPromptTokens(prompt)
-                    .setCompletionTokens(completionWithReasoning),
-            )
-            .build()
-    }
-
     private class Catalog {
         val models = ArrayList<String>()
         val info = LinkedHashMap<String, JSONObject>()
-
-        fun hasModels(provider: String): Boolean =
-            models.any { it.startsWith("$provider/") }
-
-        fun applyPricing(json: JSONObject, provider: String) {
-            val group = json.optJSONObject("group_ratio")?.let { groups ->
-                groups.optDouble("default").takeIf { !it.isNaN() }
-                    ?: groups.keys().asSequence().mapNotNull { key ->
-                        groups.optDouble(key).takeIf { !it.isNaN() }
-                    }.firstOrNull()
-            } ?: 1.0
-            val entries = json.optJSONArray("data") ?: return
-            for (index in 0 until entries.length()) {
-                val entry = entries.optJSONObject(index) ?: continue
-                val id = entry.optString("model_name").takeIf { it.isNotEmpty() } ?: continue
-                val qualified = "$provider/$id"
-                if (qualified !in models) models.add(qualified)
-                val info = info.getOrPut(qualified) { baseInfo(provider) }
-                if (!info.has("context_window")) {
-                    contextOf(entry)?.let { info.put("context_window", it) }
-                }
-                val quotaType = entry.optLong("quota_type")
-                val modelPrice = entry.optDouble("model_price", 0.0)
-                if (quotaType == 1L && modelPrice > 0.0) {
-                    info.put("request_price", modelPrice * group)
-                    continue
-                }
-                val ratio = entry.optDouble("model_ratio", 0.0)
-                if (ratio <= 0.0) continue
-                val input = ratio * group * 2.0
-                val completion = entry.optDouble("completion_ratio", 1.0).coerceAtLeast(0.0)
-                info.put("input_per_million", input)
-                info.put("output_per_million", input * completion)
-            }
-        }
 
         /**
          * Merge live `/models` entries with the models configured in the app.
@@ -880,22 +855,33 @@ object AiService {
             provider: AgentAiProvider,
             live: List<JSONObject>,
             reference: JSONObject?,
-        ) {
+            pricing: JSONObject?,
+        ): Map<String, Metadata> {
             val configured = provider.models.associateBy { it.id }
             val referenceModels = reference?.optJSONObject("models")
-            for (model in provider.models) {
-                add(
-                    provider,
-                    model.id,
-                    model,
-                    live.firstOrNull { idOf(it) == model.id },
-                    referenceModels?.optJSONObject(model.id),
-                )
-            }
-            for (entry in live) {
-                val id = idOf(entry) ?: continue
-                if (configured.containsKey(id)) continue
-                add(provider, id, null, entry, referenceModels?.optJSONObject(id))
+            val available = live.mapNotNull { entry -> idOf(entry)?.let { it to entry } }.toMap()
+            val prices = pricing?.let(::modelEntries).orEmpty().associateBy { it.text("model_name") }
+            val groups = pricing?.optJSONObject("group_ratio")
+            // /api/pricing can include models unavailable to this key. Only use it as
+            // a model list if /models itself was unavailable.
+            val ids = configured.keys + available.keys.ifEmpty { prices.keys }
+            return ids.filter { it.isNotBlank() }.associateWith { id ->
+                val entry = available[id]
+                val price = prices[id]
+                val config = configured[id]
+                add(provider, id, config, entry, referenceModels?.optJSONObject(id))
+                val row = info.getValue("${provider.name}/$id")
+                if (!row.has("context_window") && price != null) contextOf(price)?.let { row.put("context_window", it) }
+                val rates = when {
+                    config?.manualPricing == true -> config.rates
+                    price != null -> newApiRates(price, groups, provider.pricingGroup)
+                    row.rates() != AgentRates() -> row.rates()
+                    else -> config?.rates ?: AgentRates()
+                }
+                row.putRates(rates)
+                val endpoints = entry?.optJSONArray("supported_endpoint_types") ?: price?.optJSONArray("supported_endpoint_types")
+                val types = endpoints?.let { array -> (0 until array.length()).map { array.optString(it) } }.orEmpty()
+                Metadata(rates, types.any { it in setOf("openai-response", "openai-responses", "responses") } && "openai" !in types)
             }
         }
 
@@ -920,38 +906,11 @@ object AiService {
                 ?: live?.let(::maxOutputOf)
                 ?: positiveLong(limit?.opt("output"))
             if (maxOutput != null && !info.has("max_output")) info.put("max_output", maxOutput)
-            if (configured != null) {
-                if (configured.inputPerMillion > 0.0 && !info.has("input_per_million")) {
-                    info.put("input_per_million", configured.inputPerMillion)
-                }
-                if (configured.outputPerMillion > 0.0 && !info.has("output_per_million")) {
-                    info.put("output_per_million", configured.outputPerMillion)
-                }
-                if (configured.cacheReadPerMillion > 0.0 && !info.has("cache_read_per_million")) {
-                    info.put("cache_read_per_million", configured.cacheReadPerMillion)
-                }
-                if (configured.cacheWritePerMillion > 0.0 && !info.has("cache_write_per_million")) {
-                    info.put("cache_write_per_million", configured.cacheWritePerMillion)
-                }
-            }
             // OpenRouter-style per-token pricing and modalities.
             live?.optJSONObject("pricing")?.let { pricing ->
-                val prompt = pricing.optDouble("prompt", 0.0)
-                val completion = pricing.optDouble("completion", 0.0)
-                val cacheRead = pricing.optDouble("input_cache_read", 0.0)
-                val cacheWrite = pricing.optDouble("input_cache_write", 0.0)
-                if (prompt > 0.0 && !info.has("input_per_million")) {
-                    info.put("input_per_million", prompt * 1_000_000.0)
-                }
-                if (completion > 0.0 && !info.has("output_per_million")) {
-                    info.put("output_per_million", completion * 1_000_000.0)
-                }
-                if (cacheRead > 0.0 && !info.has("cache_read_per_million")) {
-                    info.put("cache_read_per_million", cacheRead * 1_000_000.0)
-                }
-                if (cacheWrite > 0.0 && !info.has("cache_write_per_million")) {
-                    info.put("cache_write_per_million", cacheWrite * 1_000_000.0)
-                }
+                fun perMillion(key: String) = pricing.rate(key)?.times(1_000_000.0)
+                info.putRates(AgentRates(perMillion("prompt"), perMillion("completion"),
+                    perMillion("input_cache_read"), perMillion("input_cache_write")))
             }
             // OpenCode-style cost tables and the shared catalogue's flat costs.
             live?.optJSONObject("cost")?.let { putPrices(info, pricesOf(it)) }
@@ -987,44 +946,28 @@ object AiService {
             }
         }
 
-        private data class Prices(
-            val input: Double = 0.0,
-            val output: Double = 0.0,
-            val cacheRead: Double = 0.0,
-            val cacheWrite: Double = 0.0,
-        )
-
-        private fun putPrices(info: JSONObject, prices: Prices) {
-            if (prices.input > 0.0 && !info.has("input_per_million")) {
-                info.put("input_per_million", prices.input)
-            }
-            if (prices.output > 0.0 && !info.has("output_per_million")) {
-                info.put("output_per_million", prices.output)
-            }
-            if (prices.cacheRead > 0.0 && !info.has("cache_read_per_million")) {
-                info.put("cache_read_per_million", prices.cacheRead)
-            }
-            if (prices.cacheWrite > 0.0 && !info.has("cache_write_per_million")) {
-                info.put("cache_write_per_million", prices.cacheWrite)
-            }
+        private fun putPrices(info: JSONObject, prices: AgentRates) {
+            val current = info.rates()
+            info.putRates(AgentRates(current.input ?: prices.input, current.output ?: prices.output,
+                current.cacheRead ?: prices.cacheRead, current.cacheWrite ?: prices.cacheWrite))
         }
 
         /**
          * Both shapes are dollars per million tokens: flat `input`/`output`
          * keys (models.dev) and `text.input.price` tables (OpenCode).
          */
-        private fun pricesOf(cost: JSONObject): Prices {
-            val flat = Prices(
+        private fun pricesOf(cost: JSONObject): AgentRates {
+            val flat = AgentRates(
                 input = priceOf(cost.opt("input")),
                 output = priceOf(cost.opt("output")),
                 cacheRead = priceOf(cost.opt("cache_read")),
                 cacheWrite = priceOf(cost.opt("cache_write")),
             )
-            if (flat != Prices()) return flat
+            if (flat != AgentRates()) return flat
             val text = cost.optJSONObject("text") ?: return flat
             val input = text.optJSONObject("input") ?: return flat
             val cache = input.optJSONObject("cache")
-            return Prices(
+            return AgentRates(
                 input = priceOf(input.opt("price")),
                 output = priceOf(text.optJSONObject("output")?.opt("price")),
                 cacheRead = priceOf(cache?.opt("read")),
@@ -1032,14 +975,13 @@ object AiService {
             )
         }
 
-        private fun priceOf(value: Any?): Double = when (value) {
+        private fun priceOf(value: Any?): Double? = when (value) {
             is Number -> value.toDouble()
-            is String -> value.toDoubleOrNull() ?: 0.0
+            is String -> value.toDoubleOrNull()
             is JSONObject -> value.keys().asSequence()
-                .map { priceOf(value.opt(it)) }
-                .firstOrNull { it > 0.0 } ?: 0.0
-            else -> 0.0
-        }
+                .mapNotNull { priceOf(value.opt(it)) }.firstOrNull()
+            else -> null
+        }?.takeIf { it.isFinite() && it >= 0.0 }
 
         private fun referenceVision(value: JSONObject): Boolean {
             if (value.optBoolean("attachment", false)) return true

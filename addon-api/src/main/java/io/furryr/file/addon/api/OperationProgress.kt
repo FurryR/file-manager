@@ -9,4 +9,6 @@ data class OperationProgress(
     /** Frozen at transfer start so the dialog/notification never follows the selected tab. */
     val sourceParent: String = "",
     val targetPath: String = "",
+    /** Localized custom operation title; null keeps the copy/move title. */
+    val title: String? = null,
 )

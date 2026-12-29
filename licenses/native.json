@@ -5,6 +5,12 @@
     "url": "https://github.com/FurryR/file-manager"
   },
   {
+    "name": "7-Zip",
+    "version": "26.06",
+    "license": "LGPL-2.1-or-later AND BSD-3-Clause AND BSD-2-Clause",
+    "url": "https://github.com/ip7z/7zip/releases/tag/26.06"
+  },
+  {
     "name": "PRoot",
     "version": "5.1.107.79",
     "license": "GPL-2.0-or-later",

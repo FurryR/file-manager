@@ -5,6 +5,10 @@
     <string name="agent_api_key">API key (optional)</string>
     <string name="agent_config_required">Configure an AI provider in Settings first.</string>
     <string name="agent_providers">AI providers</string>
+    <string name="agent_default_approval_mode">Default agent approval mode</string>
+    <string name="agent_approval_ask">Ask · Request approval for shell commands and changes</string>
+    <string name="agent_approval_auto">Auto · Allow routine read-only commands</string>
+    <string name="agent_approval_yolo">YOLO · Approve all tools, including file deletion</string>
     <string name="agent_providers_count">%1$d providers configured</string>
     <string name="agent_provider_add">Add provider</string>
     <string name="agent_provider_edit">Edit</string>
@@ -31,6 +35,8 @@
     <string name="agent_provider_type_deepseek">DeepSeek</string>
     <string name="agent_provider_type_compatible">OpenAI Compatible</string>
     <string name="agent_provider_type_responses">OpenAI Responses</string>
+    <string name="agent_pricing_group">Token pricing group (optional)</string>
+    <string name="agent_model_request_price">$%1$s per request</string>
     <string name="agent_provider_hint_opencode_go">OpenCode Go subscription</string>
     <string name="agent_provider_hint_opencode_zen">OpenCode Zen pay-as-you-go</string>
     <string name="agent_provider_hint_new_api">Self-hosted New API gateway</string>

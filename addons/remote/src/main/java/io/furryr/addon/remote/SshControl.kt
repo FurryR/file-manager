@@ -24,7 +24,7 @@ import java.util.UUID
  * and cannot kill the shared shell. Streaming transfers (upload, file read)
  * keep their own dedicated channels; this one is for short metadata commands.
  */
-internal class SshControl(private val location: SshLocation) {
+internal class SshControl(val location: SshLocation) {
     private val lock = Any()
     private var lease: SshLease? = null
     private var channel: ChannelExec? = null
@@ -32,7 +32,26 @@ internal class SshControl(private val location: SshLocation) {
     private var stdin: OutputStream? = null
     private val stderrSink = StderrSink()
 
-    fun run(script: String): ByteArray = synchronized(lock) {
+    fun run(script: String, retryable: Boolean = false): ByteArray = synchronized(lock) {
+        var attempt = 0
+        while (true) {
+            try {
+                return runLocked(script)
+            } catch (failure: SshException) {
+                val transient = failure.error == SshError.CHANNEL || failure.error == SshError.UNAVAILABLE
+                if (retryable && transient && attempt == 0) {
+                    attempt++
+                    closeLocked()
+                    continue
+                }
+                throw failure
+            }
+        }
+        @Suppress("UNREACHABLE_CODE")
+        ByteArray(0)
+    }
+
+    private fun runLocked(script: String): ByteArray {
         ensureOpen()
         val stdout = input ?: throw SshException(SshError.CHANNEL)
         val sink = stdin ?: throw SshException(SshError.CHANNEL)
@@ -78,7 +97,7 @@ internal class SshControl(private val location: SshLocation) {
                     if (safe.isBlank()) "" else ": ${safe.take(512)}",
             )
         }
-        reply.bytes
+        return reply.bytes
     }
 
     fun close() = synchronized(lock) { closeLocked() }
@@ -100,6 +119,7 @@ internal class SshControl(private val location: SshLocation) {
             stdin = exec.outputStream
             discardPending(input ?: throw SshException(SshError.CHANNEL))
         } catch (failure: Throwable) {
+            closeLocked()
             runCatching { fresh.close() }
             throw failure
         }
@@ -139,6 +159,7 @@ internal class SshControl(private val location: SshLocation) {
             if (Thread.currentThread().isInterrupted) throw SshException(SshError.CANCELLED)
             val available = stdout.available()
             if (available <= 0) {
+                if (channel?.isClosed != false) throw SshException(SshError.CHANNEL)
                 if (System.nanoTime() - lastActivity > TIMEOUT_NS) {
                     throw SshException(SshError.TIMEOUT)
                 }
@@ -211,8 +232,12 @@ internal object SshControls {
     private val controls = HashMap<String, SshControl>()
 
     @Synchronized
-    fun get(location: SshLocation): SshControl =
-        controls.getOrPut(location.id) { SshControl(location) }
+    fun get(location: SshLocation): SshControl {
+        val current = controls[location.id]
+        if (current?.location == location) return current
+        current?.close()
+        return SshControl(location).also { controls[location.id] = it }
+    }
 
     @Synchronized fun close(id: String) {
         controls.remove(id)?.close()

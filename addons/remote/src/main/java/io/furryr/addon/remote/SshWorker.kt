@@ -19,7 +19,7 @@ import kotlin.math.min
  * end marker), and each request is bounded to one chunk, so the metadata
  * channel never waits behind a whole file.
  */
-internal class SshWorker(private val location: SshLocation) {
+internal class SshWorker(val location: SshLocation) {
     private val lock = Any()
     private var lease: SshLease? = null
     private var channel: ChannelExec? = null
@@ -28,14 +28,33 @@ internal class SshWorker(private val location: SshLocation) {
     private var sequence = 0L
 
     /** Read at most [length] bytes at [offset]; fewer only at EOF. */
-    fun read(path: String, offset: Long, length: Int): ByteArray = synchronized(lock) {
+    fun read(path: String, offset: Long, length: Int, expectedSize: Long): ByteArray = synchronized(lock) {
         require(offset >= 0 && length >= 0)
         if (length == 0) return ByteArray(0)
+        var attempt = 0
+        while (true) {
+            try {
+                return readLocked(path, offset, length, expectedSize)
+            } catch (failure: SshException) {
+                val transient = failure.error == SshError.CHANNEL || failure.error == SshError.UNAVAILABLE
+                if (transient && attempt == 0) {
+                    attempt++
+                    closeLocked()
+                    continue
+                }
+                throw failure
+            }
+        }
+        @Suppress("UNREACHABLE_CODE")
+        ByteArray(0)
+    }
+
+    private fun readLocked(path: String, offset: Long, length: Int, expectedSize: Long): ByteArray {
         ensureOpenLocked()
         val out = stdout ?: throw SshException(SshError.CHANNEL)
         val sink = stdin ?: throw SshException(SshError.CHANNEL)
         val id = (++sequence).toString()
-        val command = "READ $id $offset $length ${token(path)}\n"
+        val command = "READ $id $offset $length $expectedSize ${token(path)}\n"
         try {
             sink.write(command.toByteArray(Charsets.US_ASCII))
             sink.flush()
@@ -47,10 +66,11 @@ internal class SshWorker(private val location: SshLocation) {
             val header = readLine(out)
             val parts = header.split(' ')
             if (parts.size != 3 || parts[1] != id) throw damaged()
+            if (parts[0] == "C") throw SshException(SshError.FILE_CHANGED)
             if (parts[0] == "E") throw SshException(SshError.COMMAND, detail = "read failed")
             if (parts[0] != "R") throw damaged()
             val count = parts[2].toIntOrNull()?.takeIf { it in 0..length } ?: throw damaged()
-            readBytes(out, count)
+            return readBytes(out, count)
         } catch (failure: Throwable) {
             // A cancelled or timed-out reply leaves unread payload in the
             // channel; recycling this worker would misfile the next reply.
@@ -111,6 +131,7 @@ internal class SshWorker(private val location: SshLocation) {
             if (Thread.currentThread().isInterrupted) throw SshException(SshError.CANCELLED)
             val available = input.available()
             if (available <= 0) {
+                if (channel?.isClosed != false) throw SshException(SshError.CHANNEL)
                 if (System.nanoTime() - lastActivity > TIMEOUT_NS) throw SshException(SshError.TIMEOUT)
                 Thread.sleep(2)
                 continue
@@ -181,16 +202,22 @@ internal class SshWorker(private val location: SshLocation) {
             printf '$HANDSHAKE\n'
             while IFS= read -r line; do
                 set -- ${'$'}line
-                verb=${'$'}1; id=${'$'}2; off=${'$'}3; len=${'$'}4; tok=${'$'}5
+                verb=${'$'}1; id=${'$'}2; off=${'$'}3; len=${'$'}4; expected=${'$'}5; tok=${'$'}6
                 [ "${'$'}verb" = READ ] || continue
-                p=${'$'}(printf '%b' "${'$'}tok") || { printf 'E %s 0\n' "${'$'}id"; continue; }
-                sz=${'$'}(wc -c < "${'$'}p" 2>/dev/null | tr -d ' ') || sz=0
+                # Preserve trailing newlines in the filename across command substitution.
+                p=${'$'}(printf '%b.' "${'$'}tok") || { printf 'E %s 0\n' "${'$'}id"; continue; }
+                p=${'$'}{p%.}
+                [ -f "${'$'}p" ] || { printf 'E %s 0\n' "${'$'}id"; continue; }
+                sz=${'$'}(wc -c < "${'$'}p" 2>/dev/null) || { printf 'E %s 0\n' "${'$'}id"; continue; }
+                [ "${'$'}sz" -eq "${'$'}expected" ] || { printf 'C %s 0\n' "${'$'}id"; continue; }
                 avail=$((sz - off))
                 [ "${'$'}avail" -gt 0 ] || avail=0
                 n=${'$'}len
                 [ "${'$'}avail" -lt "${'$'}n" ] && n=${'$'}avail
                 printf 'R %s %s\n' "${'$'}id" "${'$'}n"
                 [ "${'$'}n" -gt 0 ] && tail -c +$((off + 1)) "${'$'}p" 2>/dev/null | head -c "${'$'}n"
+                # If truncation raced the header, close the pipe rather than waiting for another command.
+                [ "${'$'}(wc -c < "${'$'}p" 2>/dev/null)" -eq "${'$'}sz" ] || exit 1
             done
         """.trimIndent()
     }
@@ -206,13 +233,19 @@ internal object SshWorkers {
 
     private val idle = HashMap<String, ArrayDeque<SshWorker>>()
 
-    fun acquire(location: SshLocation): SshWorker = synchronized(idle) {
-        idle.getOrPut(location.id) { ArrayDeque() }.removeLastOrNull() ?: SshWorker(location)
+    @Synchronized fun acquire(location: SshLocation): SshWorker {
+        val pool = idle.getOrPut(location.id) { ArrayDeque() }
+        while (pool.isNotEmpty()) {
+            val worker = pool.removeLast()
+            if (worker.location == location) return worker
+            worker.close()
+        }
+        return SshWorker(location)
     }
 
-    fun release(location: SshLocation, worker: SshWorker) = synchronized(idle) {
-        val pool = idle.getOrPut(location.id) { ArrayDeque() }
-        if (pool.size >= MAX_IDLE) worker.close() else pool.addLast(worker)
+    @Synchronized fun release(location: SshLocation, worker: SshWorker) {
+        val pool = idle[location.id]
+        if (pool == null || pool.size >= MAX_IDLE) worker.close() else pool.addLast(worker)
     }
 
     @Synchronized

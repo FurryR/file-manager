@@ -1,11 +1,11 @@
-use std::time::Instant;
-
-use crate::model::{Entry, Message};
+use crate::model::Entry;
 
 use super::{Action, App, Pending, UndoState, HELP};
 
 impl App {
     pub(super) fn clear_conversation(&mut self) {
+        self.resume_ready = false;
+        self.yolo_override = None;
         self.history.clear();
         self.transcript.clear();
         self.undo.clear();
@@ -38,21 +38,23 @@ impl App {
     pub(super) fn toggle_yolo(&mut self) -> Action {
         self.detach_prompt_browse();
         self.input.clear();
-        self.yolo = !self.yolo;
-        self.transcript.push(Entry::notice(if self.yolo {
-            "YOLO mode enabled: every tool call in this terminal is auto-approved."
+        let enabled = !self.yolo();
+        self.yolo_override = Some(enabled);
+        self.transcript.push(Entry::notice(if enabled {
+            "YOLO enabled. This conversation now auto-approves all tools."
         } else {
-            "YOLO mode disabled: approvals are required again."
+            "YOLO disabled. Existing session grants still apply."
         }));
         // Auto-approval is local to this terminal: the hub keeps asking and the
         // UI answers without drawing a dialog. Release a dialog that is already
         // waiting instead of leaving it to time out.
         let mut approval = Action::None;
-        if self.yolo {
+        if enabled {
             if let Some(state) = self.approval.take() {
                 approval = Action::Approval {
                     id: state.id,
                     allow: true,
+                    remember: false,
                 };
             }
         }
@@ -77,12 +79,15 @@ impl App {
         if self.pending.is_some() {
             self.cancel();
             Action::Cancel
+        } else if self.active_tasks() > 0 {
+            self.open_tasks()
         } else {
             Action::Quit
         }
     }
 
     pub(crate) fn cancel(&mut self) {
+        self.resume_ready = false;
         if self.pending.take().is_none() {
             return;
         }
@@ -91,7 +96,9 @@ impl App {
         self.finish_calling(Some("cancelled"));
         self.streaming_index = None;
         self.compact_snapshot = None;
-        self.approval = None;
+        if self.approval.as_ref().is_some_and(|a| a.task_id.is_empty()) {
+            self.approval = None;
+        }
         self.queued.clear();
         self.esc_armed = false;
         self.follow = true;
@@ -107,6 +114,9 @@ impl App {
     }
 
     pub(super) fn undo(&mut self) -> Action {
+        if self.block_history_change() {
+            return Action::None;
+        }
         // /undo is also a stop button: interrupt the run before touching the
         // conversation, otherwise its next event would land on restored state.
         let was_pending = self.pending.is_some();
@@ -146,6 +156,9 @@ impl App {
     }
 
     pub(super) fn redo(&mut self) -> Action {
+        if self.block_history_change() {
+            return Action::None;
+        }
         let Some(next) = self.redo.pop() else {
             return Action::None;
         };
@@ -186,6 +199,7 @@ impl App {
     }
 
     fn reset_after_history_change(&mut self) {
+        self.resume_ready = false;
         self.detach_prompt_browse();
         self.reasoning_active = None;
         self.active_tool = None;
@@ -198,6 +212,14 @@ impl App {
 
     pub(super) fn submit(&mut self) -> Action {
         let text = self.input.text().trim().to_owned();
+        if let Some(action) = self.task_command(&text) {
+            return action;
+        }
+        if text == "/summary" {
+            self.input.clear();
+            self.toggle_summary();
+            return Action::None;
+        }
         if self.pending.is_some() {
             match text.as_str() {
                 "" => return Action::None,
@@ -211,11 +233,15 @@ impl App {
                     self.input.clear();
                     return self.undo();
                 }
-                "/clear" | "/redo" | "/sessions" | "/models" | "/effort" | "/new"
-                | "/compact" => return Action::None,
+                "/clear" | "/redo" | "/sessions" | "/models" | "/effort" | "/new" | "/compact" => {
+                    return Action::None
+                }
                 _ => {}
             }
-            let submitted = self.input.take();
+            if self.compact_snapshot.is_some() {
+                return Action::None;
+            }
+            let submitted = self.input.take().trim().to_owned();
             self.remember_prompt(&submitted);
             self.queued.push(submitted.clone());
             self.follow = true;
@@ -231,6 +257,9 @@ impl App {
             "" => return Action::None,
             "/exit" | "/quit" => return Action::Quit,
             "/clear" => {
+                if self.block_history_change() {
+                    return Action::None;
+                }
                 self.clear_conversation();
                 return Action::PersistHistory(Vec::new());
             }
@@ -288,14 +317,10 @@ impl App {
         self.calling_tool = None;
         self.streaming_index = None;
         self.answer_streamed = false;
-        let mut messages = self.history.clone();
-        messages.push(Message::user(submitted.clone()));
-        self.pending = Some(Pending {
-            started: Instant::now(),
-        });
+        self.pending = Some(Pending::new());
         self.follow = true;
         self.bump();
-        Action::Submit(messages)
+        Action::Submit(text)
     }
 
     pub(super) fn remember_prompt(&mut self, prompt: &str) {

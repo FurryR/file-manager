@@ -7,7 +7,6 @@ plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
-    id("com.github.jk1.dependency-license-report")
 }
 
 /** Gradle flags are conventionally passed as -Pname (empty value) or -Pname=true. */
@@ -16,22 +15,57 @@ fun flag(name: String): Boolean {
     return value.isEmpty() || value.toBoolean()
 }
 
-licenseReport {
-    configurations = arrayOf("releaseRuntimeClasspath")
-    outputDir = layout.buildDirectory.dir("reports/licenses").get().asFile.absolutePath
-    renderers = arrayOf(com.github.jk1.license.render.JsonReportRenderer("licenses.json"))
+// Collect every external module on the host and addon release runtime
+// classpaths. The licenses/URLs are resolved by scripts/generate-licenses.py
+// from POMs, with explicit overrides for JitPack artifacts that ship no POM.
+val licenseInventory = layout.buildDirectory.file("reports/licenses/licenses.json")
+val generateLicenseReport = tasks.register("generateLicenseReport") {
+    group = "reporting"
+    description = "Collects external dependencies from every shipped release runtime classpath."
+    outputs.file(licenseInventory)
+    outputs.upToDateWhen { false }
+    doLast {
+        val modules = linkedSetOf<Triple<String, String, String>>()
+        rootProject.subprojects
+            .filter {
+                (it.path == ":app" || it.path.startsWith(":addons:")) &&
+                    it.plugins.hasPlugin("com.android.application")
+            }
+            .forEach { module ->
+                val configuration =
+                    module.configurations.findByName("releaseRuntimeClasspath") ?: return@forEach
+                configuration.incoming.resolutionResult.allComponents.forEach { component ->
+                    val id = component.id
+                    if (id is org.gradle.api.artifacts.component.ModuleComponentIdentifier) {
+                        modules += Triple(id.group, id.module, id.version)
+                    }
+                }
+            }
+        val dependencies = modules
+            .sortedWith(compareBy({ it.first }, { it.second }, { it.third }))
+            .map { (group, name, version) ->
+                mapOf(
+                    "moduleName" to "$group:$name",
+                    "moduleVersion" to version,
+                )
+            }
+        val output = licenseInventory.get().asFile
+        output.parentFile.mkdirs()
+        output.writeText(
+            groovy.json.JsonOutput.prettyPrint(
+                groovy.json.JsonOutput.toJson(mapOf("dependencies" to dependencies)),
+            ),
+        )
+    }
 }
 
 val generateLicenses = tasks.register<Exec>("generateLicenses") {
     group = "reporting"
-    description = "Regenerates app/src/main/assets/licenses.json from Gradle, Cargo and native license metadata."
-    dependsOn("generateLicenseReport")
+    description = "Regenerates app/src/main/assets/licenses.json from Gradle (host and addons), Cargo and native license metadata."
+    dependsOn(generateLicenseReport)
     workingDir = rootProject.projectDir
     commandLine("python3", "scripts/generate-licenses.py")
 }
-
-// A dependency change must not leave the manually generated report stale.
-tasks.named("generateLicenseReport") { outputs.upToDateWhen { false } }
 
 // ── ABI packaging ────────────────────────────────────────────────────
 // Debug is a fast single-ABI build by default; release is universal and is
@@ -77,8 +111,8 @@ android {
         // the built APK. Keep them literal and bump both for every release;
         // a generated suffix (git hash, timestamp) breaks `fdroid
         // checkupdates` and the APK version check.
-        versionCode = 10000
-        versionName = "1.0.0"
+        versionCode = 10001
+        versionName = "1.0.1"
 
         // A single-ABI build must not inherit AAR-provided libs for the other
         // ABIs (libandroidx.graphics.path.so ships all four). No filter means
@@ -169,11 +203,9 @@ android {
         // feature defaults). Nothing in the lite runtime loads it.
         resources.excludes.add("**/*.proto")
         resources.excludes.add("**/*.proto.bin")
-        // Dependency license texts repeat what assets/licenses.json already
-        // ships, and jspecify's multi-release OSGi manifests are duplicate
-        // entries the merge refuses; nothing reads either at runtime.
-        resources.excludes.add("META-INF/**/LICENSE.txt")
-        resources.excludes.add("META-INF/LICENSE.*")
+        // jspecify's multi-release OSGi manifests are duplicate entries the
+        // merge refuses; nothing reads them at runtime. Keep dependency
+        // license texts in the APK for attribution.
         resources.excludes.add("META-INF/versions/**/OSGI-INF/MANIFEST.MF")
         resources.excludes.add("DebugProbesKt.bin")
     }
@@ -215,6 +247,7 @@ fun registerNativeBuild(name: String, abis: List<String>, descriptionText: Strin
         )
 
         inputs.property("abis", abis.joinToString(","))
+        inputs.property("nativeOwners", providers.environmentVariable("NATIVE_OWNERS").orElse("all"))
         inputs.files(
             scriptsDir.file("build-native.sh"),
             scriptsDir.file("fetch-xkbdata.sh"),
@@ -233,6 +266,7 @@ fun registerNativeBuild(name: String, abis: List<String>, descriptionText: Strin
             nativeDir.file("hub-client/Cargo.toml"),
             nativeDir.file("adblock/Cargo.toml"),
             nativeDir.file("build-libsepol.sh"),
+            nativeDir.file("build-7zip.sh"),
             nativeDir.file("build-xkbcommon.sh"),
             nativeDir.file("build-android.sh"),
             nativeDir.file("build-android-aarch64.sh"),
@@ -251,12 +285,14 @@ fun registerNativeBuild(name: String, abis: List<String>, descriptionText: Strin
         inputs.dir(nativeDir.dir("adblock/src"))
         inputs.dir(nativeDir.dir("patches"))
         inputs.dir(nativeDir.dir("pulse"))
+        inputs.dir(nativeDir.dir("7zip"))
 
         outputs.dir(rootProject.layout.projectDirectory.dir("native/build/owners/wayland/xkb"))
         outputs.dir(jniRoot)
         outputs.dir(rootProject.layout.projectDirectory.dir("native/build/owners"))
         outputs.files(
             assetsDir.file("native-licenses/LICENSE-libsepol"),
+            assetsDir.file("native-licenses/LICENSE-7zip"),
             assetsDir.file("native-licenses/LICENSE-PulseAudio"),
             assetsDir.file("native-licenses/LGPL-2.1"),
             assetsDir.file("native-licenses/COPYING-libsndfile"),
@@ -355,7 +391,7 @@ tasks.configureEach {
 // Addons ship as signed APKs packed into `assets/addons/<id>.apk.lzma2`.
 // Every `:addons:*` module is an addon: list it here and it ships with the
 // host, so the asset names never drift from the modules that exist.
-val builtinAddons = listOf("agent", "apk", "archive", "browser", "container", "daemon", "editor", "folder", "ftp-server", "hub", "local", "pulse", "remote", "saf", "terminal", "utility", "wayland")
+val builtinAddons = listOf("agent", "apk", "archive", "browser", "container", "daemon", "editor", "folder", "ftp-server", "hub", "image", "local", "pulse", "remote", "saf", "terminal", "utility", "wayland")
 val addonAssetsDir = layout.buildDirectory.dir("generated/addon-assets")
 val addonStagingDir = layout.buildDirectory.dir("generated/addon-apks")
 val addonPayloadDir = layout.buildDirectory.dir("generated/addon-assets/addons")

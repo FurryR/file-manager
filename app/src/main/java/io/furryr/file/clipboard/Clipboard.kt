@@ -2,6 +2,7 @@ package io.furryr.file.clipboard
 
 import io.furryr.file.addon.api.ClipboardAction
 import io.furryr.file.addon.api.ClipboardEntry
+import io.furryr.file.addon.api.ClipboardOperation
 import io.furryr.file.addon.api.ClipboardState
 
 import androidx.compose.runtime.getValue
@@ -12,6 +13,7 @@ import io.furryr.file.core.VFile
 import io.furryr.file.core.VFolder
 import io.furryr.file.core.VNode
 import io.furryr.file.core.exception.NodeNotFoundException
+import io.furryr.file.core.measureNodes
 import io.furryr.file.core.runCatchingCancellable
 import io.furryr.file.core.model.CopyProgress
 import kotlinx.coroutines.currentCoroutineContext
@@ -48,10 +50,14 @@ object ClipboardStore {
     }
 
     /** Freeze the current selection into a cross-tab copy/move payload. */
-    fun begin(entries: List<ClipboardEntry>, action: ClipboardAction) {
+    fun begin(
+        entries: List<ClipboardEntry>,
+        action: ClipboardAction,
+        operation: ClipboardOperation? = null,
+    ) {
         require(action == ClipboardAction.COPY || action == ClipboardAction.MOVE)
         if (entries.isEmpty()) return
-        state = ClipboardState(action, entries.distinctBy { it.node.path.toString() })
+        state = ClipboardState(action, entries.distinctBy { it.node.path.toString() }, operation)
     }
 
     fun clear() {
@@ -72,6 +78,47 @@ object ClipboardTransfer {
         onProgress: (CopyProgress) -> Unit,
     ): Result<Unit> = runCatchingCancellable {
         require(state.inTransfer) { "Nothing to paste" }
+        val isCopy = state.action == ClipboardAction.COPY
+        val totalBytes = measureNodes(state.entries.map { it.node }).bytes
+        var completedBytes = 0L
+        var currentFileBytes = 0L
+        var currentName = state.entries.firstOrNull()?.name.orEmpty()
+        fun report(progress: CopyProgress) {
+            val name = progress.currentName.ifBlank { currentName }
+            if (progress.currentName.isNotBlank()) currentName = progress.currentName
+            if (!progress.finished && currentFileBytes > 0L && progress.copiedBytes < currentFileBytes) {
+                completedBytes += currentFileBytes
+                currentFileBytes = 0L
+            }
+            if (progress.finished) {
+                val fileBytes = maxOf(currentFileBytes, progress.copiedBytes)
+                currentFileBytes = 0L
+                val overall = completedBytes + fileBytes
+                completedBytes += fileBytes
+                onProgress(
+                    CopyProgress(
+                        totalBytes,
+                        if (totalBytes > 0) overall.coerceAtMost(totalBytes) else overall,
+                        name,
+                        finished = true,
+                        isCopy = progress.isCopy,
+                    ),
+                )
+            } else {
+                currentFileBytes = maxOf(currentFileBytes, progress.copiedBytes)
+                val overall = completedBytes + progress.copiedBytes
+                onProgress(
+                    CopyProgress(
+                        totalBytes,
+                        if (totalBytes > 0) overall.coerceAtMost(totalBytes) else overall,
+                        name,
+                        finished = false,
+                        isCopy = progress.isCopy,
+                    ),
+                )
+            }
+        }
+        onProgress(CopyProgress(totalBytes, 0L, currentName, false, isCopy))
         for (entry in state.entries) {
             currentCoroutineContext().ensureActive()
             val target = when (entry.node) {
@@ -95,7 +142,7 @@ object ClipboardTransfer {
             }
             flow.collect { progress ->
                 currentCoroutineContext().ensureActive()
-                onProgress(progress)
+                report(progress)
             }
         }
     }

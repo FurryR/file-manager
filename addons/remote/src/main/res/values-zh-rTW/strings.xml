@@ -52,7 +52,8 @@
     <string name="remote_sftp_desc">透過 SFTP 安全存取檔案。</string>
     <string name="remote_ssh_desc">透過 SSH 存取檔案，無需 SFTP。</string>
     <string name="remote_alist_desc">連線至 AList 檔案服務。</string>
-    <string name="remote_error_host">請輸入主機</string>
+    <string name="remote_error_host">請輸入有效的主機位址</string>
+    <string name="remote_error_port">請輸入 1 到 65535 之間的連接埠號碼</string>
     <string name="remote_error_username">請輸入使用者名稱</string>
     <string name="remote_error_ssh_target">請輸入主機、連接埠和使用者名稱</string>
     <string name="remote_error_base_path">起始目錄必須是絕對路徑</string>

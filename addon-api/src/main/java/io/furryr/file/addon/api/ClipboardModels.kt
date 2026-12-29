@@ -1,7 +1,9 @@
 package io.furryr.file.addon.api
 
-import io.furryr.file.core.VNode
+import io.furryr.file.core.DirectoryCapabilities
 import io.furryr.file.core.VFolder
+import io.furryr.file.core.VNode
+import io.furryr.file.core.model.CopyProgress
 /**
  * What the pending selection is for.
  *
@@ -32,6 +34,8 @@ data class ClipboardEntry(
 data class ClipboardState(
     val action: ClipboardAction = ClipboardAction.NONE,
     val entries: List<ClipboardEntry> = emptyList(),
+    /** Addon-supplied paste work; null keeps the shell's copy/move loop. */
+    val operation: ClipboardOperation? = null,
 ) {
     val inTransfer: Boolean
         get() = action == ClipboardAction.COPY || action == ClipboardAction.MOVE
@@ -39,6 +43,26 @@ data class ClipboardState(
         get() = action == ClipboardAction.NONE && entries.isNotEmpty()
     val sourceParent: String get() = entries.firstOrNull()?.node?.parent?.name.orEmpty()
     val paths: Set<String> get() = entries.mapTo(HashSet(entries.size)) { it.node.path.toString() }
+}
+
+/**
+ * Optional addon-supplied work carried by a frozen clipboard payload. The shell
+ * still owns copy/move mode, destination choice, progress, cancellation and
+ * notifications; confirming a paste runs [run] instead of the built-in
+ * copy/move list.
+ */
+interface ClipboardOperation {
+    /** Localized title for the progress dialog and notification. */
+    val title: String
+
+    /** Localized success toast, or null to keep the shell's copy/move text. */
+    val successMessage: String? get() = null
+
+    /** Whether [folder] with [capabilities] can receive this payload. */
+    fun accepts(folder: VFolder, capabilities: DirectoryCapabilities): Boolean =
+        capabilities.createFile != null || capabilities.createDirectory != null
+
+    suspend fun run(folder: VFolder, onProgress: (CopyProgress) -> Unit)
 }
 /**
  * A renderer that can receive a frozen copy/move payload. It answers acceptance

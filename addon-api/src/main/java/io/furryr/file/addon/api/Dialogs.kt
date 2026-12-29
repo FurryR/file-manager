@@ -1,6 +1,8 @@
 package io.furryr.file.addon.api
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -33,6 +35,8 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.furryr.file.core.DirectoryStats
+import io.furryr.file.addon.Action
+import io.furryr.file.addon.FileMenuItem
 import io.furryr.file.core.model.FileEntry
 
 import androidx.compose.foundation.layout.width
@@ -176,7 +180,9 @@ fun ContextMenu(
     canCopy: Boolean = true,
     canMove: Boolean = true,
     canShare: Boolean = true,
-    canModify: Boolean = true
+    canModify: Boolean = true,
+    extensions: List<FileMenuItem>,
+    onExtension: (Action) -> Unit,
 ) {
     Dialog(
         onDismissRequest = onDismiss,
@@ -191,7 +197,7 @@ fun ContextMenu(
                 .widthIn(max = 340.dp),
         ) {
             Column(
-                modifier = Modifier.padding(8.dp),
+                modifier = Modifier.padding(8.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(3.dp),
             ) {
                 Row(Modifier.fillMaxWidth()) {
@@ -220,6 +226,15 @@ fun ContextMenu(
                         onBookmark,
                         Modifier.weight(1f),
                     )
+                }
+                for (pair in extensions.chunked(2)) {
+                    Row(Modifier.fillMaxWidth()) {
+                        for ((action, enabled) in pair) {
+                            ActionRow(action.label, action.menuIcon ?: FolderIcons.Info,
+                                { onExtension(action) }, Modifier.weight(1f), enabled)
+                        }
+                        if (pair.size == 1) Spacer(Modifier.weight(1f))
+                    }
                 }
             }
         }
@@ -274,14 +289,22 @@ fun OperationProgressDialog(
         onDismissRequest = {},
         title = {
             Text(
-                if (progress.isCopy) folderText("copying_title")
+                progress.title ?: if (progress.isCopy) folderText("copying_title")
                 else folderText("moving_title")
             )
         },
         text = {
             Column {
                 if (computing) {
-                    Text(folderText("computing_size"), style = MaterialTheme.typography.bodyMedium)
+                    if (progress.title != null) {
+                        FrontEllipsisText(
+                            text = "${folderText("name_label")}: ${progress.currentName}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    } else {
+                        Text(folderText("computing_size"), style = MaterialTheme.typography.bodyMedium)
+                    }
                     Spacer(Modifier.height(8.dp))
                     LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 } else {

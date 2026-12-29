@@ -90,6 +90,8 @@ data class AgentAiProvider(
     val models: List<AgentModelConfig> = emptyList(),
     /** A fixed-endpoint preset, safe to price from the shared model database. */
     val wellKnown: Boolean = false,
+    val newApi: Boolean = false,
+    val pricingGroup: String = "",
 )
 
 /** Per-model limits, prices and capabilities shown in the app settings. */
@@ -97,14 +99,21 @@ data class AgentModelConfig(
     val id: String,
     val contextWindow: Long = 0,
     val maxOutput: Long = 0,
-    val inputPerMillion: Double = 0.0,
-    val outputPerMillion: Double = 0.0,
-    val cacheReadPerMillion: Double = 0.0,
-    val cacheWritePerMillion: Double = 0.0,
+    val rates: AgentRates = AgentRates(),
+    val manualPricing: Boolean = false,
     val thinking: Boolean = false,
     val toolCall: Boolean = true,
     val vision: Boolean = false,
     val efforts: List<String> = emptyList(),
+)
+
+/** USD. A missing rate differs from an explicitly free token or request. */
+data class AgentRates(
+    val input: Double? = null,
+    val output: Double? = null,
+    val cacheRead: Double? = null,
+    val cacheWrite: Double? = null,
+    val request: Double? = null,
 )
 
 data class AgentUsageState(
@@ -112,6 +121,8 @@ data class AgentUsageState(
     val promptTokens: Long = 0,
     val completionTokens: Long = 0,
     val requests: Long = 0,
+    val costUsd: Double = 0.0,
+    val pricedRequests: Long = 0,
 )
 
 const val AGENT_PROVIDER_COMPATIBLE = "openai-compatible"

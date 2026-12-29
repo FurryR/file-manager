@@ -1,5 +1,7 @@
 package io.furryr.file
 import io.furryr.file.AddonHost
+import io.furryr.file.addon.ActionContext
+import io.furryr.file.core.runCatchingCancellable
 import io.furryr.file.model.*
 import io.furryr.file.open.IncomingOpen
 import io.furryr.file.open.OpenRequest
@@ -48,6 +50,11 @@ import android.content.Context
 import android.content.Intent
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
+import io.furryr.file.settings.ShellSettings
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -128,6 +135,7 @@ import androidx.lifecycle.LifecycleOwner
 
 import io.furryr.file.addon.api.ClipboardEntry
 import io.furryr.file.addon.api.ClipboardAction
+import io.furryr.file.addon.api.ClipboardOperation
 import io.furryr.file.clipboard.ClipboardStore
 import io.furryr.file.clipboard.ClipboardTransfer
 import io.furryr.file.core.DirectoryStats
@@ -171,6 +179,8 @@ fun FileManagerApp(
     openRequest: OpenRequest? = null,
 ) {
     val context = LocalContext.current
+    val autoHideAddressBar = ShellSettings.autoHideAddressBar(context)
+    val portraitShell = !windowIsLandscape()
 
     /** The Home page's title/path bar before its renderer is first built. */
     fun homePage(): Page = Page(
@@ -205,6 +215,10 @@ fun FileManagerApp(
     }
     var pendingTabIndex by remember { mutableIntStateOf(-1) }
     var titleEditing by remember { mutableStateOf(false) }
+    // Imperative setting: the portrait tab strip and top bar fold upward while
+    // the content scrolls down, and unfold again on an upward swipe.
+    var barsCollapsed by remember { mutableStateOf(false) }
+    val collapseThreshold = with(LocalDensity.current) { 24.dp.toPx() }
 
     // Context menu & file operations state
     var showEntryInfo by remember { mutableStateOf<FileEntry?>(null) }
@@ -356,6 +370,55 @@ fun FileManagerApp(
         if (modalStack.isEmpty()) stableBottomClipboard = ClipboardStore.state
     }
 
+    LaunchedEffect(autoHideAddressBar, portraitShell) {
+        if (!autoHideAddressBar || !portraitShell) barsCollapsed = false
+    }
+    LaunchedEffect(activeTabId.value, currentTab().id, currentTab().currentPage.id) {
+        barsCollapsed = false
+    }
+    LaunchedEffect(titleEditing) {
+        if (titleEditing) barsCollapsed = false
+    }
+    LaunchedEffect(barsCollapsed) {
+        if (barsCollapsed) topBarBounds = null
+    }
+    DisposableEffect(autoHideAddressBar, portraitShell, collapseThreshold) {
+        if (!autoHideAddressBar || !portraitShell) {
+            ContentSwipeTracker.listener = null
+            onDispose { }
+        } else {
+            var direction = 0
+            var accumulated = 0f
+            ContentSwipeTracker.listener = { dy ->
+                if (titleEditing || modalStack.isNotEmpty() || showPages ||
+                    showTerminalSheet || drawerState.isOpen
+                ) {
+                    direction = 0
+                    accumulated = 0f
+                } else {
+                    val sign = if (dy > 0f) 1 else -1
+                    if (sign != direction) {
+                        direction = sign
+                        accumulated = 0f
+                    }
+                    accumulated += dy
+                    // Finger down reveals the bars; finger up scrolls the
+                    // content down and folds the portrait bars away.
+                    if (accumulated >= collapseThreshold) {
+                        barsCollapsed = false
+                        accumulated = 0f
+                    } else if (accumulated <= -collapseThreshold) {
+                        barsCollapsed = true
+                        accumulated = 0f
+                    }
+                }
+            }
+            onDispose {
+                if (ContentSwipeTracker.listener != null) ContentSwipeTracker.listener = null
+            }
+        }
+    }
+
     /** Final disposal; sessions may run this only once. */
     fun releaseSession(session: RendererSession) {
         session.dispose()
@@ -479,9 +542,13 @@ fun FileManagerApp(
      * Freeze [entries] into copy/move mode. The source rows stop being shown:
      * from here the list only serves to pick a destination.
      */
-    fun startClipboard(entries: List<ClipboardEntry>, action: ClipboardAction) {
+    fun startClipboard(
+        entries: List<ClipboardEntry>,
+        action: ClipboardAction,
+        operation: ClipboardOperation? = null,
+    ) {
         if (entries.isEmpty()) return
-        ClipboardStore.begin(entries, action)
+        ClipboardStore.begin(entries, action, operation)
         allPages().forEach { page ->
             page.renderer?.capabilities?.select?.clearDisplayedSelection()
         }
@@ -553,8 +620,25 @@ fun FileManagerApp(
                     val close: () -> Unit = {
                         if (modalStack.remove(entry)) onDismiss()
                     }
+                    val listing = renderer?.capabilities?.select
+                    val host = contextFor(tabId, null).also { it.bindPage(pageId) }
+                    val actionContext = ActionContext(
+                        context, scope, nodes.map { it.node }, listing?.loadedFolder, host,
+                        refresh = { listing?.refreshListing() },
+                    )
+                    val extensions = remember(AddonHost.registryRevision, nodes, listing?.loadedFolder) {
+                        AddonHost.runtime.registry.fileMenu(actionContext)
+                    }
                     ContextMenu(
                         entry = anchor,
+                        extensions = extensions,
+                        onExtension = { action ->
+                            close()
+                            scope.launch {
+                                runCatchingCancellable { action.invoke(actionContext).getOrThrow() }
+                                    .onFailure(host::reportError)
+                            }
+                        },
                         onDismiss = close,
                         onCopy = {
                             startClipboard(nodes, ClipboardAction.COPY)
@@ -596,7 +680,6 @@ fun FileManagerApp(
                                     Toast.makeText(context, context.errorText(it), Toast.LENGTH_SHORT).show()
                                     return@launch
                                 } as? VFile ?: return@launch
-                                val host = contextFor(tabId, null).also { it.bindPage(pageId) }
                                 host.open(host.opener.chooser(node))
                             }
                         },
@@ -1331,8 +1414,12 @@ fun FileManagerApp(
                 }
             }
 
-            override fun putOnClipboard(entries: List<ClipboardEntry>, action: ClipboardAction) {
-                startClipboard(entries, action)
+            override fun putOnClipboard(
+                entries: List<ClipboardEntry>,
+                action: ClipboardAction,
+                operation: ClipboardOperation?,
+            ) {
+                startClipboard(entries, action, operation)
             }
 
             override fun onSelectionChanged(
@@ -2289,35 +2376,47 @@ fun FileManagerApp(
                 },
             topBar = {
                 if (!isLandscape()) {
-                ShellTopBar(
-                    activeTab = currentTab(),
-                    activeRenderer = activeRenderer,
-                    tabRenderer = rendererOf(currentTab().id),
-                    operationProgress = operationProgress,
-                    operationHidden = operationHidden,
-                    copyMode = ClipboardStore.state.inTransfer,
-                    loadProgress = progressPages[currentTab().currentPage.id],
-                    suggestionSource = pathSuggestionSource,
-                    suggestionAnchor = topBarBounds,
-                    suggestionRightInset = 0.dp,
-                    onBounds = { topBarBounds = it },
-                    onTitleBounds = { titleBounds = it },
-                    onNavigate = ::jumpTo,
-                    onSuggestion = ::chooseTitleSuggestion,
-                    onEditingChange = { titleEditing = it },
-                    onOpenDrawer = {
-                        focusManager.clearFocus()
-                        scope.launch { drawerState.open() }
-                    },
-                    onSettings = {
-                        context.startActivity(Intent(context, SettingsActivity::class.java))
-                    },
-                    onExit = {
-                        val activity = context as? Activity
-                        val finish: () -> Unit = { activity?.finish() }
-                        if (!guardRenderer(currentTab().id, finish)) finish()
-                    },
-                )
+                    AnimatedVisibility(
+                        visible = !barsCollapsed,
+                        enter = expandVertically(
+                            animationSpec = tween(220),
+                            expandFrom = Alignment.Top,
+                        ),
+                        exit = shrinkVertically(
+                            animationSpec = tween(220),
+                            shrinkTowards = Alignment.Top,
+                        ),
+                    ) {
+                        ShellTopBar(
+                            activeTab = currentTab(),
+                            activeRenderer = activeRenderer,
+                            tabRenderer = rendererOf(currentTab().id),
+                            operationProgress = operationProgress,
+                            operationHidden = operationHidden,
+                            copyMode = ClipboardStore.state.inTransfer,
+                            loadProgress = progressPages[currentTab().currentPage.id],
+                            suggestionSource = pathSuggestionSource,
+                            suggestionAnchor = topBarBounds,
+                            suggestionRightInset = 0.dp,
+                            onBounds = { topBarBounds = it },
+                            onTitleBounds = { titleBounds = it },
+                            onNavigate = ::jumpTo,
+                            onSuggestion = ::chooseTitleSuggestion,
+                            onEditingChange = { titleEditing = it },
+                            onOpenDrawer = {
+                                focusManager.clearFocus()
+                                scope.launch { drawerState.open() }
+                            },
+                            onSettings = {
+                                context.startActivity(Intent(context, SettingsActivity::class.java))
+                            },
+                            onExit = {
+                                val activity = context as? Activity
+                                val finish: () -> Unit = { activity?.finish() }
+                                if (!guardRenderer(currentTab().id, finish)) finish()
+                            },
+                        )
+                    }
                 }
             },
             bottomBar = {
@@ -2480,20 +2579,32 @@ fun FileManagerApp(
                     )
                 } else {
                     Column(modifier = Modifier.fillMaxSize()) {
-                        FileTabStrip(
-                            tabs = tabs,
-                            selectedIndex = selectedTabIndex,
-                            onSelect = ::selectTab,
-                            onClose = ::closeTab,
-                            onMove = ::moveTabBy,
-                            onNewTab = {
-                                tabs.add(newHomeTab())
-                                pendingTabIndex = tabs.lastIndex
-                            },
-                            onShowSessions = { showSessionManager = true },
-                            expanded = false,
-                            onExpandedChange = {},
-                        )
+                        AnimatedVisibility(
+                            visible = !barsCollapsed,
+                            enter = expandVertically(
+                                animationSpec = tween(220),
+                                expandFrom = Alignment.Top,
+                            ),
+                            exit = shrinkVertically(
+                                animationSpec = tween(220),
+                                shrinkTowards = Alignment.Top,
+                            ),
+                        ) {
+                            FileTabStrip(
+                                tabs = tabs,
+                                selectedIndex = selectedTabIndex,
+                                onSelect = ::selectTab,
+                                onClose = ::closeTab,
+                                onMove = ::moveTabBy,
+                                onNewTab = {
+                                    tabs.add(newHomeTab())
+                                    pendingTabIndex = tabs.lastIndex
+                                },
+                                onShowSessions = { showSessionManager = true },
+                                expanded = false,
+                                onExpandedChange = {},
+                            )
+                        }
                         val tab = currentTab()
                         ShellContentHost(
                             tab = tab,
@@ -2509,6 +2620,15 @@ fun FileManagerApp(
                                 highlightPath = null
                                 highlightDirectory = null
                                 pendingScrollPath = null
+                            },
+                            modifier = Modifier.onGloballyPositioned {
+                                val bounds = it.boundsInWindow()
+                                ContentSwipeTracker.contentBounds = android.graphics.RectF(
+                                    bounds.left,
+                                    bounds.top,
+                                    bounds.right,
+                                    bounds.bottom,
+                                )
                             },
                         )
                     }

@@ -11,6 +11,9 @@
     <string name="addon_description">建立和執行 Linux 容器，支援檔案存取和終端機工作階段。</string>
     <string name="wizard_create">建立容器</string>
     <string name="wizard_pull_desc">輸入 Docker 映像參照以建立容器。</string>
+    <string name="wizard_consent_title">下載可執行映像？</string>
+    <string name="wizard_consent_message">建立容器會從你設定的 Docker 映像倉庫（預設為 Docker Hub）下載可執行的 Linux 映像，而不是從 F-Droid 下載。映像中的程式會在此裝置的容器中執行（chroot 以 root 身分，proot 以應用程式使用者身分），並可能存取檔案與網路資源。這些映像未經 F-Droid 審查或核准。僅當你信任來源與映像時才繼續。</string>
+    <string name="wizard_consent_confirm">同意並繼續</string>
     <string name="wizard_name_label">容器名稱</string>
     <string name="wizard_image_label">Docker 映像</string>
     <string name="wizard_backend_label">容器後端</string>

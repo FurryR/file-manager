@@ -55,13 +55,15 @@ object McpProxy {
                     connection.outputStream.use { it.write(request.body.toByteArray()) }
                 }
                 val status = connection.responseCode
+                // MCP calls may have side effects. Report the failure without replaying them.
+                if (status !in 200..299) throw AgentNetwork.http(connection, status)
                 emit(
                     RemoteMcpCallEvent.newBuilder()
                         .setStatus(status)
                         .putAllHeaders(responseHeaders(connection))
                         .build(),
                 )
-                val stream = if (status in 200..299) connection.inputStream else connection.errorStream
+                val stream = connection.inputStream
                 if (stream != null) {
                     stream.use { input ->
                         val buffer = ByteArray(32 * 1024)
@@ -83,7 +85,10 @@ object McpProxy {
                 emit(RemoteMcpCallEvent.newBuilder().setDone(true).build())
             } catch (e: Exception) {
                 currentCoroutineContext().ensureActive()
-                emit(RemoteMcpCallEvent.newBuilder().setError(e.message ?: "MCP request failed").build())
+                val failure = if (e is java.io.IOException) AgentNetwork.describe(e) else e
+                val secrets = server.headers.values + server.headers.values.map { it.removePrefix("Bearer ") }
+                val reason = AgentNetwork.sanitize(failure.message ?: e.javaClass.simpleName, secrets)
+                emit(RemoteMcpCallEvent.newBuilder().setError("MCP ${server.name}: $reason").build())
                 emit(RemoteMcpCallEvent.newBuilder().setDone(true).build())
             } finally {
                 runCatching { connection.disconnect() }

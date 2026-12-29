@@ -52,7 +52,8 @@
     <string name="remote_sftp_desc">SFTP でファイルに安全にアクセスします。</string>
     <string name="remote_ssh_desc">SFTP を使わずに SSH でファイルにアクセスします。</string>
     <string name="remote_alist_desc">AList ファイルサービスに接続します。</string>
-    <string name="remote_error_host">ホストを入力してください</string>
+    <string name="remote_error_host">有効なホストを入力してください</string>
+    <string name="remote_error_port">1 から 65535 までのポート番号を入力してください</string>
     <string name="remote_error_username">ユーザー名を入力してください</string>
     <string name="remote_error_ssh_target">ホスト、ポート、ユーザー名を入力してください</string>
     <string name="remote_error_base_path">開始フォルダーは絶対パスで指定してください</string>

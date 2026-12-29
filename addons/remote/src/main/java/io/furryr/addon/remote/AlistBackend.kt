@@ -2,7 +2,6 @@ package io.furryr.addon.remote
 
 import io.furryr.addon.remote.api.*
 
-import android.net.Uri
 import io.furryr.file.core.model.FileEntry
 import org.json.JSONArray
 import org.json.JSONObject
@@ -10,6 +9,7 @@ import java.io.IOException
 import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
 import java.time.OffsetDateTime
 import java.util.concurrent.ConcurrentHashMap
 
@@ -33,7 +33,10 @@ internal class AlistBackend(private val location: AlistLocation) {
             val more = if (data.has("has_more")) data.getBoolean("has_more") else {
                 content.length() > 0 && entries.size < data.optLong("total", Long.MAX_VALUE)
             }
-            if (!more || content.length() == 0) break
+            if ((content.length() == 0 && more) || (!more && entries.size < data.optLong("total", 0L))) {
+                throw IOException("AList returned an incomplete directory listing")
+            }
+            if (!more) break
             if (added == 0) throw IOException("AList returned a repeated page; refresh the directory")
             page++
         }
@@ -66,11 +69,13 @@ internal class AlistBackend(private val location: AlistLocation) {
         // parent distinguishes absence from permission/network/driver errors.
         return list(parentPath(path)).firstOrNull { it.name == path.substringAfterLast('/') }
     }
-    fun download(path: String, sink: (ByteArray, Int) -> Unit) {
-        val data = api("/api/fs/get", JSONObject().put("path", path).put("password", directoryPassword(path)),
-            protectedDirectory = normalizeRemotePath(path)).getJSONObject("data")
+    fun download(path: String, listedSize: Long, sink: (ByteArray, Int) -> Unit) {
+        val parent = parentPath(path)
+        val data = api("/api/fs/get", JSONObject().put("path", path).put("password", directoryPassword(parent)),
+            protectedDirectory = parent).getJSONObject("data")
         require(!data.getBoolean("is_dir")) { "Cannot download a directory" }
-        var url = URL(data.getString("raw_url"))
+        val size = data.optLong("size", listedSize)
+        var url = URL(URL("$base/"), data.getString("raw_url").also { require(it.isNotBlank()) })
         var redirects = 0
         while (true) {
             require(url.protocol in setOf("https", "http") && url.userInfo == null) { "AList returned an unsupported download URL" }
@@ -84,11 +89,12 @@ internal class AlistBackend(private val location: AlistLocation) {
                     url = next
                     continue
                 }
-                if (code !in 200..299) throw IOException("AList download returned HTTP $code")
+                if (code != 200) throw IOException("AList download returned HTTP $code")
                 val bytes = connection.inputStream.use { input ->
                     var total = 0L
                     val buffer = ByteArray(256 * 1024)
                     while (true) {
+                        interrupted()
                         val read = input.read(buffer)
                         if (read < 0) break
                         if (read == 0) continue
@@ -98,7 +104,9 @@ internal class AlistBackend(private val location: AlistLocation) {
                     total
                 }
                 val expected = connection.getHeaderFieldLong("Content-Length", -1)
-                if (expected >= 0 && bytes != expected) throw IOException("AList download was incomplete")
+                if ((expected >= 0 && bytes != expected) || (size >= 0 && bytes != size)) {
+                    throw IOException("AList download was incomplete")
+                }
                 return
             } finally { connection.disconnect() }
         }
@@ -126,13 +134,17 @@ internal class AlistBackend(private val location: AlistLocation) {
     private fun put(path: String, source: InputStream?, length: Long, overwrite: Boolean) {
         val connection = authenticated("/api/fs/put", "PUT")
         try {
-            connection.setRequestProperty("File-Path", Uri.encode(path, "/"))
+            // AList decodes a URL path. Form-style '+' would turn spaces into literal plus signs.
+            val encoded = URLEncoder.encode(path, "UTF-8").replace("+", "%20").replace("%2F", "/")
+            connection.setRequestProperty("File-Path", encoded)
             connection.setRequestProperty("As-Task", "false")
             connection.setRequestProperty("Overwrite", overwrite.toString())
             connection.setRequestProperty("Content-Type", "application/octet-stream")
             connection.doOutput = true
             connection.setFixedLengthStreamingMode(length)
-            connection.outputStream.use { output -> source?.copyTo(output) }
+            connection.outputStream.use { output ->
+                if (source != null && copy(source, output) != length) throw IOException("Incomplete AList upload")
+            }
             // Mutations are authorized by the login token, not a directory
             // password, so they carry no `protectedDirectory`.
             val response = response(connection)
@@ -148,6 +160,17 @@ internal class AlistBackend(private val location: AlistLocation) {
         body: JSONObject,
         protectedDirectory: String? = null,
     ): JSONObject {
+        val readOnly = path == "/api/fs/list" || path == "/api/fs/get"
+        val cached = tokens[authId]
+        try {
+            return post(path, body, protectedDirectory)
+        } catch (error: Unauthorized) {
+            if (!readOnly || cached == null || location.token.isNotBlank()) throw error
+            return post(path, body, protectedDirectory)
+        }
+    }
+
+    private fun post(path: String, body: JSONObject, protectedDirectory: String?): JSONObject {
         val connection = authenticated(path, "POST")
         try {
             val bytes = body.toString().toByteArray(Charsets.UTF_8)
@@ -192,13 +215,13 @@ internal class AlistBackend(private val location: AlistLocation) {
             if (protectedDirectory != null && status == 403) {
                 throw AlistDirectoryPasswordRequired(location.id, protectedDirectory)
             }
-            if (status == 401) tokens.remove(authId)
+            if (status == 401) unauthorized()
             throw IOException("AList returned HTTP $status")
         }
         val json = connection.inputStream.use { JSONObject(readJson(it)) }
         val code = json.getInt("code")
         if (code != 200) {
-            if (code == 401) tokens.remove(authId)
+            if (code == 401) unauthorized()
             var message = json.optString("message").take(512).filter { !it.isISOControl() }
             listOf(location.password, location.token).filter { it.isNotEmpty() }
                 .forEach { message = message.replace(it, "[redacted]") }
@@ -219,7 +242,7 @@ internal class AlistBackend(private val location: AlistLocation) {
             try { OffsetDateTime.parse(it).toInstant().toEpochMilli() }
             catch (error: java.time.format.DateTimeParseException) { android.util.Log.d("AList", "Unrecognized remote timestamp", error); 0L }
         } ?: 0,
-        size = value.optLong("size"),
+        size = value.optLong("size", -1),
     )
     private fun connection(url: URL, method: String) = (url.openConnection() as HttpURLConnection).apply {
         requestMethod = method; connectTimeout = 30_000; readTimeout = 60_000
@@ -241,5 +264,18 @@ internal class AlistBackend(private val location: AlistLocation) {
         while (true) { interrupted(); val n = input.read(buffer); if (n < 0) break; output.write(buffer, 0, n); total += n }
         return total
     }
-    companion object { private val tokens = ConcurrentHashMap<List<String>, Pair<String, Long>>() }
+    private class Unauthorized : IOException("AList authentication failed (401)")
+
+    private fun unauthorized(): Nothing {
+        tokens.remove(authId)
+        throw Unauthorized()
+    }
+
+    companion object {
+        private val tokens = ConcurrentHashMap<List<String>, Pair<String, Long>>()
+
+        fun forget(id: String) {
+            synchronized(tokens) { tokens.keys.filter { it.first() == id }.forEach(tokens::remove) }
+        }
+    }
 }

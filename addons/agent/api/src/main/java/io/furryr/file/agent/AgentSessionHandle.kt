@@ -2,7 +2,9 @@ package io.furryr.file.agent
 
 import io.furryr.file.core.FileWorld
 import io.furryr.addon.daemon.api.DaemonTarget
+import io.furryr.file.proto.agent.AgentApprovalMode
 import io.furryr.file.proto.agent.AgentEvent
+import io.furryr.file.proto.agent.AgentTaskControl
 import kotlinx.coroutines.Job
 
 /** One live agent conversation attached to a hub connection. */
@@ -10,17 +12,15 @@ interface AgentSessionHandle {
     val sessionId: String
     val targetName: String
     val cwd: String
-    var model: String
-    var effort: String
-
+    val defaultApprovalMode: AgentApprovalMode
     fun usage(): AgentUsageState
-    fun startPrompt(text: String): Job
-    suspend fun compact(model: String, effort: String)
+    /** A null prompt requests manual compaction. The sink belongs to this run only. */
+    fun start(prompt: String?, model: String, effort: String, resume: Boolean, sink: suspend (AgentEvent) -> Unit): Job
     fun steer(text: String): Boolean
     fun cancel()
+    suspend fun controlTask(request: AgentTaskControl)
     fun completeMcp(requestId: Long, ok: Boolean, content: String)
-    fun resolveApproval(approvalId: Long, allow: Boolean)
-    fun setEmitter(sink: suspend (AgentEvent) -> Unit)
+    fun resolveApproval(approvalId: Long, allow: Boolean, remember: Boolean)
     fun setMcpTools(definitionsJson: String)
     fun dispose()
 }
@@ -35,5 +35,5 @@ data class AgentSessionSpec(
     val model: String,
     val effort: String,
     val world: FileWorld,
-    val emit: suspend (AgentEvent) -> Unit,
+    val notifyTask: suspend (AgentEvent) -> Unit,
 )

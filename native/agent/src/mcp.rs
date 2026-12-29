@@ -1,3 +1,4 @@
+use hub_client::fileagent::{AgentMcpCall, AgentMcpResult};
 use std::collections::HashMap;
 use std::process::Stdio;
 use std::sync::Arc;
@@ -27,6 +28,59 @@ pub struct McpManager {
     clients: HashMap<String, Arc<Mutex<Client>>>,
 }
 
+/// An MCP invocation survives the foreground stream when Ctrl+B transfers it.
+/// Only cancellation of that invocation or detaching the session stops it.
+#[derive(Default)]
+pub struct McpCalls {
+    attachment: u32,
+    pending: HashMap<u64, tokio::task::AbortHandle>,
+    jobs: tokio::task::JoinSet<AgentMcpResult>,
+}
+
+impl McpCalls {
+    pub fn attach(&mut self, id: u32) {
+        if self.attachment != id {
+            *self = Self {
+                attachment: id,
+                ..Self::default()
+            };
+        }
+    }
+
+    pub fn start(&mut self, manager: Arc<McpManager>, call: AgentMcpCall) {
+        let request_id = call.request_id;
+        let handle = self.jobs.spawn(async move {
+            let args = serde_json::from_str(&call.arguments).unwrap_or(Value::Null);
+            let result = manager.call(&call.name, &args).await;
+            let ok = result.is_ok();
+            AgentMcpResult {
+                request_id,
+                ok,
+                content: result.unwrap_or_else(|error| error),
+            }
+        });
+        self.pending.insert(request_id, handle);
+    }
+
+    pub fn cancel(&mut self, id: u64) {
+        if let Some(handle) = self.pending.remove(&id) {
+            handle.abort();
+        }
+    }
+
+    pub async fn next(&mut self) -> AgentMcpResult {
+        loop {
+            match self.jobs.join_next().await {
+                Some(Ok(result)) if self.pending.remove(&result.request_id).is_some() => {
+                    return result
+                }
+                None => std::future::pending::<()>().await,
+                _ => {}
+            }
+        }
+    }
+}
+
 enum Client {
     Http(HttpMcp),
     Stdio(StdioMcp),
@@ -35,7 +89,6 @@ enum Client {
 struct HttpMcp {
     server: String,
     cwd: String,
-    hub: Arc<Hub>,
     session_id: Option<String>,
     next_id: u64,
 }
@@ -146,7 +199,7 @@ impl McpManager {
     /// Local stdio servers are read from the workspace `.agent/mcp.json` when
     /// the caller trusts it; remote servers are reached by name through the
     /// hub, which holds their URLs and credentials.
-    pub async fn connect(capabilities: &Capabilities, hub: Arc<Hub>, cwd: &str) -> Self {
+    pub async fn connect(capabilities: &Capabilities, cwd: &str) -> Self {
         let mut manager = Self {
             tools: Vec::new(),
             clients: HashMap::new(),
@@ -166,7 +219,6 @@ impl McpManager {
                 Client::Http(HttpMcp {
                     server: name.clone(),
                     cwd: cwd.to_owned(),
-                    hub: Arc::clone(&hub),
                     session_id: None,
                     next_id: 1,
                 }),
@@ -218,8 +270,6 @@ impl McpManager {
             })
             .collect()
     }
-
-
 
     pub async fn call(&self, name: &str, arguments: &Value) -> Result<String, String> {
         let tool = self
@@ -364,22 +414,17 @@ impl HttpMcp {
         if method != "initialize" {
             headers.insert("MCP-Protocol-Version".to_owned(), "2025-03-26".to_owned());
         }
-        let response = self
-            .hub
-            .remote_mcp_call(
-                &self.server,
-                &self.cwd,
-                "POST",
-                "",
-                &headers,
-                body.into_bytes(),
-            )
-            .await?;
+        let response = Hub::remote_mcp_call(
+            &self.server,
+            &self.cwd,
+            "POST",
+            "",
+            &headers,
+            body.into_bytes(),
+        )
+        .await?;
         if let Some(session) = header(&response.headers, "mcp-session-id") {
             self.session_id = Some(session.to_owned());
-        }
-        if response.status >= 400 {
-            return Err(format!("MCP server returned HTTP {}", response.status));
         }
         let content_type = header(&response.headers, "content-type").unwrap_or_default();
         let value = if content_type.contains("text/event-stream") {
@@ -410,16 +455,15 @@ impl HttpMcp {
             headers.insert("Mcp-Session-Id".to_owned(), session.clone());
         }
         headers.insert("MCP-Protocol-Version".to_owned(), "2025-03-26".to_owned());
-        self.hub
-            .remote_mcp_call(
-                &self.server,
-                &self.cwd,
-                "POST",
-                "",
-                &headers,
-                body.into_bytes(),
-            )
-            .await?;
+        Hub::remote_mcp_call(
+            &self.server,
+            &self.cwd,
+            "POST",
+            "",
+            &headers,
+            body.into_bytes(),
+        )
+        .await?;
         Ok(())
     }
 }
@@ -562,4 +606,3 @@ fn sanitize(value: &str) -> String {
     }
     output
 }
-

@@ -92,6 +92,10 @@
     <string name="editor_save">保存</string>
     <string name="editor_unsaved_message">閉じる前に変更を保存しますか？</string>
     <string name="editor_unsaved">未保存</string>
+    <string name="web_dialog_alert_title">%1$s からのメッセージ</string>
+    <string name="web_dialog_confirm_title">%1$s からの確認</string>
+    <string name="web_dialog_prompt_title">%1$s からの入力</string>
+    <string name="web_dialog_block_site">このセッションでは %1$s のダイアログを再表示しない</string>
     <string name="settings_browse">ブラウズ</string>
     <string name="settings_search_engine">検索エンジン</string>
     <string name="settings_search_suggestions">インターネットからの検索候補</string>

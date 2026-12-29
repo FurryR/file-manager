@@ -47,6 +47,7 @@ message HubRequest {
     fileagent.AgentMcpTools agent_mcp_tools = 38;
     fileagent.AgentCompactRequest agent_compact = 39;
     fileagent.AgentSteerRequest agent_steer = 41;
+    fileagent.AgentTaskControl agent_task = 42;
   }
   // Former hub-side YOLO toggle. Auto-approval never leaves the terminal.
   reserved 40;
@@ -270,12 +271,14 @@ message ChatEvent {
     bool done = 5;
     string error = 6;
     bool tool_calling = 7;
+    fileagent.AgentRetry retry = 8;
   }
 }
 
 message TokenUsage {
   uint64 prompt_tokens = 1;
   uint64 completion_tokens = 2;
+  optional double cost_usd = 3;
 }
 
 message CancelChatRequest {

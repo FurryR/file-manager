@@ -28,9 +28,7 @@ internal class ArchiveOpener(
         val archive = files.proxies.forMime("application/zip")
             ?: return Result.failure(IllegalStateException("No archive view registered"))
         return archive.open(file).map { folder ->
-            requireNotNull(registry?.folderFactory) {
-                "folder renderer is not installed"
-            }.invoke(files.vfs, folder)
+            createFolderRenderer(files, registry, folder, archive)
         }
     }
 }

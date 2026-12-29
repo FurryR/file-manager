@@ -35,7 +35,6 @@ import java.io.InputStream
 
 internal const val MAX_TOOL_OUTPUT = 128 * 1024
 private const val MAX_EXEC_CAPTURE = 1024 * 1024
-private const val MAX_LIVE_OUTPUT = 256 * 1024
 private const val MAX_ARCHIVE_ENTRIES = 2_000
 private const val DEFAULT_ARCHIVE_READ = 64L * 1024
 private const val MAX_ARCHIVE_READ = 1024L * 1024
@@ -60,6 +59,7 @@ internal data class ToolContext(
     val cwd: String,
     val terminalId: String,
     val emit: suspend (AgentEvent) -> Unit,
+    val output: suspend (ByteArray) -> Unit,
     /** Track a live exec so cancellation can kill it before waiting for the run. */
     val onExecStart: (PipeChannel) -> Unit = {},
     val onExecEnd: (PipeChannel) -> Unit = {},
@@ -105,13 +105,40 @@ internal object AgentTools {
         }, ::archiveCopy),
     )
 
-    val definitions: JSONArray = JSONArray().apply {
-        tools.forEach { put(it.definition) }
+    private val readOnly = setOf("read", "glob", "list_targets", "archive_list", "archive_read")
+
+    fun allowsChild(name: String) = name in readOnly
+    fun isBuiltin(name: String) = tools.any { it.name == name }
+
+    fun definitions(child: Boolean = false) = JSONArray().apply {
+        tools.filter { !child || allowsChild(it.name) }.forEach { put(it.definition) }
+        if (!child) {
+            put(function(
+                "subagent",
+                "Start an independent read-only background investigation. Returns a task ID immediately. " +
+                    "The session receives a report on completion, even after this turn ends.",
+                JSONObject().put("description", stringProp("Short task title"))
+                    .put("prompt", stringProp("Self-contained assignment with paths and expected findings")),
+                listOf("description", "prompt"),
+            ))
+            put(function(
+                "background_list", "List recent shell and subagent tasks in this session with IDs and states.",
+                JSONObject(), emptyList(),
+            ))
+            for ((name, help) in listOf(
+                "background_output" to "Read current output or the final report for one task without waiting.",
+                "background_cancel" to "Stop a running background task by its ID.",
+            )) {
+                put(function(name, help, JSONObject().put("task_id", stringProp("Task ID returned at launch")), listOf("task_id")))
+            }
+        }
     }
 
     fun info(name: String, arguments: String): ToolInfo {
         val args = runCatching { JSONObject(arguments.ifBlank { "{}" }) }.getOrNull()
             ?: return simpleInfo(arguments)
+        if (name == "subagent") return simpleInfo(args.optString("description", "Background task"))
+        if (name.startsWith("background_")) return ToolInfo(args.optString("task_id"))
         return tools.firstOrNull { it.name == name }?.info?.invoke(args) ?: simpleInfo(arguments)
     }
 
@@ -253,9 +280,10 @@ internal object AgentTools {
 
     private suspend fun exec(args: JSONObject, context: ToolContext): String {
         val command = stringArg(args, "command")
-        val cwd = args.optString("cwd").takeIf { it.isNotBlank() }
         val requested = args.optString("container_id").takeIf { it.isNotBlank() }
         val target = requested?.let(::daemonTarget) ?: context.target
+        val cwd = args.optString("cwd").takeIf { it.isNotBlank() }
+            ?: context.cwd.takeIf { requested == null || requested == context.targetName }
         currentCoroutineContext().ensureActive()
         // A cancellation that lands after the daemon spawned the child must not
         // discard the handle: spawn to completion, register it, then unwind so
@@ -271,28 +299,17 @@ internal object AgentTools {
             ).getOrThrow()
         }
         context.onExecStart(channel)
-        currentCoroutineContext().ensureActive()
         val scope = CoroutineScope(Dispatchers.IO + Job())
         var stdout = ByteArrayOutputStream()
         var stderr = ByteArrayOutputStream()
-        var streamed = 0
-        suspend fun emitOutput(bytes: ByteArray) {
-            if (streamed >= MAX_LIVE_OUTPUT) return
-            val take = minOf(bytes.size, MAX_LIVE_OUTPUT - streamed)
-            streamed += take
-            context.emit(
-                AgentEvent.newBuilder()
-                    .setToolOutput(com.google.protobuf.ByteString.copyFrom(bytes, 0, take))
-                    .build(),
-            )
-        }
         val outJob = scope.launch {
-            stdout = drain(channel.stdout, ::emitOutput)
+            stdout = drain(channel.stdout, context.output)
         }
         val errJob = scope.launch {
-            stderr = drain(channel.stderr, ::emitOutput)
+            stderr = drain(channel.stderr, context.output)
         }
         try {
+            currentCoroutineContext().ensureActive()
             val waited = withTimeoutOrNull(EXEC_TIMEOUT_MS) { channel.waitFor() }
             if (waited == null) {
                 runCatching { channel.closeProcess() }
@@ -604,7 +621,9 @@ internal object AgentTools {
         "Run a shell command in a container and return its exit code, stdout and stderr.",
         JSONObject()
             .put("command", stringProp("Shell command to run with the target shell."))
-            .put("cwd", stringProp("Absolute working directory. Defaults to the target daemon's cwd."))
+            .put("background", JSONObject().put("type", "boolean").put("description",
+                "Run as an independent session task. Returns its ID immediately. Default false. 10 minute limit."))
+            .put("cwd", stringProp("Absolute working directory. Defaults to the workspace on the current target, or the other target's own cwd."))
             .put("container_id", stringProp("Target name: host, app, or a container name. Defaults to the current container when omitted.")),
         listOf("command"),
     )

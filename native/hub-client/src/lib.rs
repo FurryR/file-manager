@@ -144,11 +144,7 @@ impl Connection {
             if let Some(response) = self.take_stray(id) {
                 return Ok(response);
             }
-            let (payload, attached) = self.recv_frame().await?;
-            let response = HubResponse::decode(payload.as_slice()).map_err(|error| {
-                self.poison("malformed hub response");
-                io::Error::other(error.to_string())
-            })?;
+            let (response, attached) = self.receive_next().await?;
             if response.id == id {
                 return Ok((response, attached));
             }
@@ -162,6 +158,17 @@ impl Connection {
                 ));
             }
         }
+    }
+
+    /// For a dedicated dispatcher that owns all reads after Hello. Do not mix
+    /// with request-specific readers on that connection.
+    pub async fn receive_next(&self) -> io::Result<(HubResponse, Vec<OwnedFd>)> {
+        let (payload, attached) = self.recv_frame().await?;
+        let response = HubResponse::decode(payload.as_slice()).map_err(|error| {
+            self.poison("malformed hub response");
+            io::Error::other(error.to_string())
+        })?;
+        Ok((response, attached))
     }
 
     fn take_stray(&self, id: u32) -> Option<(HubResponse, Vec<OwnedFd>)> {
@@ -191,7 +198,9 @@ impl Connection {
             .push_back((response, fds));
         stray.total += 1;
         while stray.order.len() > MAX_STRAY || stray.total > MAX_STRAY_FRAMES {
-            let Some(evicted) = stray.order.pop_front() else { break };
+            let Some(evicted) = stray.order.pop_front() else {
+                break;
+            };
             if let Some(queue) = stray.frames.remove(&evicted) {
                 stray.total -= queue.len();
             }

@@ -31,9 +31,10 @@ internal fun ShellContentHost(
     darkTheme: Boolean,
     contextFor: (String, String?) -> ShellRendererContext,
     onCancel: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    Box(Modifier.fillMaxSize()) {
+    Box(modifier.fillMaxSize()) {
         // Prepare the pending renderer without drawing it; the committed page
         // stays visible until the new renderer supplies its content.
         val pendingRenderer = pending?.currentPage?.renderer

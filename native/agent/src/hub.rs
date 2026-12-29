@@ -2,8 +2,10 @@ use std::collections::HashMap;
 use std::io;
 use std::os::fd::OwnedFd;
 
-use hub_client::fileagent::{self, agent_event, AgentApprovalReply, AgentAttachRequest,
-    AgentMcpResult, AgentMcpTools, AgentPromptRequest};
+use hub_client::fileagent::{
+    self, agent_event, AgentApprovalReply, AgentAttachRequest, AgentMcpResult, AgentMcpTools,
+    AgentPromptRequest,
+};
 use hub_client::filehub::{
     self, hub_request::Op, hub_response, GetAiConfigRequest, GetCapabilitiesRequest,
     GetHistoryRequest, GetModelsRequest, HubRequest, ListSessionsRequest, RemoteMcpCall,
@@ -11,22 +13,60 @@ use hub_client::filehub::{
     SubscribeSessionEventsRequest,
 };
 use serde_json::Value;
-use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
-use crate::mcp::McpManager;
 use crate::model::{AgentEvent, Message, Usage};
 use crate::model_info::ModelCatalog;
 
-
 /// A control connection to the file-manager hub, with the caller's container.
 pub struct Hub {
-    connection: hub_client::Connection,
+    connection: Arc<hub_client::Connection>,
+    inbox: Option<AgentInbox>,
+    attachment: AtomicU32,
     /// Request ids are handed out concurrently: a run stream and a control
     /// request (cancel, steering) share one connection without a lock.
     next_id: AtomicU32,
     pub caller: String,
+}
+
+// One reader owns the socket for the entire attachment. A prompt ending or
+// being cancelled drops only its route. No select! can discard a partial frame.
+type Routes = Arc<Mutex<Option<HashMap<u32, UnboundedSender<filehub::HubResponse>>>>>;
+
+struct AgentInbox {
+    routes: Routes,
+    reader: tokio::task::JoinHandle<()>,
+}
+
+impl Drop for AgentInbox {
+    fn drop(&mut self) {
+        self.reader.abort();
+    }
+}
+
+struct Responses {
+    id: u32,
+    routes: Routes,
+    receiver: UnboundedReceiver<filehub::HubResponse>,
+}
+
+impl Responses {
+    async fn next(&mut self) -> Result<filehub::HubResponse, String> {
+        self.receiver
+            .recv()
+            .await
+            .ok_or_else(|| "Agent connection closed".to_owned())
+    }
+}
+
+impl Drop for Responses {
+    fn drop(&mut self) {
+        if let Some(routes) = self.routes.lock().unwrap().as_mut() {
+            routes.remove(&self.id);
+        }
+    }
 }
 
 /// Server-pushed session titles on a dedicated hub connection.
@@ -59,17 +99,9 @@ pub struct SessionEntry {
     pub created_at: u64,
 }
 
-/// Token accounting returned with an attachment.
-#[derive(Clone, Copy, Default)]
-pub struct AttachUsage {
-    pub context_tokens: u64,
-    pub prompt_tokens: u64,
-    pub completion_tokens: u64,
-    pub requests: u64,
-}
-
 pub struct AttachResult {
-    pub usage: AttachUsage,
+    pub usage: Usage,
+    pub default_approval_mode: fileagent::AgentApprovalMode,
 }
 
 /// Remote MCP servers the hub may proxy for this caller, plus whether
@@ -91,10 +123,128 @@ impl Hub {
             _ => return Err(io::Error::other("hub returned an invalid caller context")),
         }
         Ok(Self {
-            connection,
+            connection: Arc::new(connection),
+            inbox: None,
+            attachment: AtomicU32::new(0),
             next_id: AtomicU32::new(1),
             caller: root.container_id,
         })
+    }
+
+    pub async fn connect_agent() -> io::Result<(Self, UnboundedReceiver<filehub::HubResponse>)> {
+        let mut hub = Self::connect().await?;
+        let connection = Arc::clone(&hub.connection);
+        let routes: Routes = Arc::new(Mutex::new(Some(HashMap::new())));
+        let subscribers = Arc::clone(&routes);
+        let (push, events) = tokio::sync::mpsc::unbounded_channel();
+        let reader = tokio::spawn(async move {
+            while let Ok((response, _)) = connection.receive_next().await {
+                let route = subscribers
+                    .lock()
+                    .unwrap()
+                    .as_ref()
+                    .and_then(|map| map.get(&response.id).cloned());
+                if let Some(sender) = route {
+                    let _ = sender.send(response);
+                } else if !response.ok
+                    || matches!(response.result, Some(hub_response::Result::AgentEvent(_)))
+                {
+                    if push.send(response).is_err() {
+                        break;
+                    }
+                }
+            }
+            subscribers.lock().unwrap().take();
+        });
+        hub.inbox = Some(AgentInbox { routes, reader });
+        Ok((hub, events))
+    }
+
+    fn responses(&self, id: u32) -> Result<Responses, String> {
+        let routes = Arc::clone(&self.inbox.as_ref().expect("agent connection").routes);
+        let (sender, receiver) = tokio::sync::mpsc::unbounded_channel();
+        routes
+            .lock()
+            .unwrap()
+            .as_mut()
+            .ok_or("Agent connection closed")?
+            .insert(id, sender);
+        Ok(Responses {
+            id,
+            routes,
+            receiver,
+        })
+    }
+
+    pub fn notification(&self, response: filehub::HubResponse) -> Option<AgentEvent> {
+        if !response.ok {
+            return Some(AgentEvent::ControlError(response.error));
+        }
+        if response.id != self.attachment.load(Ordering::Acquire) {
+            return None;
+        }
+        let hub_response::Result::AgentEvent(event) = response.result? else {
+            return None;
+        };
+        match event.event? {
+            agent_event::Event::McpCall(call) => Some(AgentEvent::McpCall(call)),
+            agent_event::Event::McpCancel(id) => Some(AgentEvent::McpCancel(id)),
+            agent_event::Event::BackgroundReady(true) => Some(AgentEvent::BackgroundReady),
+            agent_event::Event::Task(task) => Some(AgentEvent::Task(task)),
+            agent_event::Event::Approval(request) => Some(AgentEvent::ApprovalRequest(request)),
+            agent_event::Event::ApprovalExpired(id) => Some(AgentEvent::ApprovalExpired(id)),
+            agent_event::Event::Usage(usage) => Some(AgentEvent::Usage(usage)),
+            agent_event::Event::Error(message) => Some(AgentEvent::ControlError(message)),
+            _ => None,
+        }
+    }
+
+    pub async fn agent_task(
+        &self,
+        action: fileagent::agent_task_control::Action,
+        model: &str,
+        effort: &str,
+    ) -> Result<(), String> {
+        self.request(Op::AgentTask(fileagent::AgentTaskControl {
+            action: Some(action),
+            model: model.to_owned(),
+            effort: effort.to_owned(),
+        }))
+        .await
+        .map(|_| ())
+    }
+
+    pub fn attachment_id(&self) -> u32 {
+        self.attachment.load(Ordering::Acquire)
+    }
+
+    pub async fn mcp_result(&self, result: AgentMcpResult) -> Result<(), String> {
+        self.connection
+            .send_request(HubRequest {
+                id: self.next_request_id(),
+                op: Some(Op::AgentMcpResult(result)),
+            })
+            .await
+            .map_err(|e| e.to_string())
+    }
+
+    pub async fn agent_approval(
+        &self,
+        approval_id: u64,
+        allow: bool,
+        remember: bool,
+    ) -> Result<(), String> {
+        self.connection
+            .send_request(HubRequest {
+                id: self.next_request_id(),
+                op: Some(Op::AgentApproval(AgentApprovalReply {
+                    approval_id,
+                    allow,
+                    remember,
+                })),
+            })
+            .await
+            .map_err(|e| e.to_string())
     }
 
     async fn request(&self, op: Op) -> Result<filehub::HubResponse, String> {
@@ -109,11 +259,20 @@ impl Hub {
         op: Op,
     ) -> Result<(filehub::HubResponse, Vec<OwnedFd>), String> {
         let id = self.next_request_id();
-        let (response, fds) = self
-            .connection
-            .round_trip_with_fds(HubRequest { id, op: Some(op) }, &[])
-            .await
-            .map_err(|error| error.to_string())?;
+        let request = HubRequest { id, op: Some(op) };
+        let (response, fds) = if self.inbox.is_some() {
+            let mut responses = self.responses(id)?;
+            self.connection
+                .send_request(request)
+                .await
+                .map_err(|error| error.to_string())?;
+            (responses.next().await?, Vec::new())
+        } else {
+            self.connection
+                .round_trip_with_fds(request, &[])
+                .await
+                .map_err(|error| error.to_string())?
+        };
         if !response.ok {
             return Err(if response.error.is_empty() {
                 "hub request failed".to_owned()
@@ -237,13 +396,18 @@ impl Hub {
                 workspace_mcp,
             }))
             .await?;
+        self.attachment.store(response.id, Ordering::Release);
         match response.result {
             Some(hub_response::Result::AgentAttach(attach)) => Ok(AttachResult {
-                usage: AttachUsage {
+                default_approval_mode: attach.default_approval_mode(),
+                usage: Usage {
                     context_tokens: attach.context_tokens,
                     prompt_tokens: attach.prompt_tokens,
                     completion_tokens: attach.completion_tokens,
                     requests: attach.requests,
+                    cost_usd: attach.cost_usd,
+                    priced_requests: attach.priced_requests,
+                    background: false,
                 },
             }),
             _ => Err("hub returned no agent attachment".to_owned()),
@@ -259,7 +423,7 @@ impl Hub {
         Ok(())
     }
 
-    /// Cancel the attached run and kill everything it started.
+    /// Cancel the foreground run. Background tasks have separate controls.
     ///
     /// Write-only on purpose: Esc must return immediately, so this never waits
     /// for the answer. The hub cancels the job and closes every exec process
@@ -297,8 +461,10 @@ impl Hub {
         &self,
         model: &str,
         effort: &str,
+        events: &UnboundedSender<AgentEvent>,
     ) -> Result<AgentOutcome, String> {
         let id = self.next_request_id();
+        let mut responses = self.responses(id)?;
         self.connection
             .send_request(HubRequest {
                 id,
@@ -313,11 +479,10 @@ impl Hub {
         let mut error: Option<String> = None;
         let mut usage: Option<Usage> = None;
         loop {
-            let (response, _) = self
-                .connection
-                .receive_response(id)
-                .await
-                .map_err(|error| error.to_string())?;
+            let response = tokio::select! {
+                result = responses.next() => result?,
+                _ = events.closed() => return Err("Compaction cancelled".to_owned()),
+            };
             if !response.ok {
                 return Err(if response.error.is_empty() {
                     "compact failed".to_owned()
@@ -329,12 +494,11 @@ impl Hub {
                 return Err("hub returned no compact event".to_owned());
             };
             match event.event {
+                Some(agent_event::Event::Retry(retry)) => {
+                    let _ = events.send(AgentEvent::Retry(retry));
+                }
                 Some(agent_event::Event::Usage(value)) => {
-                    usage = Some(Usage {
-                        prompt_tokens: value.prompt_tokens,
-                        completion_tokens: value.completion_tokens,
-                        context_tokens: value.context_tokens,
-                    });
+                    usage = Some(value);
                 }
                 Some(agent_event::Event::Finished(done)) => {
                     let messages = serde_json::from_str::<Vec<Message>>(&done.messages_json)
@@ -358,24 +522,22 @@ impl Hub {
 
     /// Run one prompt through the Kotlin agent loop, streaming UI events.
     ///
-    /// Local MCP calls arrive as events on this stream; the terminal answers
-    /// them inline. Approval replies arrive on [approvals] and are forwarded to
-    /// the agent while the stream stays open.
+    /// Approvals and MCP calls belong to the attachment and can outlive this stream.
     pub async fn agent_run(
         &self,
-        text: &str,
+        text: Option<&str>,
         model: &str,
         effort: &str,
-        mcp: Arc<McpManager>,
-        approvals: &mut UnboundedReceiver<(u64, bool)>,
         events: &UnboundedSender<AgentEvent>,
     ) -> Result<AgentOutcome, String> {
         let id = self.next_request_id();
+        let mut responses = self.responses(id)?;
         self.connection
             .send_request(HubRequest {
                 id,
                 op: Some(Op::AgentPrompt(AgentPromptRequest {
-                    text: text.to_owned(),
+                    text: text.unwrap_or_default().to_owned(),
+                    resume: text.is_none(),
                     model: model.to_owned(),
                     effort: effort.to_owned(),
                 })),
@@ -384,119 +546,92 @@ impl Hub {
             .map_err(|error| error.to_string())?;
         let mut finished: Option<AgentOutcome> = None;
         let mut error: Option<String> = None;
-        let mut approvals_open = true;
         loop {
-            tokio::select! {
-                biased;
-                incoming = self.connection.receive_response(id) => {
-                    let (response, _) = incoming.map_err(|error| error.to_string())?;
-                    if !response.ok {
-                        return Err(if response.error.is_empty() {
-                            "agent request failed".to_owned()
-                        } else {
-                            response.error
-                        });
-                    }
-                    let Some(hub_response::Result::AgentEvent(event)) = response.result else {
-                        return Err("hub returned no agent event".to_owned());
-                    };
-                    match event.event {
-                        Some(agent_event::Event::ReasoningDelta(text)) => {
-                            let _ = events.send(AgentEvent::ReasoningDelta(text));
-                        }
-                        Some(agent_event::Event::ContentDelta(text)) => {
-                            let _ = events.send(AgentEvent::AnswerDelta(text));
-                        }
-                        Some(agent_event::Event::ToolCalling(_)) => {
-                            let _ = events.send(AgentEvent::ToolCalling);
-                        }
-                        Some(agent_event::Event::ToolCall(call)) => {
-                            let _ = events.send(AgentEvent::ToolCall {
-                                name: call.name,
-                                detail: call.detail,
-                                description: (!call.description.is_empty()).then_some(call.description),
-                                command: (!call.command.is_empty()).then_some(call.command),
-                            });
-                        }
-                        Some(agent_event::Event::ToolWrite(write)) => {
-                            let _ = events.send(AgentEvent::ToolWrite {
-                                path: write.path,
-                                content: write.content,
-                                diff: (!write.diff.is_empty()).then_some(write.diff),
-                            });
-                        }
-                        Some(agent_event::Event::ToolOutput(bytes)) => {
-                            let _ = events.send(AgentEvent::ToolOutput(bytes));
-                        }
-                        Some(agent_event::Event::ToolResultOk(ok)) => {
-                            let _ = events.send(AgentEvent::ToolResult { ok });
-                        }
-                        Some(agent_event::Event::Usage(usage)) => {
-                            let _ = events.send(AgentEvent::Usage(Usage {
-                                prompt_tokens: usage.prompt_tokens,
-                                completion_tokens: usage.completion_tokens,
-                                context_tokens: usage.context_tokens,
-                            }));
-                        }
-                        Some(agent_event::Event::Approval(request)) => {
-                            let _ = events.send(AgentEvent::ApprovalRequest {
-                                id: request.approval_id,
-                                name: request.name,
-                                detail: request.detail,
-                                reason: request.reason,
-                            });
-                        }
-                        Some(agent_event::Event::AcceptedPrompt(prompt)) => {
-                            let _ = events.send(AgentEvent::AcceptedPrompt(prompt));
-                        }
-                        Some(agent_event::Event::Compaction(compaction)) => {
-                            let _ = events.send(AgentEvent::Compaction(compaction.summary));
-                        }
-                        Some(agent_event::Event::McpCall(call)) => {
-                            let args = serde_json::from_str(&call.arguments)
-                                .unwrap_or(Value::Null);
-                            let result = mcp.call(&call.name, &args).await;
-                            let (ok, content) = match result {
-                                Ok(content) => (true, content),
-                                Err(error) => (false, error),
-                            };
-                            self.request(Op::AgentMcpResult(AgentMcpResult {
-                                request_id: call.request_id,
-                                ok,
-                                content,
-                            }))
-                            .await?;
-                        }
-                        Some(agent_event::Event::Finished(done)) => {
-                            let messages = serde_json::from_str::<Vec<Message>>(&done.messages_json)
-                                .unwrap_or_default();
-                            finished = Some(AgentOutcome {
-                                messages,
-                                answer: done.answer,
-                                usage: None,
-                            });
-                        }
-                        Some(agent_event::Event::Error(message)) => error = Some(message),
-                        Some(agent_event::Event::Done(_)) => break,
-                        None => {}
-                    }
+            let response = tokio::select! {
+                result = responses.next() => result?,
+                _ = events.closed() => return Err("Foreground cancelled".to_owned()),
+            };
+            if !response.ok {
+                return Err(if response.error.is_empty() {
+                    "agent request failed".to_owned()
+                } else {
+                    response.error
+                });
+            }
+            let Some(hub_response::Result::AgentEvent(event)) = response.result else {
+                return Err("hub returned no agent event".to_owned());
+            };
+            match event.event {
+                Some(agent_event::Event::TurnStarted(_)) => {
+                    let _ = events.send(AgentEvent::TurnStarted);
                 }
-                approval = approvals.recv(), if approvals_open => {
-                    match approval {
-                        Some((approval_id, allow)) => {
-                            self.request(Op::AgentApproval(AgentApprovalReply {
-                                approval_id,
-                                allow,
-                            }))
-                            .await?;
-                        }
-                        // The UI dropped the approval channel. `continue` here
-                        // made this arm ready again on the very next iteration,
-                        // spinning the run task at a full core for as long as
-                        // the event stream stayed open. Retire the arm instead.
-                        None => approvals_open = false,
-                    }
+                Some(agent_event::Event::Retry(retry)) => {
+                    let _ = events.send(AgentEvent::Retry(retry));
                 }
+                Some(
+                    agent_event::Event::Task(_)
+                    | agent_event::Event::McpCall(_)
+                    | agent_event::Event::McpCancel(_)
+                    | agent_event::Event::BackgroundReady(_)
+                    | agent_event::Event::ApprovalExpired(_)
+                    | agent_event::Event::Approval(_),
+                ) => {
+                    return Err("Session event on foreground stream".to_owned());
+                }
+                Some(agent_event::Event::ReasoningDelta(text)) => {
+                    let _ = events.send(AgentEvent::ReasoningDelta(text));
+                }
+                Some(agent_event::Event::ContentDelta(text)) => {
+                    let _ = events.send(AgentEvent::AnswerDelta(text));
+                }
+                Some(agent_event::Event::ToolCalling(_)) => {
+                    let _ = events.send(AgentEvent::ToolCalling);
+                }
+                Some(agent_event::Event::ToolRunning(token)) => {
+                    let _ = events.send(AgentEvent::ToolRunning(token));
+                }
+                Some(agent_event::Event::ToolCall(call)) => {
+                    let _ = events.send(AgentEvent::ToolCall {
+                        name: call.name,
+                        detail: call.detail,
+                        description: (!call.description.is_empty()).then_some(call.description),
+                        command: (!call.command.is_empty()).then_some(call.command),
+                    });
+                }
+                Some(agent_event::Event::ToolWrite(write)) => {
+                    let _ = events.send(AgentEvent::ToolWrite {
+                        path: write.path,
+                        content: write.content,
+                        diff: (!write.diff.is_empty()).then_some(write.diff),
+                    });
+                }
+                Some(agent_event::Event::ToolOutput(bytes)) => {
+                    let _ = events.send(AgentEvent::ToolOutput(bytes));
+                }
+                Some(agent_event::Event::ToolResultOk(ok)) => {
+                    let _ = events.send(AgentEvent::ToolResult { ok });
+                }
+                Some(agent_event::Event::Usage(usage)) => {
+                    let _ = events.send(AgentEvent::Usage(usage));
+                }
+                Some(agent_event::Event::AcceptedPrompt(prompt)) => {
+                    let _ = events.send(AgentEvent::AcceptedPrompt(prompt));
+                }
+                Some(agent_event::Event::Compaction(compaction)) => {
+                    let _ = events.send(AgentEvent::Compaction(compaction.summary));
+                }
+                Some(agent_event::Event::Finished(done)) => {
+                    let messages = serde_json::from_str::<Vec<Message>>(&done.messages_json)
+                        .unwrap_or_default();
+                    finished = Some(AgentOutcome {
+                        messages,
+                        answer: done.answer,
+                        usage: None,
+                    });
+                }
+                Some(agent_event::Event::Error(message)) => error = Some(message),
+                Some(agent_event::Event::Done(_)) => break,
+                None => {}
             }
         }
         if let Some(error) = error {
@@ -519,11 +654,7 @@ impl Hub {
         }
     }
 
-    pub async fn save_history(
-        &self,
-        session_id: &str,
-        messages: &[Message],
-    ) -> Result<(), String> {
+    pub async fn save_history(&self, session_id: &str, messages: &[Message]) -> Result<(), String> {
         let messages_json = serde_json::to_string(messages).map_err(|error| error.to_string())?;
         self.request(Op::SetHistory(SetHistoryRequest {
             session_id: session_id.to_owned(),
@@ -562,7 +693,6 @@ impl Hub {
     /// configured name. The hub injects the server's credential headers; the
     /// supplied headers carry protocol state only.
     pub async fn remote_mcp_call(
-        &self,
         server: &str,
         cwd: &str,
         method: &str,
@@ -578,8 +708,11 @@ impl Hub {
             headers: headers.clone(),
             body,
         };
-        let id = self.next_request_id();
-        self.connection
+        // A cancelled background request may drop a partially read frame. Give
+        // each HTTP exchange its own connection so a sibling cannot lose data.
+        let hub = Self::connect().await.map_err(|error| error.to_string())?;
+        let id = hub.next_request_id();
+        hub.connection
             .send_request(HubRequest {
                 id,
                 op: Some(Op::RemoteMcpCall(request)),
@@ -589,7 +722,7 @@ impl Hub {
         let mut result = RemoteMcpResult::default();
         let mut error: Option<String> = None;
         loop {
-            let (response, _) = self
+            let (response, _) = hub
                 .connection
                 .receive_response(id)
                 .await
@@ -603,9 +736,6 @@ impl Hub {
             }
             match response.result {
                 Some(hub_response::Result::RemoteMcpCall(event)) => {
-                    if event.status != 0 {
-                        result.status = event.status;
-                    }
                     result.headers.extend(event.headers);
                     if !event.data.is_empty() {
                         result.body.extend_from_slice(&event.data);
@@ -645,7 +775,6 @@ pub struct AgentOutcome {
 
 #[derive(Default)]
 pub struct RemoteMcpResult {
-    pub status: i32,
     pub headers: HashMap<String, String>,
     pub body: Vec<u8>,
 }

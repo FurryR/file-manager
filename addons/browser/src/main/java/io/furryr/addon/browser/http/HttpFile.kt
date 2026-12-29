@@ -29,7 +29,7 @@ internal class HttpFile(
 
     override val parent: VFolder? get() = null
 
-    override val path: Path = Path.parse(address)
+    override val path: Path = Path.fromProviderAddress(address)
 
     override suspend fun stat(): Result<ProviderStat> =
         http.stat(address, referer).map { stat ->

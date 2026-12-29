@@ -48,6 +48,26 @@ pub(super) fn render_table(
     }
 
     let widths = column_widths(&body, columns, width);
+    // A double-width glyph cannot fit in a one-cell column. Stack narrow tables
+    // by record so the last fields remain readable on a phone.
+    if columns * 6 + 1 > width || widths.iter().any(|&size| size < 2) {
+        for (index, cells) in body.iter().enumerate() {
+            if index > 0 {
+                output.push(Line::default());
+            }
+            for (column, cell) in cells.iter().enumerate() {
+                let mut parts = Vec::new();
+                if index > 0 {
+                    if let Some(label) = body[0].get(column) {
+                        parts.push((theme::muted(), format!("{label}  ")));
+                    }
+                }
+                parts.extend(inline(cell, base));
+                output.extend(wrap_segments(&parts, width, true));
+            }
+        }
+        return;
+    }
     let border = theme::border_idle();
     output.push(border_line(&widths, '┌', '┬', '┐', border));
 

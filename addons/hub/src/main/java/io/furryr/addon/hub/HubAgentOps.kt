@@ -48,14 +48,9 @@ internal suspend fun HubServer.dispatchAgentOps(
                 model = attach.model,
                 effort = attach.effort,
                 world = world,
-                emit = { event ->
-                    send(
-                        client,
-                        Reply(
-                            HubResponse.newBuilder().setId(request.id).setOk(true)
-                                .setAgentEvent(event).build(),
-                        ),
-                    )
+                notifyTask = { event ->
+                    send(client, Reply(HubResponse.newBuilder().setId(id).setOk(true)
+                        .setAgentEvent(event).build()))
                 },
             ))
             state.agent = session
@@ -66,13 +61,22 @@ internal suspend fun HubServer.dispatchAgentOps(
                             .setSessionId(session.sessionId)
                             .setTarget(session.targetName)
                             .setCwd(session.cwd)
+                            .setDefaultApprovalMode(session.defaultApprovalMode)
                             .setContextTokens(session.usage().contextTokens)
                             .setPromptTokens(session.usage().promptTokens)
                             .setCompletionTokens(session.usage().completionTokens)
                             .setRequests(session.usage().requests)
+                            .setCostUsd(session.usage().costUsd)
+                            .setPricedRequests(session.usage().pricedRequests)
                             .build(),
                     ).build(),
             )
+        }
+
+        HubRequest.OpCase.AGENT_TASK -> {
+            val session = state.agent ?: error("agent is not attached")
+            session.controlTask(request.agentTask)
+            Reply(ok(id))
         }
 
         HubRequest.OpCase.AGENT_STEER -> {
@@ -109,6 +113,7 @@ internal suspend fun HubServer.dispatchAgentOps(
             state.agent?.resolveApproval(
                 request.agentApproval.approvalId,
                 request.agentApproval.allow,
+                request.agentApproval.remember,
             )
             Reply(ok(id))
         }

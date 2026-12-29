@@ -85,7 +85,7 @@ object IncomingOpen {
 
     private fun address(uri: Uri): String? = when (uri.scheme?.lowercase(Locale.ROOT)) {
         "file" -> uri.path
-        "http", "https" -> uri.toString()
+        "http", "https" -> Path.fromProviderAddress(uri.toString()).toString()
         CONTENT_SCHEME -> uri.toString()
         else -> null
     }

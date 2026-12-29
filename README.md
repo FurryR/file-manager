@@ -6,7 +6,8 @@ daemon. Package name: `io.furryr.file`.
 ## Features
 
 - Local storage, SAF trees, FTP, SFTP, SSH, AList and HTTP(S) locations.
-- Tabs with independent history, archive views, text editor and HTML viewer.
+- Tabs with independent history, text editor, image viewer and HTML viewer.
+- Browse and extract ZIP, 7z, TAR, gzip, bzip2 and xz archives, and create or edit ZIP, 7z and TAR using 7-Zip via JNI.
 - Optional root or Shizuku access for system directories.
 - Optional Linux containers (chroot/proot) with Wayland and PulseAudio.
 - Terminal, in-app browser, userscripts, ad blocking and a Chrome DevTools tab.
@@ -16,6 +17,18 @@ Local storage comes from the Local addon. Without root or Shizuku access, open
 a local folder and use **Allow storage access** to grant Android storage access.
 Returning from the permission screen retries the folder; protected system
 folders may still require root or Shizuku.
+
+Long-press a file or selection and choose **Compress** to pick the archive
+name, format and options; confirming puts the files in copy mode, and pasting
+into a destination folder creates the archive there. ZIP and 7z support
+compression levels, algorithms and optional passwords. TAR stores files without
+compression or encryption. Open a writable archive to paste files, create
+folders, rename or delete entries and save edits. APK views stay read-only.
+
+The archive addon reads seekable sources in place. It stages a sequential stream
+in the app cache when random access is unavailable. A compressed member decodes
+up to the requested range and caches its prefix until close. Seeking forward in
+a solid block may also require decoding earlier entries.
 
 ## Build
 
@@ -38,6 +51,12 @@ Requirements:
 ./gradlew assembleDebug -Pabi=x86_64        # emulator or another device
 ./gradlew assembleDebug -Pabi=universal     # every ABI
 ```
+
+`native/build-7zip.sh` downloads the official 7-Zip 26.06 source release and
+verifies its SHA-256. For local development where GitHub is slow, use
+`GH_PROXY=https://gh-proxy.com/ ./gradlew assembleDebug`. Leave `GH_PROXY`
+unset in CI. To build only the archive library, run
+`NATIVE_OWNERS=archive bash scripts/build-native.sh arm64-v8a`.
 
 A release build runs the native build first. To reuse already staged
 `app/src/main/jniLibs` and `assets`:

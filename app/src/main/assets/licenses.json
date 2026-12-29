@@ -24,9 +24,37 @@
     {
       "group": "Android / JVM",
       "name": "androidx.annotation:annotation",
+      "version": "1.0.2",
+      "license": "Apache-2.0",
+      "url": "http://developer.android.com/tools/extras/support-library.html"
+    },
+    {
+      "group": "Android / JVM",
+      "name": "androidx.annotation:annotation",
+      "version": "1.3.0",
+      "license": "Apache-2.0",
+      "url": "https://developer.android.com/jetpack/androidx/releases/annotation#1.3.0"
+    },
+    {
+      "group": "Android / JVM",
+      "name": "androidx.annotation:annotation",
       "version": "1.8.1",
       "license": "Apache-2.0",
       "url": "https://developer.android.com/jetpack/androidx/releases/annotation#1.8.1"
+    },
+    {
+      "group": "Android / JVM",
+      "name": "androidx.annotation:annotation",
+      "version": "1.8.2",
+      "license": "Apache-2.0",
+      "url": "https://developer.android.com/jetpack/androidx/releases/annotation#1.8.2"
+    },
+    {
+      "group": "Android / JVM",
+      "name": "androidx.annotation:annotation",
+      "version": "1.9.1",
+      "license": "Apache-2.0",
+      "url": "https://developer.android.com/jetpack/androidx/releases/annotation#1.9.1"
     },
     {
       "group": "Android / JVM",
@@ -41,6 +69,20 @@
       "version": "1.8.1",
       "license": "Apache-2.0",
       "url": "https://developer.android.com/jetpack/androidx/releases/annotation#1.8.1"
+    },
+    {
+      "group": "Android / JVM",
+      "name": "androidx.annotation:annotation-jvm",
+      "version": "1.8.2",
+      "license": "Apache-2.0",
+      "url": "https://developer.android.com/jetpack/androidx/releases/annotation#1.8.2"
+    },
+    {
+      "group": "Android / JVM",
+      "name": "androidx.annotation:annotation-jvm",
+      "version": "1.9.1",
+      "license": "Apache-2.0",
+      "url": "https://developer.android.com/jetpack/androidx/releases/annotation#1.9.1"
     },
     {
       "group": "Android / JVM",
@@ -66,6 +108,27 @@
     {
       "group": "Android / JVM",
       "name": "androidx.collection:collection",
+      "version": "1.0.0",
+      "license": "Apache-2.0",
+      "url": "http://developer.android.com/tools/extras/support-library.html"
+    },
+    {
+      "group": "Android / JVM",
+      "name": "androidx.collection:collection",
+      "version": "1.4.4",
+      "license": "Apache-2.0",
+      "url": "https://developer.android.com/jetpack/androidx/releases/collection#1.4.4"
+    },
+    {
+      "group": "Android / JVM",
+      "name": "androidx.collection:collection",
+      "version": "1.5.0",
+      "license": "Apache-2.0",
+      "url": "https://developer.android.com/jetpack/androidx/releases/collection#1.5.0"
+    },
+    {
+      "group": "Android / JVM",
+      "name": "androidx.collection:collection-jvm",
       "version": "1.4.4",
       "license": "Apache-2.0",
       "url": "https://developer.android.com/jetpack/androidx/releases/collection#1.4.4"
@@ -73,245 +136,245 @@
     {
       "group": "Android / JVM",
       "name": "androidx.collection:collection-jvm",
-      "version": "1.4.4",
-      "license": "Unknown",
-      "url": null
+      "version": "1.5.0",
+      "license": "Apache-2.0",
+      "url": "https://developer.android.com/jetpack/androidx/releases/collection#1.5.0"
     },
     {
       "group": "Android / JVM",
       "name": "androidx.collection:collection-ktx",
-      "version": "1.4.4",
+      "version": "1.5.0",
       "license": "Apache-2.0",
-      "url": "https://developer.android.com/jetpack/androidx/releases/collection#1.4.4"
+      "url": "https://developer.android.com/jetpack/androidx/releases/collection#1.5.0"
     },
     {
       "group": "Android / JVM",
       "name": "androidx.compose.animation:animation",
-      "version": "1.7.4",
+      "version": "1.9.3",
       "license": "Apache-2.0",
-      "url": "https://developer.android.com/jetpack/androidx/releases/compose-animation#1.7.4"
+      "url": "https://developer.android.com/jetpack/androidx/releases/compose-animation#1.9.3"
     },
     {
       "group": "Android / JVM",
       "name": "androidx.compose.animation:animation-android",
-      "version": "1.7.4",
+      "version": "1.9.3",
       "license": "Apache-2.0",
-      "url": "https://developer.android.com/jetpack/androidx/releases/compose-animation#1.7.4"
+      "url": "https://developer.android.com/jetpack/androidx/releases/compose-animation#1.9.3"
     },
     {
       "group": "Android / JVM",
       "name": "androidx.compose.animation:animation-core",
-      "version": "1.7.4",
+      "version": "1.9.3",
       "license": "Apache-2.0",
-      "url": "https://developer.android.com/jetpack/androidx/releases/compose-animation#1.7.4"
+      "url": "https://developer.android.com/jetpack/androidx/releases/compose-animation#1.9.3"
     },
     {
       "group": "Android / JVM",
       "name": "androidx.compose.animation:animation-core-android",
-      "version": "1.7.4",
+      "version": "1.9.3",
       "license": "Apache-2.0",
-      "url": "https://developer.android.com/jetpack/androidx/releases/compose-animation#1.7.4"
+      "url": "https://developer.android.com/jetpack/androidx/releases/compose-animation#1.9.3"
     },
     {
       "group": "Android / JVM",
       "name": "androidx.compose.foundation:foundation",
-      "version": "1.7.4",
+      "version": "1.9.3",
       "license": "Apache-2.0",
-      "url": "https://developer.android.com/jetpack/androidx/releases/compose-foundation#1.7.4"
+      "url": "https://developer.android.com/jetpack/androidx/releases/compose-foundation#1.9.3"
     },
     {
       "group": "Android / JVM",
       "name": "androidx.compose.foundation:foundation-android",
-      "version": "1.7.4",
+      "version": "1.9.3",
       "license": "Apache-2.0",
-      "url": "https://developer.android.com/jetpack/androidx/releases/compose-foundation#1.7.4"
+      "url": "https://developer.android.com/jetpack/androidx/releases/compose-foundation#1.9.3"
     },
     {
       "group": "Android / JVM",
       "name": "androidx.compose.foundation:foundation-layout",
-      "version": "1.7.4",
+      "version": "1.9.3",
       "license": "Apache-2.0",
-      "url": "https://developer.android.com/jetpack/androidx/releases/compose-foundation#1.7.4"
+      "url": "https://developer.android.com/jetpack/androidx/releases/compose-foundation#1.9.3"
     },
     {
       "group": "Android / JVM",
       "name": "androidx.compose.foundation:foundation-layout-android",
-      "version": "1.7.4",
+      "version": "1.9.3",
       "license": "Apache-2.0",
-      "url": "https://developer.android.com/jetpack/androidx/releases/compose-foundation#1.7.4"
+      "url": "https://developer.android.com/jetpack/androidx/releases/compose-foundation#1.9.3"
     },
     {
       "group": "Android / JVM",
       "name": "androidx.compose.material3:material3",
-      "version": "1.3.0",
+      "version": "1.4.0",
       "license": "Apache-2.0",
-      "url": "https://developer.android.com/jetpack/androidx/releases/compose-material3#1.3.0"
+      "url": "https://developer.android.com/jetpack/androidx/releases/compose-material3#1.4.0"
     },
     {
       "group": "Android / JVM",
       "name": "androidx.compose.material3:material3-android",
-      "version": "1.3.0",
+      "version": "1.4.0",
       "license": "Apache-2.0",
-      "url": "https://developer.android.com/jetpack/androidx/releases/compose-material3#1.3.0"
-    },
-    {
-      "group": "Android / JVM",
-      "name": "androidx.compose.material:material-icons-core",
-      "version": "1.7.4",
-      "license": "Apache-2.0",
-      "url": "https://developer.android.com/jetpack/androidx/releases/compose-material#1.7.4"
-    },
-    {
-      "group": "Android / JVM",
-      "name": "androidx.compose.material:material-icons-core-android",
-      "version": "1.7.4",
-      "license": "Apache-2.0",
-      "url": "https://developer.android.com/jetpack/androidx/releases/compose-material#1.7.4"
+      "url": "https://developer.android.com/jetpack/androidx/releases/compose-material3#1.4.0"
     },
     {
       "group": "Android / JVM",
       "name": "androidx.compose.material:material-ripple",
-      "version": "1.7.4",
+      "version": "1.9.3",
       "license": "Apache-2.0",
-      "url": "https://developer.android.com/jetpack/androidx/releases/compose-material#1.7.4"
+      "url": "https://developer.android.com/jetpack/androidx/releases/compose-material#1.9.3"
     },
     {
       "group": "Android / JVM",
       "name": "androidx.compose.material:material-ripple-android",
-      "version": "1.7.4",
+      "version": "1.9.3",
       "license": "Apache-2.0",
-      "url": "https://developer.android.com/jetpack/androidx/releases/compose-material#1.7.4"
+      "url": "https://developer.android.com/jetpack/androidx/releases/compose-material#1.9.3"
     },
     {
       "group": "Android / JVM",
       "name": "androidx.compose.runtime:runtime",
-      "version": "1.7.4",
+      "version": "1.9.3",
       "license": "Apache-2.0",
-      "url": "https://developer.android.com/jetpack/androidx/releases/compose-runtime#1.7.4"
+      "url": "https://developer.android.com/jetpack/androidx/releases/compose-runtime#1.9.3"
     },
     {
       "group": "Android / JVM",
       "name": "androidx.compose.runtime:runtime-android",
-      "version": "1.7.4",
+      "version": "1.9.3",
       "license": "Apache-2.0",
-      "url": "https://developer.android.com/jetpack/androidx/releases/compose-runtime#1.7.4"
+      "url": "https://developer.android.com/jetpack/androidx/releases/compose-runtime#1.9.3"
+    },
+    {
+      "group": "Android / JVM",
+      "name": "androidx.compose.runtime:runtime-annotation",
+      "version": "1.9.3",
+      "license": "Apache-2.0",
+      "url": "https://developer.android.com/jetpack/androidx/releases/compose-runtime#1.9.3"
+    },
+    {
+      "group": "Android / JVM",
+      "name": "androidx.compose.runtime:runtime-annotation-android",
+      "version": "1.9.3",
+      "license": "Apache-2.0",
+      "url": "https://developer.android.com/jetpack/androidx/releases/compose-runtime#1.9.3"
     },
     {
       "group": "Android / JVM",
       "name": "androidx.compose.runtime:runtime-saveable",
-      "version": "1.7.4",
+      "version": "1.9.3",
       "license": "Apache-2.0",
-      "url": "https://developer.android.com/jetpack/androidx/releases/compose-runtime#1.7.4"
+      "url": "https://developer.android.com/jetpack/androidx/releases/compose-runtime#1.9.3"
     },
     {
       "group": "Android / JVM",
       "name": "androidx.compose.runtime:runtime-saveable-android",
-      "version": "1.7.4",
+      "version": "1.9.3",
       "license": "Apache-2.0",
-      "url": "https://developer.android.com/jetpack/androidx/releases/compose-runtime#1.7.4"
+      "url": "https://developer.android.com/jetpack/androidx/releases/compose-runtime#1.9.3"
     },
     {
       "group": "Android / JVM",
       "name": "androidx.compose.ui:ui",
-      "version": "1.7.4",
+      "version": "1.9.3",
       "license": "Apache-2.0",
-      "url": "https://developer.android.com/jetpack/androidx/releases/compose-ui#1.7.4"
+      "url": "https://developer.android.com/jetpack/androidx/releases/compose-ui#1.9.3"
     },
     {
       "group": "Android / JVM",
       "name": "androidx.compose.ui:ui-android",
-      "version": "1.7.4",
+      "version": "1.9.3",
       "license": "Apache-2.0",
-      "url": "https://developer.android.com/jetpack/androidx/releases/compose-ui#1.7.4"
+      "url": "https://developer.android.com/jetpack/androidx/releases/compose-ui#1.9.3"
     },
     {
       "group": "Android / JVM",
       "name": "androidx.compose.ui:ui-geometry",
-      "version": "1.7.4",
+      "version": "1.9.3",
       "license": "Apache-2.0",
-      "url": "https://developer.android.com/jetpack/androidx/releases/compose-ui#1.7.4"
+      "url": "https://developer.android.com/jetpack/androidx/releases/compose-ui#1.9.3"
     },
     {
       "group": "Android / JVM",
       "name": "androidx.compose.ui:ui-geometry-android",
-      "version": "1.7.4",
+      "version": "1.9.3",
       "license": "Apache-2.0",
-      "url": "https://developer.android.com/jetpack/androidx/releases/compose-ui#1.7.4"
+      "url": "https://developer.android.com/jetpack/androidx/releases/compose-ui#1.9.3"
     },
     {
       "group": "Android / JVM",
       "name": "androidx.compose.ui:ui-graphics",
-      "version": "1.7.4",
+      "version": "1.9.3",
       "license": "Apache-2.0",
-      "url": "https://developer.android.com/jetpack/androidx/releases/compose-ui#1.7.4"
+      "url": "https://developer.android.com/jetpack/androidx/releases/compose-ui#1.9.3"
     },
     {
       "group": "Android / JVM",
       "name": "androidx.compose.ui:ui-graphics-android",
-      "version": "1.7.4",
+      "version": "1.9.3",
       "license": "Apache-2.0",
-      "url": "https://developer.android.com/jetpack/androidx/releases/compose-ui#1.7.4"
+      "url": "https://developer.android.com/jetpack/androidx/releases/compose-ui#1.9.3"
     },
     {
       "group": "Android / JVM",
       "name": "androidx.compose.ui:ui-text",
-      "version": "1.7.4",
+      "version": "1.9.3",
       "license": "Apache-2.0",
-      "url": "https://developer.android.com/jetpack/androidx/releases/compose-ui#1.7.4"
+      "url": "https://developer.android.com/jetpack/androidx/releases/compose-ui#1.9.3"
     },
     {
       "group": "Android / JVM",
       "name": "androidx.compose.ui:ui-text-android",
-      "version": "1.7.4",
+      "version": "1.9.3",
       "license": "Apache-2.0",
-      "url": "https://developer.android.com/jetpack/androidx/releases/compose-ui#1.7.4"
+      "url": "https://developer.android.com/jetpack/androidx/releases/compose-ui#1.9.3"
     },
     {
       "group": "Android / JVM",
       "name": "androidx.compose.ui:ui-tooling-preview",
-      "version": "1.7.4",
+      "version": "1.9.3",
       "license": "Apache-2.0",
-      "url": "https://developer.android.com/jetpack/androidx/releases/compose-ui#1.7.4"
+      "url": "https://developer.android.com/jetpack/androidx/releases/compose-ui#1.9.3"
     },
     {
       "group": "Android / JVM",
       "name": "androidx.compose.ui:ui-tooling-preview-android",
-      "version": "1.7.4",
+      "version": "1.9.3",
       "license": "Apache-2.0",
-      "url": "https://developer.android.com/jetpack/androidx/releases/compose-ui#1.7.4"
+      "url": "https://developer.android.com/jetpack/androidx/releases/compose-ui#1.9.3"
     },
     {
       "group": "Android / JVM",
       "name": "androidx.compose.ui:ui-unit",
-      "version": "1.7.4",
+      "version": "1.9.3",
       "license": "Apache-2.0",
-      "url": "https://developer.android.com/jetpack/androidx/releases/compose-ui#1.7.4"
+      "url": "https://developer.android.com/jetpack/androidx/releases/compose-ui#1.9.3"
     },
     {
       "group": "Android / JVM",
       "name": "androidx.compose.ui:ui-unit-android",
-      "version": "1.7.4",
+      "version": "1.9.3",
       "license": "Apache-2.0",
-      "url": "https://developer.android.com/jetpack/androidx/releases/compose-ui#1.7.4"
+      "url": "https://developer.android.com/jetpack/androidx/releases/compose-ui#1.9.3"
     },
     {
       "group": "Android / JVM",
       "name": "androidx.compose.ui:ui-util",
-      "version": "1.7.4",
+      "version": "1.9.3",
       "license": "Apache-2.0",
-      "url": "https://developer.android.com/jetpack/androidx/releases/compose-ui#1.7.4"
+      "url": "https://developer.android.com/jetpack/androidx/releases/compose-ui#1.9.3"
     },
     {
       "group": "Android / JVM",
       "name": "androidx.compose.ui:ui-util-android",
-      "version": "1.7.4",
+      "version": "1.9.3",
       "license": "Apache-2.0",
-      "url": "https://developer.android.com/jetpack/androidx/releases/compose-ui#1.7.4"
+      "url": "https://developer.android.com/jetpack/androidx/releases/compose-ui#1.9.3"
     },
     {
       "group": "Android / JVM",
       "name": "androidx.compose:compose-bom",
-      "version": "2024.10.00",
+      "version": "2025.10.00",
       "license": "Apache-2.0",
       "url": "https://developer.android.com/jetpack"
     },
@@ -331,10 +394,31 @@
     },
     {
       "group": "Android / JVM",
+      "name": "androidx.core:core",
+      "version": "1.15.0",
+      "license": "Apache-2.0",
+      "url": "https://developer.android.com/jetpack/androidx/releases/core#1.15.0"
+    },
+    {
+      "group": "Android / JVM",
       "name": "androidx.core:core-ktx",
       "version": "1.13.1",
       "license": "Apache-2.0",
       "url": "https://developer.android.com/jetpack/androidx/releases/core#1.13.1"
+    },
+    {
+      "group": "Android / JVM",
+      "name": "androidx.core:core-ktx",
+      "version": "1.15.0",
+      "license": "Apache-2.0",
+      "url": "https://developer.android.com/jetpack/androidx/releases/core#1.15.0"
+    },
+    {
+      "group": "Android / JVM",
+      "name": "androidx.core:core-viewtree",
+      "version": "1.0.0",
+      "license": "Apache-2.0",
+      "url": "https://developer.android.com/jetpack/androidx/releases/core#1.0.0"
     },
     {
       "group": "Android / JVM",
@@ -353,9 +437,9 @@
     {
       "group": "Android / JVM",
       "name": "androidx.emoji2:emoji2",
-      "version": "1.3.0",
+      "version": "1.4.0",
       "license": "Apache-2.0",
-      "url": "https://developer.android.com/jetpack/androidx/releases/emoji2#1.3.0"
+      "url": "https://developer.android.com/jetpack/androidx/releases/emoji2#1.4.0"
     },
     {
       "group": "Android / JVM",
@@ -374,128 +458,177 @@
     {
       "group": "Android / JVM",
       "name": "androidx.lifecycle:lifecycle-common",
-      "version": "2.8.6",
+      "version": "2.6.2",
       "license": "Apache-2.0",
-      "url": "https://developer.android.com/jetpack/androidx/releases/lifecycle#2.8.6"
+      "url": "https://developer.android.com/jetpack/androidx/releases/lifecycle#2.6.2"
+    },
+    {
+      "group": "Android / JVM",
+      "name": "androidx.lifecycle:lifecycle-common",
+      "version": "2.9.4",
+      "license": "Apache-2.0",
+      "url": "https://developer.android.com/jetpack/androidx/releases/lifecycle#2.9.4"
     },
     {
       "group": "Android / JVM",
       "name": "androidx.lifecycle:lifecycle-common-java8",
-      "version": "2.8.6",
+      "version": "2.9.4",
       "license": "Apache-2.0",
-      "url": "https://developer.android.com/jetpack/androidx/releases/lifecycle#2.8.6"
+      "url": "https://developer.android.com/jetpack/androidx/releases/lifecycle#2.9.4"
     },
     {
       "group": "Android / JVM",
       "name": "androidx.lifecycle:lifecycle-common-jvm",
-      "version": "2.8.6",
+      "version": "2.9.4",
       "license": "Apache-2.0",
-      "url": "https://developer.android.com/jetpack/androidx/releases/lifecycle#2.8.6"
+      "url": "https://developer.android.com/jetpack/androidx/releases/lifecycle#2.9.4"
     },
     {
       "group": "Android / JVM",
       "name": "androidx.lifecycle:lifecycle-livedata-core",
-      "version": "2.8.6",
+      "version": "2.9.4",
       "license": "Apache-2.0",
-      "url": "https://developer.android.com/jetpack/androidx/releases/lifecycle#2.8.6"
+      "url": "https://developer.android.com/jetpack/androidx/releases/lifecycle#2.9.4"
     },
     {
       "group": "Android / JVM",
       "name": "androidx.lifecycle:lifecycle-process",
-      "version": "2.8.6",
+      "version": "2.9.4",
       "license": "Apache-2.0",
-      "url": "https://developer.android.com/jetpack/androidx/releases/lifecycle#2.8.6"
+      "url": "https://developer.android.com/jetpack/androidx/releases/lifecycle#2.9.4"
     },
     {
       "group": "Android / JVM",
       "name": "androidx.lifecycle:lifecycle-runtime",
-      "version": "2.8.6",
+      "version": "2.6.2",
       "license": "Apache-2.0",
-      "url": "https://developer.android.com/jetpack/androidx/releases/lifecycle#2.8.6"
+      "url": "https://developer.android.com/jetpack/androidx/releases/lifecycle#2.6.2"
+    },
+    {
+      "group": "Android / JVM",
+      "name": "androidx.lifecycle:lifecycle-runtime",
+      "version": "2.9.4",
+      "license": "Apache-2.0",
+      "url": "https://developer.android.com/jetpack/androidx/releases/lifecycle#2.9.4"
     },
     {
       "group": "Android / JVM",
       "name": "androidx.lifecycle:lifecycle-runtime-android",
-      "version": "2.8.6",
+      "version": "2.9.4",
       "license": "Apache-2.0",
-      "url": "https://developer.android.com/jetpack/androidx/releases/lifecycle#2.8.6"
+      "url": "https://developer.android.com/jetpack/androidx/releases/lifecycle#2.9.4"
     },
     {
       "group": "Android / JVM",
       "name": "androidx.lifecycle:lifecycle-runtime-compose",
-      "version": "2.8.6",
+      "version": "2.9.4",
       "license": "Apache-2.0",
-      "url": "https://developer.android.com/jetpack/androidx/releases/lifecycle#2.8.6"
+      "url": "https://developer.android.com/jetpack/androidx/releases/lifecycle#2.9.4"
     },
     {
       "group": "Android / JVM",
       "name": "androidx.lifecycle:lifecycle-runtime-compose-android",
-      "version": "2.8.6",
+      "version": "2.9.4",
       "license": "Apache-2.0",
-      "url": "https://developer.android.com/jetpack/androidx/releases/lifecycle#2.8.6"
+      "url": "https://developer.android.com/jetpack/androidx/releases/lifecycle#2.9.4"
     },
     {
       "group": "Android / JVM",
       "name": "androidx.lifecycle:lifecycle-runtime-ktx",
-      "version": "2.8.6",
+      "version": "2.9.4",
       "license": "Apache-2.0",
-      "url": "https://developer.android.com/jetpack/androidx/releases/lifecycle#2.8.6"
+      "url": "https://developer.android.com/jetpack/androidx/releases/lifecycle#2.9.4"
     },
     {
       "group": "Android / JVM",
       "name": "androidx.lifecycle:lifecycle-runtime-ktx-android",
-      "version": "2.8.6",
+      "version": "2.9.4",
       "license": "Apache-2.0",
-      "url": "https://developer.android.com/jetpack/androidx/releases/lifecycle#2.8.6"
+      "url": "https://developer.android.com/jetpack/androidx/releases/lifecycle#2.9.4"
     },
     {
       "group": "Android / JVM",
       "name": "androidx.lifecycle:lifecycle-viewmodel",
-      "version": "2.8.6",
+      "version": "2.9.4",
       "license": "Apache-2.0",
-      "url": "https://developer.android.com/jetpack/androidx/releases/lifecycle#2.8.6"
+      "url": "https://developer.android.com/jetpack/androidx/releases/lifecycle#2.9.4"
     },
     {
       "group": "Android / JVM",
       "name": "androidx.lifecycle:lifecycle-viewmodel-android",
-      "version": "2.8.6",
+      "version": "2.9.4",
       "license": "Apache-2.0",
-      "url": "https://developer.android.com/jetpack/androidx/releases/lifecycle#2.8.6"
+      "url": "https://developer.android.com/jetpack/androidx/releases/lifecycle#2.9.4"
     },
     {
       "group": "Android / JVM",
       "name": "androidx.lifecycle:lifecycle-viewmodel-ktx",
-      "version": "2.8.6",
+      "version": "2.9.4",
       "license": "Apache-2.0",
-      "url": "https://developer.android.com/jetpack/androidx/releases/lifecycle#2.8.6"
+      "url": "https://developer.android.com/jetpack/androidx/releases/lifecycle#2.9.4"
     },
     {
       "group": "Android / JVM",
       "name": "androidx.lifecycle:lifecycle-viewmodel-savedstate",
-      "version": "2.8.6",
+      "version": "2.9.4",
       "license": "Apache-2.0",
-      "url": "https://developer.android.com/jetpack/androidx/releases/lifecycle#2.8.6"
+      "url": "https://developer.android.com/jetpack/androidx/releases/lifecycle#2.9.4"
+    },
+    {
+      "group": "Android / JVM",
+      "name": "androidx.lifecycle:lifecycle-viewmodel-savedstate-android",
+      "version": "2.9.4",
+      "license": "Apache-2.0",
+      "url": "https://developer.android.com/jetpack/androidx/releases/lifecycle#2.9.4"
     },
     {
       "group": "Android / JVM",
       "name": "androidx.profileinstaller:profileinstaller",
-      "version": "1.3.1",
+      "version": "1.3.0",
       "license": "Apache-2.0",
-      "url": "https://developer.android.com/jetpack/androidx/releases/profileinstaller#1.3.1"
+      "url": "https://developer.android.com/jetpack/androidx/releases/profileinstaller#1.3.0"
+    },
+    {
+      "group": "Android / JVM",
+      "name": "androidx.profileinstaller:profileinstaller",
+      "version": "1.4.0",
+      "license": "Apache-2.0",
+      "url": "https://developer.android.com/jetpack/androidx/releases/profileinstaller#1.4.0"
     },
     {
       "group": "Android / JVM",
       "name": "androidx.savedstate:savedstate",
-      "version": "1.2.1",
+      "version": "1.3.3",
       "license": "Apache-2.0",
-      "url": "https://developer.android.com/jetpack/androidx/releases/savedstate#1.2.1"
+      "url": "https://developer.android.com/jetpack/androidx/releases/savedstate#1.3.3"
+    },
+    {
+      "group": "Android / JVM",
+      "name": "androidx.savedstate:savedstate-android",
+      "version": "1.3.3",
+      "license": "Apache-2.0",
+      "url": "https://developer.android.com/jetpack/androidx/releases/savedstate#1.3.3"
+    },
+    {
+      "group": "Android / JVM",
+      "name": "androidx.savedstate:savedstate-compose",
+      "version": "1.3.3",
+      "license": "Apache-2.0",
+      "url": "https://developer.android.com/jetpack/androidx/releases/savedstate#1.3.3"
+    },
+    {
+      "group": "Android / JVM",
+      "name": "androidx.savedstate:savedstate-compose-android",
+      "version": "1.3.3",
+      "license": "Apache-2.0",
+      "url": "https://developer.android.com/jetpack/androidx/releases/savedstate#1.3.3"
     },
     {
       "group": "Android / JVM",
       "name": "androidx.savedstate:savedstate-ktx",
-      "version": "1.2.1",
+      "version": "1.3.3",
       "license": "Apache-2.0",
-      "url": "https://developer.android.com/jetpack/androidx/releases/savedstate#1.2.1"
+      "url": "https://developer.android.com/jetpack/androidx/releases/savedstate#1.3.3"
     },
     {
       "group": "Android / JVM",
@@ -513,10 +646,24 @@
     },
     {
       "group": "Android / JVM",
+      "name": "androidx.tracing:tracing",
+      "version": "1.2.0",
+      "license": "Apache-2.0",
+      "url": "https://developer.android.com/jetpack/androidx/releases/tracing#1.2.0"
+    },
+    {
+      "group": "Android / JVM",
       "name": "androidx.versionedparcelable:versionedparcelable",
       "version": "1.1.1",
       "license": "Apache-2.0",
       "url": "http://developer.android.com/tools/extras/support-library.html"
+    },
+    {
+      "group": "Android / JVM",
+      "name": "androidx.webkit:webkit",
+      "version": "1.12.1",
+      "license": "Apache-2.0",
+      "url": "https://developer.android.com/jetpack/androidx/releases/webkit#1.12.1"
     },
     {
       "group": "Android / JVM",
@@ -534,17 +681,45 @@
     },
     {
       "group": "Android / JVM",
+      "name": "com.google.code.gson:gson",
+      "version": "2.11.0",
+      "license": "Apache-2.0",
+      "url": "https://github.com/google/gson"
+    },
+    {
+      "group": "Android / JVM",
+      "name": "com.google.errorprone:error_prone_annotations",
+      "version": "2.27.0",
+      "license": "Apache-2.0",
+      "url": "https://github.com/google/error-prone"
+    },
+    {
+      "group": "Android / JVM",
       "name": "com.google.guava:listenablefuture",
       "version": "1.0",
       "license": "Apache-2.0",
-      "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+      "url": "https://github.com/google/guava"
     },
     {
       "group": "Android / JVM",
       "name": "com.google.protobuf:protobuf-javalite",
       "version": "4.28.2",
       "license": "BSD-3-Clause",
-      "url": "https://developers.google.com/protocol-buffers/"
+      "url": "https://github.com/protocolbuffers/protobuf"
+    },
+    {
+      "group": "Android / JVM",
+      "name": "com.termux.termux-app:terminal-emulator",
+      "version": "0.118.0",
+      "license": "GPL-3.0-only",
+      "url": "https://github.com/termux/termux-app"
+    },
+    {
+      "group": "Android / JVM",
+      "name": "com.termux.termux-app:terminal-view",
+      "version": "0.118.0",
+      "license": "GPL-3.0-only",
+      "url": "https://github.com/termux/termux-app"
     },
     {
       "group": "Android / JVM",
@@ -590,6 +765,27 @@
     },
     {
       "group": "Android / JVM",
+      "name": "io.github.Rosemoe.sora-editor:editor",
+      "version": "0.23.5",
+      "license": "LGPL-2.1-or-later",
+      "url": "https://github.com/Rosemoe/sora-editor/tree/0.23.5"
+    },
+    {
+      "group": "Android / JVM",
+      "name": "io.github.Rosemoe.sora-editor:language-textmate",
+      "version": "0.23.5",
+      "license": "LGPL-2.1-or-later",
+      "url": "https://github.com/Rosemoe/sora-editor/tree/0.23.5"
+    },
+    {
+      "group": "Android / JVM",
+      "name": "net.i2p.crypto:eddsa",
+      "version": "0.3.0",
+      "license": "CC0-1.0",
+      "url": "https://github.com/str4d/ed25519-java"
+    },
+    {
+      "group": "Android / JVM",
       "name": "org.jetbrains.kotlin:kotlin-stdlib",
       "version": "2.1.21",
       "license": "Apache-2.0",
@@ -632,6 +828,27 @@
     },
     {
       "group": "Android / JVM",
+      "name": "org.jetbrains.kotlinx:kotlinx-serialization-bom",
+      "version": "1.7.3",
+      "license": "Apache-2.0",
+      "url": "https://github.com/Kotlin/kotlinx.serialization"
+    },
+    {
+      "group": "Android / JVM",
+      "name": "org.jetbrains.kotlinx:kotlinx-serialization-core",
+      "version": "1.7.3",
+      "license": "Apache-2.0",
+      "url": "https://github.com/Kotlin/kotlinx.serialization"
+    },
+    {
+      "group": "Android / JVM",
+      "name": "org.jetbrains.kotlinx:kotlinx-serialization-core-jvm",
+      "version": "1.7.3",
+      "license": "Apache-2.0",
+      "url": "https://github.com/Kotlin/kotlinx.serialization"
+    },
+    {
+      "group": "Android / JVM",
       "name": "org.jetbrains:annotations",
       "version": "23.0.0",
       "license": "Apache-2.0",
@@ -639,10 +856,38 @@
     },
     {
       "group": "Android / JVM",
+      "name": "org.jruby.jcodings:jcodings",
+      "version": "1.0.58",
+      "license": "MIT",
+      "url": "https://github.com/jruby/jcodings"
+    },
+    {
+      "group": "Android / JVM",
+      "name": "org.jruby.joni:joni",
+      "version": "2.2.1",
+      "license": "MIT",
+      "url": "https://github.com/jruby/joni"
+    },
+    {
+      "group": "Android / JVM",
+      "name": "org.jspecify:jspecify",
+      "version": "1.0.0",
+      "license": "Apache-2.0",
+      "url": "http://jspecify.org/"
+    },
+    {
+      "group": "Android / JVM",
       "name": "org.lsposed.hiddenapibypass:hiddenapibypass",
       "version": "6.1",
       "license": "Apache-2.0",
       "url": "https://github.com/LSPosed/AndroidHiddenApiBypass"
+    },
+    {
+      "group": "Android / JVM",
+      "name": "org.snakeyaml:snakeyaml-engine",
+      "version": "2.7",
+      "license": "Apache-2.0",
+      "url": "https://bitbucket.org/snakeyaml/snakeyaml-engine"
     },
     {
       "group": "Rust",
@@ -2281,6 +2526,13 @@
       "version": "0.3.0 (Chrome 156.0.8078.80)",
       "license": "MIT AND BSD-3-Clause",
       "url": "https://github.com/ChromeDevTools/devtools-frontend"
+    },
+    {
+      "group": "Native",
+      "name": "7-Zip",
+      "version": "26.06",
+      "license": "LGPL-2.1-or-later AND BSD-3-Clause AND BSD-2-Clause",
+      "url": "https://github.com/ip7z/7zip/releases/tag/26.06"
     },
     {
       "group": "Native",

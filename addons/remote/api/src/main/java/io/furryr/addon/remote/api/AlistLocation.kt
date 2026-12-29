@@ -19,7 +19,7 @@ data class AlistLocation(
 ) : RemoteLocation {
     override val scheme: String get() = RemoteSchemes.ALIST
     override val pathAuthority: String get() = id
-    override val uri: String get() = "$scheme://$pathAuthority${normalizeRemotePath(basePath)}"
+    override val uri: String get() = "$scheme://$pathAuthority${normalizeRemotePath(basePath).replace("!", "!!")}"
     override val entryUri: String get() = uri
 
     override fun validate() {
@@ -31,7 +31,8 @@ data class AlistLocation(
         }
         val url = runCatching { URI(endpoint) }.getOrNull()
         require(url != null && url.scheme in setOf("http", "https") && !url.host.isNullOrBlank() &&
-            url.rawUserInfo == null && url.rawQuery == null && url.rawFragment == null) {
+            (url.port == -1 || url.port in 1..65535) && url.rawUserInfo == null &&
+            url.rawQuery == null && url.rawFragment == null) {
             "Invalid AList server URL"
         }
     }

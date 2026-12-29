@@ -214,7 +214,7 @@ cloned once into `cache/native/proot-<version>` (copied to `/tmp` per build so
 patches never dirty the cache).
 
 `native/build-proot.sh` and `native/patches/proot/**` are part of this
-project and licensed GPL-3.0-or-later (root `LICENSE`). PRoot is a
+project and licensed GPL-3.0-only (root `LICENSE`). PRoot is a
 standalone executable, not linked into the app; upstream PRoot is
 GPL-2.0-or-later, and the generated `libproot.so` statically links talloc
 (LGPL-3.0-or-later).

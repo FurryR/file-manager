@@ -52,7 +52,8 @@
     <string name="remote_sftp_desc">Access files securely via SFTP.</string>
     <string name="remote_ssh_desc">Access files via SSH without SFTP.</string>
     <string name="remote_alist_desc">Connect to an AList file service.</string>
-    <string name="remote_error_host">Host is required</string>
+    <string name="remote_error_host">Enter a valid host</string>
+    <string name="remote_error_port">Enter a port from 1 to 65535</string>
     <string name="remote_error_username">Username is required</string>
     <string name="remote_error_ssh_target">Host, port and username are required</string>
     <string name="remote_error_base_path">The starting directory must be an absolute path</string>

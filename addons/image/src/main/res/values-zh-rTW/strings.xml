@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="addon_name">圖片</string>
+    <string name="addon_description">在分頁中檢視圖片，支援縮放、平移和旋轉。</string>
+    <string name="open_with_image">圖片檢視器</string>
+    <string name="open_with_video">影片播放器</string>
+    <string name="image_fit">符合畫面</string>
+    <string name="image_view">檢視</string>
+    <string name="image_actual_size">原始大小</string>
+    <string name="image_rotate_left">向左旋轉</string>
+    <string name="image_rotate_right">向右旋轉</string>
+    <string name="image_open_failed">無法開啟這張圖片。</string>
+    <string name="image_too_large">圖片過大，無法開啟。</string>
+    <string name="image_decode_failed">無法解碼這張圖片。</string>
+    <string name="video_open_failed">無法播放這部影片。</string>
+</resources>

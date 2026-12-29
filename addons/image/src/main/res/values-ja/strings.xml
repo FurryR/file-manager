@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="addon_name">画像</string>
+    <string name="addon_description">ズーム、パン、回転でタブ内の画像を表示します。</string>
+    <string name="open_with_image">画像ビューアー</string>
+    <string name="open_with_video">動画プレーヤー</string>
+    <string name="image_fit">画面に合わせる</string>
+    <string name="image_view">表示</string>
+    <string name="image_actual_size">実際のサイズ</string>
+    <string name="image_rotate_left">左に回転</string>
+    <string name="image_rotate_right">右に回転</string>
+    <string name="image_open_failed">この画像を開けません。</string>
+    <string name="image_too_large">画像が大きすぎるため開けません。</string>
+    <string name="image_decode_failed">この画像をデコードできません。</string>
+    <string name="video_open_failed">この動画を再生できません。</string>
+</resources>

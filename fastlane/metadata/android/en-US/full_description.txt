@@ -1,7 +1,7 @@
 File is a file manager for Android. It browses local storage, SAF trees,
 FTP, SFTP, SSH, AList and HTTP(S) locations in one tabbed interface.
 
-It can list and extract zip-compatible archives, edit text files, render
+It can list and extract zip-compatible archives, edit text files, view images, render
 HTML files, open files with other apps, and share files through a
 document provider. Tabs keep their own history and renderer state, so
 switching tabs does not reload a page or a web view.
@@ -20,7 +20,7 @@ you explicitly create a container. AI requests go only to the
 OpenAI-compatible provider you configure; the app ships no API keys and
 does not send telemetry.
 
-File is free software under the GPL-3.0-or-later. The universal APK
+File is free software under the GPL-3.0-only. The universal APK
 contains native code for arm64-v8a, armeabi-v7a, x86 and x86_64.
 
 No ads. No tracking. No proprietary services are required.

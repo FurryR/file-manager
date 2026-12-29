@@ -11,6 +11,9 @@
     <string name="addon_description">Linux コンテナの作成と実行、コンテナ内のファイル操作とターミナルの利用ができます。</string>
     <string name="wizard_create">コンテナを作成</string>
     <string name="wizard_pull_desc">Docker イメージ参照を入力してコンテナを作成します。</string>
+    <string name="wizard_consent_title">実行可能イメージをダウンロードしますか？</string>
+    <string name="wizard_consent_message">コンテナを作成すると、設定した Docker レジストリ（既定は Docker Hub）から実行可能な Linux イメージをダウンロードします（F-Droid からはダウンロードしません）。イメージ内のプログラムはこのデバイス上のコンテナ内で実行され（chroot は root、proot はアプリユーザー）、ファイルやネットワークリソースにアクセスする可能性があります。これらのイメージは F-Droid によって審査または承認されていません。提供元とイメージを信頼できる場合のみ続行してください。</string>
+    <string name="wizard_consent_confirm">同意して続行</string>
     <string name="wizard_name_label">コンテナ名</string>
     <string name="wizard_image_label">Docker イメージ</string>
     <string name="wizard_backend_label">コンテナバックエンド</string>

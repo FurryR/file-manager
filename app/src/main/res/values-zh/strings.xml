@@ -72,6 +72,7 @@
     <string name="no_results">无结果</string>
     <string name="copying_title">正在复制</string>
     <string name="moving_title">正在移动</string>
+    <string name="opening_folder">正在打开…</string>
     <string name="refresh">刷新</string>
     <string name="exit">退出</string>
     <string name="toast_cannot_open">无法打开 %1$s</string>
@@ -119,6 +120,8 @@
     <string name="settings_color_scheme">颜色方案</string>
     <string name="settings_amoled_black">AMOLED 黑色</string>
     <string name="settings_amoled_black_desc">暗色模式将显示为纯黑以在 AMOLED 上省电</string>
+    <string name="settings_auto_hide_address_bar">自动隐藏地址栏</string>
+    <string name="settings_auto_hide_address_bar_desc">竖屏模式下向下滚动内容时收起标签栏和地址栏</string>
     <string name="color_scheme_indigo">靛蓝</string>
     <string name="color_scheme_sage">松绿</string>
     <string name="color_scheme_rose">玫瑰</string>

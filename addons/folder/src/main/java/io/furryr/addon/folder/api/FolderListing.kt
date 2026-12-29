@@ -42,6 +42,7 @@ class FolderListing(
     private val onSelectionChanged: (Set<String>, Int, List<ClipboardEntry>) -> Unit,
     private val clipboardAware: Boolean = true,
     private val inTransfer: () -> Boolean = { false },
+    private val loader: FolderLoader? = null,
 ) {
     val listState = LazyListState()
 
@@ -51,14 +52,16 @@ class FolderListing(
 
     var entries by mutableStateOf<List<FileEntry>>(emptyList())
         private set
-    var nodesByName by mutableStateOf<Map<String, VNode>>(emptyMap())
-        private set
+    private var nodesByPath by mutableStateOf<Map<String, VNode>>(emptyMap())
     var error by mutableStateOf<Throwable?>(null)
         private set
     var isRefreshing by mutableStateOf(false)
     var isLoading by mutableStateOf(false)
         private set
     var showSpinner by mutableStateOf(false)
+        private set
+    /** 0..100 while a proxy loader performs its preload, null otherwise. */
+    var loadProgress by mutableStateOf<Int?>(null)
         private set
     var loadedPath by mutableStateOf<String?>(null)
         private set
@@ -244,7 +247,7 @@ class FolderListing(
     }
 
     fun nodeFor(entry: FileEntry): VNode? =
-        selectedNode?.takeIf { it.entry.path == entry.path }?.node ?: nodesByName[entry.name]
+        selectedNode?.takeIf { it.entry.path == entry.path }?.node ?: nodesByPath[entry.path]
 
     fun clipboardEntries(entries: List<FileEntry>): List<ClipboardEntry> =
         entries.mapNotNull { entry ->
@@ -259,6 +262,7 @@ class FolderListing(
         spinnerDelayJob?.cancel()
         activeRequest = null
         showSpinner = false
+        loadProgress = null
         isLoading = false
         isRefreshing = false
     }
@@ -353,7 +357,7 @@ class FolderListing(
         onNavigationLoaded: (String) -> Unit,
         onHighlightConsumed: () -> Unit,
         force: Boolean = false,
-    ) {
+    ): Job? {
         val requestedPath = path
         val locationChanged = refreshSpec?.let {
             it.path != requestedPath || it.folderOverride !== folderOverride
@@ -375,10 +379,10 @@ class FolderListing(
         // it already has. Do not cancel the running load or fetch again unless
         // an input actually changed; an explicit refresh bypasses only the
         // "already loaded" check, never a request that is already in flight.
-        if (request == activeRequest) return
+        if (request == activeRequest) return null
         if (!force && request == loadedRequest && error == null) {
             isRefreshing = false
-            return
+            return null
         }
         isRefreshing = force
         if (locationChanged && folderOverride?.provider !== observedProvider) bindProvider(null)
@@ -387,6 +391,7 @@ class FolderListing(
         loadJob?.cancel()
         spinnerDelayJob?.cancel()
         showSpinner = false
+        loadProgress = null
         isLoading = true
         error = null
         loadJob = scope.launch {
@@ -402,13 +407,27 @@ class FolderListing(
                 if (generation != loadGeneration) return@launch
                 resolvedFolder = folder
                 bindProvider(folder.provider)
-                val (raw, rawNodes) = withContext(Dispatchers.IO) { folder.listWithNodes().getOrThrow() }
+                val (raw, rawNodes) = withContext(Dispatchers.IO) {
+                    val activeLoader = loader
+                    if (activeLoader != null) {
+                        activeLoader.list(folder) { percent ->
+                            scope.launch {
+                                if (generation == loadGeneration) {
+                                    loadProgress = percent.coerceIn(0, 100)
+                                }
+                            }
+                        }.getOrThrow()
+                    } else {
+                        folder.listWithNodes().getOrThrow()
+                    }
+                }
                 if (generation != loadGeneration) return@launch
                 val capabilities = withContext(Dispatchers.IO) { folder.capabilities() }
                 if (generation != loadGeneration) return@launch
                 val (sorted, newNodes) = withContext(Dispatchers.IO) {
                     val sorted = sortEntries(raw, request.sortMode, request.sortReverse)
-                    sorted to rawNodes.associateBy { it.name }
+                    // Connection labels may repeat and need not equal the node's authority.
+                    sorted to raw.indices.associate { raw[it].path to rawNodes[it] }
                 }
                 val info = withContext(Dispatchers.IO) { folder.info() }
                 if (generation != loadGeneration) return@launch
@@ -477,7 +496,7 @@ class FolderListing(
                     activeAnimationRun = 0
                 }
                 entries = sorted
-                nodesByName = newNodes
+                nodesByPath = newNodes
                 if (!selectionLocked) notifySelection()
                 loadSequence++
                 directoryInfo = info
@@ -491,7 +510,7 @@ class FolderListing(
                     loadedCapabilities = DirectoryCapabilities()
                     onNavigationLoaded(requestedPath)
                     entries = emptyList()
-                    nodesByName = emptyMap()
+                    nodesByPath = emptyMap()
                     if (!selectionLocked && selectedPaths.isNotEmpty()) {
                         selectedNode = null
                         selectedPaths = emptySet()
@@ -505,12 +524,14 @@ class FolderListing(
                 if (generation == loadGeneration) {
                     spinnerDelayJob?.cancel()
                     showSpinner = false
+                    loadProgress = null
                     isRefreshing = false
                     isLoading = false
                     activeRequest = null
                 }
             }
         }
+        return loadJob
     }
 
     private fun sortEntries(

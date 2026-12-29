@@ -5,709 +5,550 @@ use ratatui::widgets::{Clear, Paragraph};
 use ratatui::Frame;
 use unicode_width::UnicodeWidthStr;
 
-use crate::app::{App, ApprovalState, Popup};
-use crate::input::InputView;
-use crate::markdown;
-use crate::text;
-use crate::theme;
-
-const MIN_INPUT_TEXT_ROWS: u16 = 3;
-const MAX_INPUT_TEXT_ROWS: u16 = 8;
-const INPUT_TOP_PADDING: u16 = 1;
-const APPROVAL_ROWS: u16 = 5;
-const POPUP_PAD_X: u16 = 4;
-const POPUP_PAD_Y: u16 = 2;
-const COMMAND_PAD_X: u16 = 3;
-const COMMAND_PAD_Y: u16 = 1;
-const COMMAND_MAX_ROWS: u16 = 8;
-const MODE: &str = "Build";
+use crate::app::{App, ApprovalState, Popup, APPROVAL_BUTTONS};
+use crate::markdown::{self, fit};
+use crate::{text, theme};
 
 #[derive(Default)]
 pub struct UiState {
     revision: u64,
     width: u16,
     rendered: Option<markdown::Rendered>,
+    approval: Option<(u64, usize, Vec<Line<'static>>)>,
 }
 
 pub fn draw(frame: &mut Frame, app: &mut App, state: &mut UiState) {
     let outer = frame.area();
-    let area = Rect::new(
-        outer.x.saturating_add(2),
-        outer.y,
-        outer.width.saturating_sub(4),
-        outer.height.saturating_sub(1),
-    );
-    if area.width < 24 || area.height < 10 {
+    if outer.width < 20 || outer.height < 6 {
+        if let Some(approval) = app.approval.as_mut() {
+            approval.visible = false;
+        }
         frame.render_widget(
-            Paragraph::new("Terminal too small; resize to continue.")
-                .style(theme::muted())
-                .alignment(Alignment::Center),
-            area,
+            Paragraph::new("Resize to 20×6").style(theme::muted()),
+            outer,
         );
         return;
     }
-
-    let input_width = area.width as usize;
-    let active = !app.is_pending();
-    let max_text_rows = area
-        .height
-        .saturating_sub(10)
-        .clamp(MIN_INPUT_TEXT_ROWS, MAX_INPUT_TEXT_ROWS);
-    let needed = app.input().row_count(input_width).max(1) as u16;
-    let text_rows = needed.clamp(MIN_INPUT_TEXT_ROWS, max_text_rows);
-    let input_rows = if app.approval().is_some() {
-        APPROVAL_ROWS
+    let pad = if outer.width < 80 { 1 } else { 2 };
+    let area = Rect::new(outer.x + pad, outer.y, outer.width - 2 * pad, outer.height);
+    let width = area.width as usize;
+    let short = area.height < 14;
+    let approving = app.approval().is_some();
+    let header_rows = u16::from(area.height >= 9);
+    let meta_rows = u16::from(!approving && area.height >= 8);
+    let gap = u16::from(!short);
+    let input_rows = if approving {
+        (area.height.saturating_mul(2) / 3).clamp(4, 14)
     } else {
-        text_rows + INPUT_TOP_PADDING
+        let limit = (area.height / 3).min(8) as usize;
+        app.input()
+            .row_count(width)
+            .clamp(if short { 1 } else { 2 }, limit) as u16
     };
-
-    let [header, body, _gap, input_area, meta_area, border_area, status_area] = Layout::vertical([
-        Constraint::Length(1),
+    let [header, body, _gap, input, meta, status] = Layout::vertical([
+        Constraint::Length(header_rows),
         Constraint::Fill(1),
-        Constraint::Length(1),
+        Constraint::Length(gap),
         Constraint::Length(input_rows),
-        Constraint::Length(1),
-        Constraint::Length(1),
+        Constraint::Length(meta_rows),
         Constraint::Length(1),
     ])
     .areas(area);
 
-    draw_header(frame, app, header);
-    draw_transcript(frame, app, state, body);
-    if let Some(approval) = app.approval() {
-        draw_approval(frame, approval, input_area, active);
-    } else {
-        draw_input(
-            frame,
-            app.input().view(input_width, text_rows as usize, active),
-            input_area,
-            active,
-        );
-        draw_command_overlay(frame, app, input_area, area);
+    if header.height > 0 {
+        let tasks = app.active_tasks();
+        let right = if tasks > 0 && width >= 40 {
+            format!("{tasks} running · /tasks")
+        } else if tasks > 0 {
+            format!("{tasks} running")
+        } else {
+            app.context().to_owned()
+        };
+        let style = if tasks > 0 {
+            theme::tool_active()
+        } else {
+            theme::muted()
+        };
+        let title = format!("◆ {}", app.title());
+        let line = columns(width, &title, theme::brand(), &right, style, width / 2);
+        frame.render_widget(Paragraph::new(line), header);
     }
-    draw_meta(frame, app, meta_area, active);
-    draw_status(frame, app, status_area);
-    draw_border(frame, border_area, active);
+    draw_transcript(frame, app, state, body);
+    if let Some(approval) = app.approval.as_mut() {
+        draw_approval(frame, state, approval, input, status);
+        return;
+    }
+    state.approval = None;
+    let active = !app.is_pending();
+    let view = app.input().view(width, input.height as usize, active);
+    frame.render_widget(Paragraph::new(view.lines).style(theme::input_bg()), input);
+    if meta.height > 0 {
+        let (provider, model) = app
+            .model()
+            .split_once('/')
+            .unwrap_or((app.provider(), app.model()));
+        let mode = app.approval_label();
+        let left = format!("┃  {mode} · {model}");
+        let right = if width > 50 && !provider.is_empty() {
+            format!("{provider} · {}", app.effort())
+        } else {
+            app.effort().to_owned()
+        };
+        let style = if app.yolo() {
+            theme::warn()
+        } else {
+            theme::mode()
+        };
+        let line = columns(
+            width - 2,
+            &left,
+            style,
+            &right,
+            theme::provider(),
+            width / 2,
+        );
+        frame.render_widget(Paragraph::new(line).style(theme::input_bg()), meta);
+    }
+    draw_status(frame, app, status);
     if let Some(popup) = app.popup() {
         draw_popup(frame, popup, area);
+    } else {
+        if app.command_active() {
+            draw_commands(frame, app, body);
+        }
+        if let Some(cursor) = view.cursor {
+            frame.set_cursor_position(Position::new(input.x + cursor.x, input.y + cursor.y));
+        }
     }
 }
 
-fn draw_header(frame: &mut Frame, app: &App, area: ratatui::layout::Rect) {
-    let line = Line::from(vec![
-        Span::styled("◆ ", theme::brand()),
-        Span::styled(one_line(app.title()), theme::brand()),
-        Span::styled("  ·  ", theme::muted()),
-        Span::styled(one_line(app.context()), theme::muted()),
-    ]);
-    frame.render_widget(Paragraph::new(line), area);
+/// Budget in terminal cells and reserve a real gap even when both labels overflow.
+fn columns(
+    width: usize,
+    left: &str,
+    a: Style,
+    right: &str,
+    b: Style,
+    right_limit: usize,
+) -> Line<'static> {
+    let right = fit(right, right_limit.min(width.saturating_sub(3)));
+    let used = right.width();
+    let gap = if used > 0 { 2 } else { 0 };
+    let left = fit(left, width.saturating_sub(used + gap));
+    let padding = width.saturating_sub(left.width() + used);
+    Line::from(vec![
+        Span::styled(left, a),
+        Span::raw(" ".repeat(padding)),
+        Span::styled(right, b),
+    ])
 }
 
-fn draw_transcript(
-    frame: &mut Frame,
-    app: &mut App,
-    state: &mut UiState,
-    area: ratatui::layout::Rect,
-) {
-    let width = area.width.max(1);
+fn draw_transcript(frame: &mut Frame, app: &mut App, state: &mut UiState, area: Rect) {
+    let width = area.width;
     if state.revision != app.revision() || state.width != width || state.rendered.is_none() {
-        state.rendered = Some(markdown::render(
-            app.transcript(),
-            width as usize,
-            app.thinking_frame(),
-        ));
+        let mut rendered = markdown::render(app.transcript(), width as usize, app.thinking_frame());
+        rendered
+            .lines
+            .extend(markdown::queued(app.queued(), width as usize));
+        if let Some((retry, _)) = app.retry() {
+            markdown::render_retry(&mut rendered.lines, &retry.reason, width as usize);
+        }
+        app.set_transcript_map(
+            std::mem::take(&mut rendered.reasoning_headers),
+            std::mem::take(&mut rendered.tool_headers),
+        );
+        state.rendered = Some(rendered);
         state.revision = app.revision();
         state.width = width;
     }
-
-    let rendered = state.rendered.as_ref().expect("rendered transcript");
-    let mut lines = rendered.lines.clone();
-    lines.extend(markdown::queued(app.queued(), width as usize));
+    app.set_viewport(area.y, area.height);
+    let lines = &state.rendered.as_ref().expect("rendered transcript").lines;
     app.sync_view(lines.len(), area.height as usize);
-    app.set_transcript_map(
-        area.y,
-        area.height,
-        rendered.reasoning_headers.clone(),
-        rendered.tool_headers.clone(),
-    );
-
     if lines.is_empty() {
-        if area.height > 0 {
-            let centered = Rect {
-                x: area.x,
-                y: area.y + area.height.saturating_sub(1) / 2,
-                width: area.width,
-                height: 1,
-            };
-            frame.render_widget(
-                Paragraph::new("No messages yet. Type below to start.")
-                    .style(theme::muted())
-                    .alignment(Alignment::Center),
-                centered,
-            );
-        }
+        let row = Rect::new(area.x, area.y + area.height.saturating_sub(1) / 2, width, 1);
+        let hint = if width >= 38 {
+            "Ask a question or type / for commands"
+        } else {
+            "Type / for help"
+        };
+        frame.render_widget(
+            Paragraph::new(hint)
+                .style(theme::muted())
+                .alignment(Alignment::Center),
+            row,
+        );
         return;
     }
-
-    let start = app.scroll().min(lines.len());
-    let end = (start + area.height as usize).min(lines.len());
-    let visible = lines[start..end].to_vec();
-    frame.render_widget(Paragraph::new(visible).style(theme::text()), area);
-}
-
-fn draw_input(frame: &mut Frame, view: InputView, area: ratatui::layout::Rect, active: bool) {
-    let InputView { lines, cursor, .. } = view;
-    let gutter = if active {
-        theme::border_focus()
-    } else {
-        theme::border_idle()
-    };
-    let mut lines = lines;
-    for _ in 0..INPUT_TOP_PADDING {
-        lines.insert(
-            0,
-            Line::from(vec![Span::styled("┃ ", gutter), Span::raw(" ")]),
-        );
-    }
-    frame.render_widget(Paragraph::new(lines).style(theme::input_bg()), area);
-    if let Some(cursor) = cursor {
-        frame.set_cursor_position(Position::new(
-            area.x + cursor.x,
-            area.y + INPUT_TOP_PADDING + cursor.y,
-        ));
+    for (i, line) in lines
+        .iter()
+        .skip(app.scroll())
+        .take(area.height as usize)
+        .enumerate()
+    {
+        let row = Rect::new(area.x, area.y + i as u16, area.width, 1);
+        frame.buffer_mut().set_style(row, theme::text());
+        frame.render_widget(line, row);
     }
 }
 
-fn draw_approval(frame: &mut Frame, approval: &ApprovalState, area: Rect, active: bool) {
-    let gutter = if active {
-        theme::border_focus()
-    } else {
-        theme::border_idle()
-    };
-    frame.buffer_mut().set_style(area, theme::input_bg());
+fn draw_approval(
+    frame: &mut Frame,
+    state: &mut UiState,
+    approval: &mut ApprovalState,
+    area: Rect,
+    status: Rect,
+) {
+    approval.visible = true;
     let width = area.width as usize;
-    let inner = width.saturating_sub(3).max(1);
-    let title = format!("Approve {}", approval.name);
-    let title_width = UnicodeWidthStr::width(title.as_str());
-    let detail = if approval.detail.is_empty() {
-        approval.reason.clone()
-    } else {
-        approval.detail.clone()
-    };
-    let mut rows = vec![approval_line(
-        gutter,
-        vec![
-            Span::styled(title, theme::tool_active()),
-            Span::styled("  ", theme::muted()),
-            Span::styled(
-                markdown::fit(&detail, inner.saturating_sub(title_width + 2)),
-                theme::text(),
-            ),
-        ],
-        width,
-    )];
-    if approval.confirm_always {
-        rows.push(approval_line(
-            gutter,
-            vec![Span::styled(
-                "Allow this access every time?",
-                theme::warn(),
-            )],
-            width,
-        ));
-    } else if !approval.reason.is_empty() && approval.detail != approval.reason {
-        rows.push(approval_line(
-            gutter,
-            vec![Span::styled(
-                markdown::fit(&approval.reason, inner),
-                theme::muted(),
-            )],
-            width,
-        ));
-    } else {
-        rows.push(approval_line(gutter, Vec::new(), width));
+    let inner = width - 2;
+    let per_page = area.height as usize - 2;
+    if !matches!(&state.approval, Some((id, w, _)) if *id == approval.id && *w == inner) {
+        let mut rows = Vec::new();
+        let mut fields = vec![
+            (&approval.reason, theme::warn()),
+            (&approval.detail, theme::text()),
+        ];
+        if approval.name.width() + 23 > width {
+            fields.insert(0, (&approval.name, theme::tool_active()));
+        }
+        for (value, style) in fields {
+            // Show text-direction overrides literally in untrusted tool arguments.
+            let mut safe = String::new();
+            for ch in value.chars() {
+                match ch {
+                    '\u{061c}'
+                    | '\u{200e}'..='\u{200f}'
+                    | '\u{202a}'..='\u{202e}'
+                    | '\u{2066}'..='\u{2069}' => safe.extend(ch.escape_unicode()),
+                    _ => safe.push(ch),
+                }
+            }
+            for line in text::sanitize(&safe).split('\n') {
+                rows.extend(text::wrap_segments(
+                    &[(style, line.to_owned())],
+                    inner,
+                    false,
+                ));
+            }
+        }
+        state.approval = Some((approval.id, inner, rows));
     }
-    rows.push(approval_line(gutter, Vec::new(), width));
-    rows.push(approval_line(gutter, Vec::new(), width));
-    rows.push(approval_line(
-        gutter,
-        if approval.confirm_always {
-            vec![
-                Span::styled("Enter", theme::tool_active()),
-                Span::styled(" confirm   ", theme::muted()),
-                Span::styled("Esc", theme::tool_active()),
-                Span::styled(" back", theme::muted()),
-            ]
-        } else {
-            vec![
-                Span::styled("Enter", theme::tool_active()),
-                Span::styled(" select   ", theme::muted()),
-                Span::styled("Esc", theme::tool_active()),
-                Span::styled(" deny and stop", theme::muted()),
-            ]
-        },
-        width,
-    ));
-    frame.render_widget(Paragraph::new(rows).style(theme::input_bg()), area);
-
-    if !approval.confirm_always {
-        let mut spans = vec![Span::styled("  ", theme::input_bg())];
-        for (index, label) in crate::app::APPROVAL_BUTTONS.iter().enumerate() {
+    let rows = &state.approval.as_ref().unwrap().2;
+    approval.pages = rows.len().div_ceil(per_page).max(1);
+    approval.page = approval.page.min(approval.pages - 1);
+    let seconds = 120u64.saturating_sub(approval.opened.elapsed().as_secs());
+    let timer = if approval.pages > 1 && inner < 22 {
+        format!("{}/{}", approval.page + 1, approval.pages)
+    } else if approval.pages > 1 {
+        format!("{}/{} {seconds}s", approval.page + 1, approval.pages)
+    } else {
+        format!("{seconds}s")
+    };
+    let label = if approval.confirm_always {
+        "Session".to_owned()
+    } else if width < 36 {
+        format!("? {}", approval.name)
+    } else {
+        format!("Approval · {}", approval.name)
+    };
+    let title = columns(
+        inner,
+        &label,
+        theme::warn(),
+        &timer,
+        theme::muted(),
+        (inner / 2).max(timer.width().min(inner.saturating_sub(6))),
+    );
+    frame.buffer_mut().set_style(area, theme::input_bg());
+    frame.render_widget(title, inset_row(area, 0));
+    let visible = rows
+        .iter()
+        .skip(approval.page * per_page)
+        .take(per_page)
+        .cloned()
+        .collect::<Vec<_>>();
+    frame.render_widget(
+        Paragraph::new(visible),
+        Rect::new(area.x + 1, area.y + 1, inner as u16, per_page as u16),
+    );
+    let buttons = if approval.confirm_always {
+        Line::from(Span::styled(
+            if inner >= 18 {
+                "Repeat exact call?"
+            } else {
+                "Repeat call?"
+            },
+            theme::warn(),
+        ))
+    } else {
+        let mut spans = Vec::new();
+        for (index, label) in APPROVAL_BUTTONS.iter().enumerate() {
+            if index > 0 {
+                spans.push(Span::raw(" "));
+            }
             let selected = index == approval.selected;
             let style = if selected {
                 Style::new()
                     .fg(Color::Black)
-                    .bg(theme::ACCENT)
+                    .bg(if index == 2 {
+                        theme::ERROR
+                    } else {
+                        theme::ACCENT
+                    })
                     .add_modifier(Modifier::BOLD)
             } else {
-                theme::muted().bg(theme::INPUT_BG)
+                theme::text()
             };
-            spans.push(Span::styled(format!(" {label} "), style));
-            spans.push(Span::styled(" ", theme::input_bg()));
+            let text = if inner >= 23 {
+                format!(" {label} ")
+            } else if inner < 17 && index == 1 {
+                "Sess.".to_owned()
+            } else {
+                label.to_string()
+            };
+            spans.push(Span::styled(text, style));
         }
-        frame.render_widget(
-            Paragraph::new(Line::from(spans)),
-            Rect {
-                x: area.x,
-                y: area.y + 3,
-                width: area.width,
-                height: 1,
-            },
-        );
-    }
-}
-
-fn approval_line(gutter: Style, mut spans: Vec<Span<'static>>, width: usize) -> Line<'static> {
-    let mut line = vec![Span::styled("┃ ", gutter), Span::styled(" ", theme::input_bg())];
-    line.append(&mut spans);
-    let used: usize = line
-        .iter()
-        .map(|span| UnicodeWidthStr::width(span.content.as_ref()))
-        .sum();
-    if used < width {
-        line.push(Span::styled(" ".repeat(width - used), theme::input_bg()));
-    }
-    Line::from(line).style(theme::input_bg())
-}
-
-fn draw_meta(frame: &mut Frame, app: &App, area: ratatui::layout::Rect, active: bool) {
-    let gutter = if active {
-        theme::border_focus()
-    } else {
-        theme::border_idle()
+        Line::from(spans)
     };
-    let (model, provider) = model_parts(app.model(), app.provider());
-    let mut spans = vec![
-        Span::styled("┃ ", gutter),
-        Span::raw(" "),
-        Span::styled(MODE, theme::mode()),
-        Span::styled(" · ", theme::muted()),
-        Span::styled(text::sanitize(&model), theme::text()),
-    ];
-    if let Some(provider) = provider {
-        spans.push(Span::styled(format!(" {provider}"), theme::provider()));
-    }
-    spans.push(Span::styled(" · ", theme::muted()));
-    spans.push(Span::styled(app.effort().to_owned(), theme::accent()));
-    if app.yolo() {
-        spans.push(Span::styled(" · ", theme::muted()));
-        spans.push(Span::styled("YOLO", theme::warn()));
-    }
-    frame.render_widget(
-        Paragraph::new(Line::from(spans)).style(theme::input_bg()),
-        area,
-    );
+    frame.render_widget(buttons.centered(), inset_row(area, area.height - 1));
+    let hint = match (approval.confirm_always, approval.pages > 1, width >= 40) {
+        (true, _, _) if width < 20 => "Enter yes Esc back",
+        (_, true, _) if width < 20 => "Pg↑↓ ←→ Enter Esc",
+        (_, false, _) if width < 20 => "←→ Enter Esc deny",
+        (true, _, _) => "Enter yes · Esc back",
+        (_, true, true) => "PgUp/PgDn · ←→ · Enter · Esc deny",
+        (_, true, _) => "Pg↑↓ · ←→ Enter Esc",
+        (_, _, true) => "←→ · Enter · Esc deny · Ctrl+C stop",
+        _ => "←→ Enter · Esc deny",
+    };
+    frame.render_widget(Span::styled(fit(hint, width), theme::muted()), status);
 }
 
 fn draw_status(frame: &mut Frame, app: &App, area: Rect) {
-    let muted = theme::muted();
-    let mut right = Vec::new();
-    let tokens = app.context_tokens();
-    if tokens > 0 {
-        let mut text = format_tokens(tokens);
-        if let Some(window) = app.context_window().filter(|window| *window > 0) {
-            let percent = (tokens as f64 / window as f64 * 100.0).round();
-            if percent < 1.0 {
-                text.push_str(" (<1%)");
-            } else {
-                text.push_str(&format!(" ({percent:.0}%)"));
-            }
-        }
-        right.push(Span::styled(text, muted));
-        if let Some(cost) = app.cost() {
-            right.push(Span::styled(" · ", muted));
-            right.push(Span::styled(format!("${cost:.2}"), muted));
-        }
-    }
-    if !right.is_empty() {
-        right.push(Span::styled("  ", muted));
-    }
-    right.push(Span::styled("ctrl+p", Style::new().fg(Color::White)));
-    right.push(Span::styled(" commands", muted));
-
-    let right_width: usize = right
-        .iter()
-        .map(|span| UnicodeWidthStr::width(span.content.as_ref()))
-        .sum();
-    let gap = usize::from(right_width > 0);
-    let left_width = (area.width as usize).saturating_sub(right_width + gap);
-    let interrupt = app.pending_elapsed().map(|elapsed| {
-        let hint = if app.esc_armed() {
-            " esc again to interrupt"
-        } else {
-            " esc interrupt"
+    let width = area.width as usize;
+    if let Some((retry, remaining)) = app.retry() {
+        let count = format!("{}/{}", retry.attempt, retry.limit);
+        let left = match (width >= 32, remaining) {
+            (true, 0) => format!("Retrying {count}…"),
+            (true, _) => format!("Retry {count} in {remaining}s"),
+            (false, 0) => format!("Retry {count}"),
+            (false, _) => format!("{count} {remaining}s"),
         };
-        let spinner = format!(" {}", theme::spinner((elapsed.as_millis() / 100) as usize));
-        (spinner, hint)
-    });
-    let reserved = interrupt
-        .as_ref()
-        .map(|(spinner, hint)| UnicodeWidthStr::width(spinner.as_str()) + hint.len())
-        .unwrap_or(0);
-    let path = if left_width > reserved {
-        markdown::fit(app.cwd(), left_width - reserved)
-    } else {
-        String::new()
-    };
-    let mut spans = Vec::with_capacity(right.len() + 6);
-    let mut used = 0;
-    if !path.is_empty() {
-        used += UnicodeWidthStr::width(path.as_str());
-        spans.push(Span::styled(path, muted));
+        let hint = match (app.esc_armed(), width) {
+            (true, 0..=19) => "Esc ×1",
+            (true, _) => "Esc again",
+            _ => "Esc ×2",
+        };
+        frame.render_widget(
+            columns(
+                width,
+                &left,
+                theme::warn(),
+                hint,
+                theme::muted(),
+                hint.width(),
+            ),
+            area,
+        );
+        return;
     }
-    if let Some((spinner, hint)) = interrupt {
-        used += UnicodeWidthStr::width(spinner.as_str()) + hint.len();
-        spans.push(Span::styled(spinner, theme::warn()));
-        spans.push(Span::styled(
-            hint,
-            if app.esc_armed() {
-                theme::error()
+    let tokens = app.context_tokens();
+    let mut usage = String::new();
+    if tokens > 0 {
+        usage = match tokens {
+            1_000_000.. => format!("{:.1}M", tokens as f64 / 1_000_000.0),
+            1_000.. => format!("{:.1}K", tokens as f64 / 1_000.0),
+            _ => tokens.to_string(),
+        };
+        if let Some(window) = app.context_window().filter(|&w| w > 0) {
+            usage.push_str(&format!(" {:.0}%", tokens as f64 * 100.0 / window as f64));
+        }
+    }
+    if let Some(cost) = app.cost() {
+        if usage.is_empty() {
+            usage = cost;
+        } else if usage.width() + 3 + cost.width() <= width * 2 / 3 {
+            usage.push_str(&format!(" · {cost}"));
+        }
+    }
+    if width >= 68 || (usage.is_empty() && !app.is_pending()) {
+        if !usage.is_empty() {
+            usage.push_str("  ");
+        }
+        usage.push_str("Ctrl+P commands");
+    }
+    let (left, style) = if let Some(elapsed) = app.pending_elapsed() {
+        let hint = if app.esc_armed() {
+            "Esc again to stop"
+        } else if app.can_background() {
+            if width < 21 {
+                "Ctrl+B bg"
+            } else if width < 31 {
+                "Ctrl+B background"
             } else {
-                theme::muted()
-            },
-        ));
+                "Ctrl+B background · Esc ×2"
+            }
+        } else if width < 35 {
+            "Esc ×2"
+        } else {
+            "Esc twice to stop"
+        };
+        let clock = if width >= 46 {
+            format!("{}s · ", elapsed.as_secs())
+        } else {
+            String::new()
+        };
+        (
+            format!("{} {clock}{hint}", theme::spinner(app.thinking_frame())),
+            theme::warn(),
+        )
+    } else {
+        (app.cwd().to_owned(), theme::muted())
+    };
+    let limit = if app.is_pending() {
+        width.saturating_sub(left.width() + 2)
+    } else {
+        width * 2 / 3
+    };
+    if app.is_pending() && usage.width() > limit {
+        usage = usage.split(" · ").next().unwrap_or_default().to_owned();
     }
-    let padding = (area.width as usize).saturating_sub(used + right_width);
-    if padding > 0 {
-        spans.push(Span::raw(" ".repeat(padding)));
-    }
-    spans.extend(right);
     frame.render_widget(
-        Paragraph::new(Line::from(spans)).style(Style::new().bg(Color::Reset)),
+        columns(width, &left, style, &usage, theme::muted(), limit),
         area,
     );
 }
 
-fn draw_command_overlay(frame: &mut Frame, app: &App, input_area: Rect, area: Rect) {
-    if !app.command_active() {
-        return;
-    }
-    let matches = app.command_matches();
-    // The completion bar is a continuation of the input block: same left edge,
-    // same width.
-    let width = input_area.width;
-    let space_above = input_area.y.saturating_sub(area.y);
-    let height = (matches.len().max(1) as u16 + COMMAND_PAD_Y * 2)
-        .min(space_above.max(1))
-        .min(COMMAND_MAX_ROWS + COMMAND_PAD_Y * 2);
-    let content_rows = height.saturating_sub(COMMAND_PAD_Y * 2).max(1);
-    let pad_y = COMMAND_PAD_Y.min(height.saturating_sub(content_rows) / 2);
-    let box_area = Rect {
-        x: input_area.x,
-        y: input_area.y.saturating_sub(height),
-        width,
-        height,
+fn inset_row(panel: Rect, offset: u16) -> Rect {
+    Rect::new(
+        panel.x + 1,
+        panel.y + offset,
+        panel.width.saturating_sub(2),
+        1,
+    )
+}
+
+fn draw_item(frame: &mut Frame, row: Rect, label: &str, hint: &str, selected: bool) {
+    let style = if selected {
+        theme::popup_selected()
+    } else {
+        theme::popup_bg()
     };
-    frame.render_widget(Clear, box_area);
-    frame.buffer_mut().set_style(box_area, theme::popup_bg());
-    let inner_x = box_area.x + COMMAND_PAD_X;
-    let inner_width = box_area.width.saturating_sub(COMMAND_PAD_X * 2);
-    if matches.is_empty() {
-        frame.render_widget(
-            Paragraph::new(Span::styled("no matching command", theme::muted())),
-            Rect {
-                x: inner_x,
-                y: box_area.y + pad_y,
-                width: inner_width,
-                height: 1,
-            },
-        );
-        return;
-    }
-    let rows = content_rows as usize;
+    let label_style = if selected {
+        Style::new().fg(Color::White).add_modifier(Modifier::BOLD)
+    } else {
+        theme::text()
+    };
+    let width = row.width as usize - 2;
+    let limit = width.saturating_sub(label.width().min(width / 2) + 2);
+    let line = columns(width, label, label_style, hint, theme::muted(), limit);
+    frame.buffer_mut().set_style(row, style);
+    frame.render_widget(line, inset_row(row, 0));
+}
+
+fn draw_commands(frame: &mut Frame, app: &App, area: Rect) {
+    let choices = app.command_matches();
+    let count = choices.len().clamp(1, 8).min(area.height as usize);
     let start = app
         .command_selection()
-        .saturating_sub(rows.saturating_sub(1));
-    for (offset, (command, hint)) in matches.iter().skip(start).take(rows).enumerate() {
-        let index = start + offset;
-        let selected = index == app.command_selection();
-        let y = box_area.y + pad_y + offset as u16;
-        frame.buffer_mut().set_style(
-            Rect {
-                x: box_area.x,
-                y,
-                width: box_area.width,
-                height: 1,
-            },
-            if selected {
-                theme::popup_selected()
-            } else {
-                theme::popup_bg()
-            },
-        );
-        let style = if selected {
-            Style::new().fg(Color::White).add_modifier(Modifier::BOLD)
-        } else {
-            theme::text()
-        };
-        let used = UnicodeWidthStr::width(*command) + UnicodeWidthStr::width(*hint);
-        let gap = (inner_width as usize).saturating_sub(used);
-        let gap = if gap > 1 { gap } else { 2 };
-        let mut spans = vec![Span::styled((*command).to_owned(), style)];
-        spans.push(Span::raw(" ".repeat(gap)));
-        spans.push(Span::styled((*hint).to_owned(), theme::muted()));
-        frame.render_widget(
-            Paragraph::new(Line::from(spans)),
-            Rect {
-                x: inner_x,
-                y,
-                width: inner_width,
-                height: 1,
-            },
+        .saturating_sub(count.saturating_sub(1));
+    let menu = Rect::new(
+        area.x,
+        area.bottom() - count as u16,
+        area.width,
+        count as u16,
+    );
+    frame.render_widget(Clear, menu);
+    if choices.is_empty() {
+        draw_item(frame, menu, "No matching command", "", false);
+    }
+    for (offset, (label, hint)) in choices.iter().skip(start).take(count).enumerate() {
+        let row = Rect::new(menu.x, menu.y + offset as u16, menu.width, 1);
+        draw_item(
+            frame,
+            row,
+            label,
+            hint,
+            start + offset == app.command_selection(),
         );
     }
-}
-
-fn format_tokens(tokens: u64) -> String {
-    if tokens >= 1_000_000 {
-        format!("{:.1}M", tokens as f64 / 1_000_000.0)
-    } else if tokens >= 1_000 {
-        format!("{:.1}K", tokens as f64 / 1_000.0)
-    } else {
-        tokens.to_string()
-    }
-}
-
-enum PopupRow {
-    Blank,
-    Group(String),
-    Item(usize),
 }
 
 fn draw_popup(frame: &mut Frame, popup: &Popup, area: Rect) {
+    let visible = popup.visible();
+    let selected = visible.get(popup.selected).copied();
+    let width = area.width.min(78);
+    let chrome = 1 + u16::from(popup.searchable);
+    let count = visible
+        .len()
+        .max(1)
+        .min((area.height - chrome).min(16) as usize);
+    let height = chrome + count as u16;
+    let panel = Rect::new(
+        area.x + (area.width - width) / 2,
+        area.y + (area.height - height) / 2,
+        width,
+        height,
+    );
     let full = frame.area();
     frame
         .buffer_mut()
         .set_style(full, Style::new().add_modifier(Modifier::DIM));
-
-    let visible = popup.visible();
-    let selected_item = visible.get(popup.selected).copied();
-    let mut rows: Vec<PopupRow> = Vec::new();
-    let mut seen = None;
-    for index in &visible {
-        let Some(item) = popup.items.get(*index) else {
-            continue;
-        };
-        if item.group.is_some() && item.group != seen {
-            seen = item.group.clone();
-            if !rows.is_empty() {
-                rows.push(PopupRow::Blank);
-            }
-            rows.push(PopupRow::Group(item.group.clone().unwrap_or_default()));
-        }
-        rows.push(PopupRow::Item(*index));
-    }
-    let natural = popup
-        .items
-        .iter()
-        .map(|item| {
-            let label = UnicodeWidthStr::width(text::sanitize(&item.label).as_str());
-            let hint = UnicodeWidthStr::width(item.hint.as_str());
-            let group = item
-                .group
-                .as_deref()
-                .map(UnicodeWidthStr::width)
-                .unwrap_or(0);
-            (label + if hint > 0 { hint + 2 } else { 0 }).max(group)
-        })
-        .max()
-        .unwrap_or(0)
-        .max(UnicodeWidthStr::width(popup.title));
-    let width = ((natural as u16).saturating_add(POPUP_PAD_X * 2))
-        .clamp(34, 84)
-        .min(area.width.saturating_sub(4));
-    let chrome = POPUP_PAD_Y * 2 + 2 + u16::from(popup.searchable);
-    let content_rows = (rows.len() as u16)
-        .min(area.height.saturating_sub(chrome))
-        .max(1);
-    let height = content_rows + chrome;
-    let box_area = Rect {
-        x: area.x + area.width.saturating_sub(width) / 2,
-        y: area.y + area.height.saturating_sub(height) / 2,
-        width,
-        height,
-    };
-    frame.render_widget(Clear, box_area);
-    frame.buffer_mut().set_style(box_area, theme::popup_bg());
-
-    let inner_x = box_area.x + POPUP_PAD_X;
-    let inner_width = box_area.width.saturating_sub(POPUP_PAD_X * 2);
-    let title_y = box_area.y + POPUP_PAD_Y;
-    frame.render_widget(
-        Paragraph::new(Span::styled(popup.title, theme::muted())),
-        Rect {
-            x: inner_x,
-            y: title_y,
-            width: inner_width,
-            height: 1,
+    frame.render_widget(Clear, panel);
+    frame.buffer_mut().set_style(panel, theme::popup_bg());
+    let row = |offset| Rect::new(panel.x, panel.y + offset, width, 1);
+    let inner = width as usize - 2;
+    let progress = format!(
+        "{}/{}",
+        if selected.is_some() {
+            popup.selected + 1
+        } else {
+            0
         },
+        visible.len()
+    );
+    frame.render_widget(
+        columns(
+            inner,
+            popup.title,
+            theme::brand(),
+            &progress,
+            theme::muted(),
+            inner / 2,
+        ),
+        inset_row(panel, 0),
     );
     if popup.searchable {
         let text = if popup.query.is_empty() {
-            Span::styled("Type to search", theme::muted())
+            "Type to search".to_owned()
         } else {
-            Span::styled(format!("Search: {}", popup.query), theme::text())
+            format!("/{}", popup.query)
         };
         frame.render_widget(
-            Paragraph::new(text),
-            Rect {
-                x: inner_x,
-                y: title_y + 1,
-                width: inner_width,
-                height: 1,
-            },
+            Span::styled(fit(&text, inner), theme::accent()),
+            inset_row(panel, 1),
         );
     }
-
-    // One blank row separates the title/search from the list.
-    let list_y = title_y + 2 + u16::from(popup.searchable);
-    let visible_target = content_rows as usize;
-    let selected_row = rows
-        .iter()
-        .position(|row| matches!(row, PopupRow::Item(index) if Some(*index) == selected_item))
-        .unwrap_or(0);
-    let start = selected_row.saturating_sub(visible_target.saturating_sub(1));
-    for (offset, row) in rows.iter().skip(start).take(visible_target).enumerate() {
-        let y = list_y + offset as u16;
-        match row {
-            PopupRow::Blank => {}
-            PopupRow::Group(group) => {
-                frame.render_widget(
-                    Paragraph::new(Span::styled(
-                        group.clone(),
-                        Style::new()
-                            .fg(theme::PROVIDER)
-                            .add_modifier(Modifier::BOLD),
-                    )),
-                    Rect {
-                        x: inner_x,
-                        y,
-                        width: inner_width,
-                        height: 1,
-                    },
-                );
-            }
-            PopupRow::Item(index) => {
-                let Some(item) = popup.items.get(*index) else {
-                    continue;
-                };
-                let selected = Some(*index) == selected_item;
-                frame.buffer_mut().set_style(
-                    Rect {
-                        x: box_area.x,
-                        y,
-                        width: box_area.width,
-                        height: 1,
-                    },
-                    if selected {
-                        theme::popup_selected()
-                    } else {
-                        theme::popup_bg()
-                    },
-                );
-                let label = text::sanitize(&item.label);
-                let label_style = if selected {
-                    Style::new().fg(Color::White).add_modifier(Modifier::BOLD)
-                } else {
-                    theme::text()
-                };
-                let hint_style = if selected {
-                    Style::new().fg(Color::White).add_modifier(Modifier::DIM)
-                } else {
-                    theme::provider()
-                };
-                let mut spans = vec![Span::styled(label.clone(), label_style)];
-                if !item.hint.is_empty() {
-                    let used = UnicodeWidthStr::width(label.as_str());
-                    let hint = UnicodeWidthStr::width(item.hint.as_str());
-                    let gap = (inner_width as usize).saturating_sub(used + hint);
-                    if gap > 0 {
-                        spans.push(Span::raw(" ".repeat(gap)));
-                    }
-                    spans.push(Span::styled(item.hint.clone(), hint_style));
-                }
-                frame.render_widget(
-                    Paragraph::new(Line::from(spans)),
-                    Rect {
-                        x: inner_x,
-                        y,
-                        width: inner_width,
-                        height: 1,
-                    },
-                );
-            }
-        }
+    if visible.is_empty() {
+        draw_item(frame, row(chrome), "No matches", "", false);
     }
-}
-
-fn draw_border(frame: &mut Frame, area: ratatui::layout::Rect, active: bool) {
-    let gutter = if active { theme::ACCENT } else { theme::BORDER };
-    let width = area.width as usize;
-    let line = Line::from(vec![
-        Span::styled("╹", Style::new().fg(gutter)),
-        Span::styled(
-            "▀".repeat(width.saturating_sub(1)),
-            Style::new().fg(theme::INPUT_BG),
-        ),
-    ]);
-    frame.render_widget(
-        Paragraph::new(line).style(Style::new().bg(Color::Reset)),
-        area,
-    );
-}
-
-fn model_parts(model: &str, provider: &str) -> (String, Option<String>) {
-    let (name, derived) = match model.split_once('/') {
-        Some((prefix, name)) => (name, Some(prefix.to_owned())),
-        None => (model, None),
-    };
-    let label = derived.or_else(|| (!provider.is_empty()).then(|| provider.to_owned()));
-    (display_model(name), label)
-}
-
-fn display_model(model: &str) -> String {
-    model
-        .split(|c| c == '-' || c == '_')
-        .filter(|part| !part.is_empty())
-        .map(|part| {
-            if part.eq_ignore_ascii_case("deepseek") {
-                "DeepSeek".to_owned()
-            } else if part.eq_ignore_ascii_case("gpt") {
-                "GPT".to_owned()
-            } else {
-                let mut chars = part.chars();
-                let Some(first) = chars.next() else {
-                    return String::new();
-                };
-                let mut word = first.to_uppercase().collect::<String>();
-                word.push_str(chars.as_str());
-                word
-            }
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
-fn one_line(value: &str) -> String {
-    text::sanitize(value).replace('\n', " ")
+    let start = popup
+        .selected
+        .saturating_sub(count / 2)
+        .min(visible.len().saturating_sub(count));
+    for (offset, &index) in visible.iter().skip(start).take(count).enumerate() {
+        let item = &popup.items[index];
+        let hint = match item.group.as_deref() {
+            Some(group) if item.hint.is_empty() => group.to_owned(),
+            Some(group) => format!("{group} · {}", item.hint),
+            None => item.hint.clone(),
+        };
+        draw_item(
+            frame,
+            row(chrome + offset as u16),
+            &item.label,
+            &hint,
+            Some(index) == selected,
+        );
+    }
 }

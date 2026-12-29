@@ -10,6 +10,9 @@ import io.furryr.file.addon.ConfigFileStorage
 import io.furryr.file.addon.ConfigType
 import io.furryr.file.addon.DescribedAction
 import io.furryr.file.addon.api.FactoryBinding
+import io.furryr.file.addon.api.FileIconBinding
+import io.furryr.file.addon.api.FileIconTint
+import io.furryr.file.addon.api.FolderIcons
 import io.furryr.addon.daemon.api.DaemonApi
 import io.furryr.file.core.ContentKind
 import io.furryr.file.core.ContentTypes
@@ -37,6 +40,17 @@ class EditorAddon : Addon {
             if (ContentTypes.isHtmlMime(mime)) continue
             val kind = ContentTypes.kindOf(mime, "")
             if (kind != ContentKind.TEXT && kind != ContentKind.CODE) continue
+            app.fileIcon(
+                FileIconBinding(
+                    mime = mime,
+                    icon = if (kind == ContentKind.CODE) FolderIcons.Code else FolderIcons.TextSnippet,
+                    tint = if (kind == ContentKind.CODE) {
+                        FileIconTint.Secondary
+                    } else {
+                        FileIconTint.OnSurfaceVariant
+                    },
+                ),
+            )
             app.factory(
                 FactoryBinding(
                     mime = mime,

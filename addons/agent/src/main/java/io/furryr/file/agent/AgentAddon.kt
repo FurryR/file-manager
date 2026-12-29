@@ -6,9 +6,13 @@ import io.furryr.file.addon.ActionContext
 import io.furryr.file.addon.ActionState
 import io.furryr.file.addon.Addon
 import io.furryr.file.addon.App
+import io.furryr.file.addon.ConfigField
+import io.furryr.file.addon.ConfigOption
+import io.furryr.file.addon.ConfigType
 import io.furryr.file.addon.DescribedAction
 import io.furryr.addon.daemon.api.DaemonTarget
 import io.furryr.addon.daemon.api.DaemonApi
+import io.furryr.file.proto.agent.AgentApprovalMode
 import io.furryr.file.proto.hub.RemoteMcpCall
 import io.furryr.file.proto.hub.RemoteMcpCallEvent
 import io.furryr.addon.agent.R
@@ -21,16 +25,35 @@ import io.furryr.addon.agent.R
  * [AgentBackend] this addon publishes.
  */
 class AgentAddon : Addon {
+    private companion object {
+        const val APPROVAL_MODE = "agent_default_approval_mode"
+    }
+
     override fun register(app: App) {
         AgentServices.daemon = app.require(DaemonApi::class.java)
         app.lifecycle(
             start = {
                 AgentSettings.install(app.context, app.resources)
-                AgentRuntime.backend = Backend
+                AgentRuntime.backend = Backend(app)
             },
             stop = { AgentRuntime.backend = null },
         )
         val addonResources = app.resources
+        app.config(
+            "terminal",
+            ConfigField(
+                key = APPROVAL_MODE,
+                type = ConfigType.CHOICE,
+                label = { app.text("agent_default_approval_mode") },
+                default = "auto",
+                options = listOf(
+                    ConfigOption("ask") { app.text("agent_approval_ask") },
+                    ConfigOption("auto") { app.text("agent_approval_auto") },
+                    ConfigOption("yolo") { app.text("agent_approval_yolo") },
+                ),
+                priority = 550,
+            ),
+        )
         app.backup(AgentBackup)
         app.clearData {
             AgentDatabase.reset()
@@ -97,9 +120,14 @@ class AgentAddon : Addon {
             app.startActivity(context.context, activity)
     }
 
-    private object Backend : AgentBackend {
+    private class Backend(private val app: App) : AgentBackend {
         override fun openSession(spec: AgentSessionSpec): AgentSessionHandle = AgentSession(
             sessionId = spec.sessionId,
+            defaultApprovalMode = when (app.configValue(APPROVAL_MODE)) {
+                "ask" -> AgentApprovalMode.ASK
+                "yolo" -> AgentApprovalMode.YOLO
+                else -> AgentApprovalMode.AUTO
+            },
             terminalId = spec.terminalId,
             target = spec.target,
             targetName = spec.targetName,
@@ -107,7 +135,7 @@ class AgentAddon : Addon {
             model = spec.model,
             effort = spec.effort,
             world = spec.world,
-            emit = spec.emit,
+            notifyTask = spec.notifyTask,
         )
 
         override suspend fun catalogJson(): String = AiService.catalog()

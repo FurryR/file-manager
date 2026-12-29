@@ -43,7 +43,6 @@ file-manager/
 │   ├── browser/         # WebView renderer, ad-block engine, userscript store + settings
 │   ├── editor/          # Sora text editor, TextMate grammars + LSP engine/settings
 │   ├── folder/          # directory renderer (menus, dialogs, selection)
-│   ├── folder-api/      # shared folder listing/dialogs/formatting (FolderHost hooks)
 │   ├── apk-api/         # APK facts + shared details dialog
 │   ├── terminal-api/    # terminal tab contract (Composable body + shell hooks)
 │   ├── renderer-api/    # renderer/page SPI shared by the app and renderer plugins

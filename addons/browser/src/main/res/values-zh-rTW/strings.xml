@@ -92,6 +92,10 @@
     <string name="editor_save">儲存</string>
     <string name="editor_unsaved_message">關閉前要儲存變更嗎？</string>
     <string name="editor_unsaved">尚未儲存</string>
+    <string name="web_dialog_alert_title">來自 %1$s 的訊息</string>
+    <string name="web_dialog_confirm_title">來自 %1$s 的確認</string>
+    <string name="web_dialog_prompt_title">%1$s 要求輸入</string>
+    <string name="web_dialog_block_site">本次禁止 %1$s 再次彈出視窗</string>
     <string name="settings_browse">瀏覽</string>
     <string name="settings_search_engine">搜尋引擎</string>
     <string name="settings_search_suggestions">來自網際網路的搜尋建議</string>

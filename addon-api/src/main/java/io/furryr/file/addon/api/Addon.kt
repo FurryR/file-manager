@@ -12,10 +12,16 @@ import io.furryr.file.addon.api.AppWorld
 import io.furryr.file.addon.api.AddonApis
 import io.furryr.file.addon.api.AddonApiScope
 import io.furryr.file.addon.api.FactoryBinding
+import io.furryr.file.addon.api.FolderFactory
+import io.furryr.file.addon.api.FileIconBinding
+import io.furryr.file.addon.api.FileIconRegistry
+import io.furryr.file.addon.api.FilePreviewBinding
 import io.furryr.file.addon.api.RendererBase
+import io.furryr.file.addon.api.RendererContext
 import io.furryr.file.addon.api.TerminalApi
+import io.furryr.file.core.ContentTypes
 import io.furryr.file.core.VFolder
-import io.furryr.file.core.Vfs
+import io.furryr.file.core.VNode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -70,7 +76,32 @@ class AddonContext(
 
     fun factory(binding: FactoryBinding) = registry.declare { factoryBindings += binding }
 
-    fun folder(factory: (Vfs, VFolder) -> RendererBase<*>) = registry.declare {
+    /** Contribute or override one file/folder icon in the shared registry. */
+    fun fileIcon(binding: FileIconBinding) = registry.declare {
+        val directory = binding.directory ||
+            ContentTypes.normalizeMime(binding.mime) == FileIconRegistry.DIRECTORY_MIME
+        if (directory) {
+            require(
+                binding.mime == null ||
+                    ContentTypes.normalizeMime(binding.mime) == FileIconRegistry.DIRECTORY_MIME,
+            ) { "Directory icon binding must use the directory MIME type" }
+        } else {
+            require(ContentTypes.normalizeMime(binding.mime) != null) {
+                "File icon binding requires a valid MIME type"
+            }
+        }
+        fileIconBindings += binding
+    }
+
+    /** Contribute an async preview provider for one MIME type. */
+    fun filePreview(binding: FilePreviewBinding) = registry.declare {
+        require(ContentTypes.normalizeMime(binding.mime) != null) {
+            "Preview binding requires a valid MIME type"
+        }
+        filePreviewBindings += binding
+    }
+
+    fun folder(factory: FolderFactory) = registry.declare {
         check(localFolderFactory == null) { "Duplicate folder factory" }
         localFolderFactory = factory
     }
@@ -108,6 +139,9 @@ class AddonContext(
     }
 
     fun actions(slot: String, action: Action) = registry.declare { actions += slot to action }
+
+    /** File menu actions get the selection as it was when the menu opened. */
+    fun fileMenu(action: Action) = actions(ActionSlots.FILE_MENU, action)
 
     /** An action row inside a settings category (or a host settings section). */
     fun settingsAction(categoryId: String, action: Action, priority: Int = 0) {
@@ -225,7 +259,9 @@ class AddonRegistry private constructor(
     internal val searchProviders = mutableListOf<io.furryr.file.addon.api.SearchProvider>()
     internal val runtimeWork = mutableListOf<io.furryr.file.addon.api.RuntimeWork>()
     internal val factoryBindings = mutableListOf<FactoryBinding>()
-    internal var localFolderFactory: ((Vfs, VFolder) -> RendererBase<*>)? = null
+    internal val fileIconBindings = mutableListOf<FileIconBinding>()
+    internal val filePreviewBindings = mutableListOf<FilePreviewBinding>()
+    internal var localFolderFactory: FolderFactory? = null
     internal val managedLifecycles = mutableListOf<AddonLifecycle>()
     private val bindings = LinkedHashMap<Class<*>, Any>()
 
@@ -320,7 +356,7 @@ class AddonRegistry private constructor(
         return value?.let(type::cast)
     }
 
-    val folderFactory: ((Vfs, VFolder) -> RendererBase<*>)?
+    val folderFactory: FolderFactory?
         get() = if (parent == null) modules.firstNotNullOfOrNull { it.localFolderFactory }
         else localFolderFactory
 
@@ -329,6 +365,12 @@ class AddonRegistry private constructor(
 
     fun factories(): List<Pair<String, FactoryBinding>> = contributions()
         .flatMap { module -> module.factoryBindings.map { requireNotNull(module.owner) to it } }
+
+    fun fileIcons(): List<Pair<String, FileIconBinding>> = contributions()
+        .flatMap { module -> module.fileIconBindings.map { requireNotNull(module.owner) to it } }
+
+    fun filePreviews(): List<Pair<String, FilePreviewBinding>> = contributions()
+        .flatMap { module -> module.filePreviewBindings.map { requireNotNull(module.owner) to it } }
 
     private fun contributions(): List<AddonRegistry> = if (parent == null) modules else listOf(this)
 
@@ -455,6 +497,12 @@ class AddonRegistry private constructor(
                     if (registeredSlot == slot) add(action)
                 }
             }
+        }
+
+    fun fileMenu(context: ActionContext): List<FileMenuItem> =
+        actions(ActionSlots.FILE_MENU).mapNotNull { action ->
+            val state = action.state(context)
+            if (state.visible) FileMenuItem(action, state.enabled) else null
         }
 
     fun searchProviders(): List<io.furryr.file.addon.api.SearchProvider> =
@@ -656,15 +704,20 @@ data class SettingsActionEntry(val action: Action) : SettingsEntry
 data class ActionContext(
     val context: Context,
     val scope: CoroutineScope,
-    val node: io.furryr.file.core.VNode? = null,
-    val folder: io.furryr.file.core.VFolder? = null,
+    val selection: List<VNode> = emptyList(),
+    val folder: VFolder? = null,
+    val renderer: RendererContext? = null,
+    val refresh: () -> Unit = {},
 )
+
+data class FileMenuItem(val action: Action, val enabled: Boolean)
 
 data class ActionState(val visible: Boolean = true, val enabled: Boolean = true, val checked: Boolean? = null)
 
 interface Action {
     val id: String
     val label: String
+    val menuIcon: androidx.compose.ui.graphics.vector.ImageVector? get() = null
     fun state(context: ActionContext): ActionState = ActionState()
     suspend fun invoke(context: ActionContext): Result<Unit>
 }

@@ -119,34 +119,47 @@ internal object RemoteLocations {
         )
     }.getOrNull()
 
-    /**
-     * One typed address for this scheme: `scheme://user:pass@host:port/path`.
-     * Providers parse their own URL so the shell keeps the single-address form.
-     */
+    /** Secrets are selected by identity; never copy URL credentials into a stored endpoint. */
     private fun parseRemote(kind: String, address: String): Map<String, String?>? {
         val value = address.trim()
         if (!value.startsWith("$kind://", ignoreCase = true)) return null
         val parsed = runCatching { Path.parse(value) }.getOrNull() ?: return null
-        val host = parsed.host.orEmpty()
-        val userInfo = parsed.userInfo.orEmpty()
-        val separator = userInfo.indexOf(':')
-        val username = if (separator >= 0) userInfo.substring(0, separator) else userInfo
-        val password = if (separator >= 0) userInfo.substring(separator + 1) else ""
-        val path = "/" + parsed.segmentList.joinToString("/")
+        val host = parsed.host.orEmpty().removeSurrounding("[", "]")
+        val username = parsed.userInfo.orEmpty().substringBefore(':')
+        val authority = value.substringAfter("://").substringBefore('/').substringAfterLast('@')
+        val port = authority.substringAfterLast(']').substringAfter(':', "")
+        val path = "/" + value.substringAfter("://").substringAfter('/', "").replace("!!", "!")
         return buildMap {
             put("name", host)
             put("host", host)
-            parsed.port?.let { put("port", it.toString()) }
+            if (kind != "alist") put("port", port.ifEmpty { if (kind == "ftp") "21" else "22" })
             put("username", username)
-            if (password.isNotEmpty()) put("password", password)
             when (kind) {
                 "ssh" -> put("basePath", path)
                 "alist" -> {
-                    put("endpoint", value)
+                    put("endpoint", "https://$authority")
                     put("basePath", path)
                 }
             }
         }
+    }
+
+    private fun host(values: Map<String, String?>): String {
+        val host = values["host"].orEmpty().trim().removeSurrounding("[", "]")
+        require(host.isNotBlank() && host.none { it.isWhitespace() || it.isISOControl() || it in "/@![]?#" } &&
+            (':' !in host || runCatching { java.net.URI("ssh://[$host]/").host }.getOrNull() != null)) {
+            RemoteStrings.text("remote_error_host")
+        }
+        require(values["username"].orEmpty().none { it.isISOControl() || it in "/!:" }) {
+            RemoteStrings.text("remote_error_username")
+        }
+        return host
+    }
+
+    private fun port(values: Map<String, String?>, default: Int): Int {
+        val port = values["port"]?.toIntOrNull() ?: if (values["port"].isNullOrBlank()) default else 0
+        require(port in 1..65535) { RemoteStrings.text("remote_error_port") }
+        return port
     }
 
     fun ftpWizard() = SimpleWizard(
@@ -157,12 +170,11 @@ internal object RemoteLocations {
         protocol = RemoteProtocol.FTP,
         from = { parseRemote("ftp", it) },
     ) { values ->
-        val host = values["host"].orEmpty().trim()
-        require(host.isNotBlank()) { RemoteStrings.text("remote_error_host") }
+        val host = host(values)
         FtpServer(
             host = host,
             name = values["name"].orEmpty().ifBlank { host },
-            port = values["port"]?.toIntOrNull() ?: 21,
+            port = port(values, 21),
             username = values["username"].orEmpty(),
             password = "",
             sortOrder = 0,
@@ -178,14 +190,13 @@ internal object RemoteLocations {
         protocol = RemoteProtocol.SFTP,
         from = { parseRemote("sftp", it) },
     ) { values ->
-        val host = values["host"].orEmpty().trim()
-        require(host.isNotBlank()) { RemoteStrings.text("remote_error_host") }
+        val host = host(values)
         val username = values["username"].orEmpty()
         require(username.isNotBlank()) { RemoteStrings.text("remote_error_username") }
         SftpServer(
             host = host,
             name = values["name"].orEmpty().ifBlank { host },
-            port = values["port"]?.toIntOrNull() ?: 22,
+            port = port(values, 22),
             username = username,
             password = "",
             sortOrder = 0,
@@ -201,20 +212,11 @@ internal object RemoteLocations {
         protocol = RemoteProtocol.SSH,
         from = { parseRemote("ssh", it) },
     ) { values ->
-        val host = values["host"].orEmpty().trim()
+        val host = host(values)
         val username = values["username"].orEmpty()
-        val port = values["port"]?.toIntOrNull() ?: 22
+        val port = port(values, 22)
         val basePath = values["basePath"].orEmpty().ifBlank { "/" }
-        // The api's own invariant messages are developer text; the form owns
-        // the wording the user sees, like the FTP and SFTP wizards above.
-        require(
-            host.isNotBlank() &&
-                host.none { it.isWhitespace() || it == '/' || it == '\u0000' } &&
-                username.isNotBlank() &&
-                port in 1..65535,
-        ) {
-            RemoteStrings.text("remote_error_ssh_target")
-        }
+        require(username.isNotBlank()) { RemoteStrings.text("remote_error_ssh_target") }
         require(basePath.startsWith('/') && '\u0000' !in basePath) {
             RemoteStrings.text("remote_error_base_path")
         }
@@ -287,14 +289,17 @@ internal class SimpleWizard(
     override fun toAddress(values: Map<String, String?>): String? {
         val host = values[if (protocol.endpoint) "endpoint" else "host"].orEmpty().trim()
         if (host.isBlank()) return null
-        if (protocol.endpoint) return host
         val username = values["username"].orEmpty()
         val port = values["port"]?.toIntOrNull()
-        val path = values["basePath"].orEmpty().trim('/')
+        val path = values["basePath"].orEmpty().trim('/').replace("!", "!!")
+        if (protocol.endpoint && (!host.startsWith("https://") || '/' in host.removePrefix("https://").trimEnd('/'))) {
+            return host
+        }
         val authority = buildString {
             if (username.isNotEmpty()) append(username).append('@')
-            append(host)
-            if (port != null && port != protocol.defaultPort) append(':').append(port)
+            if (protocol.endpoint) append(host.removePrefix("https://").trimEnd('/'))
+            else append(uriHost(host))
+            if (!protocol.endpoint && port != null && port != protocol.defaultPort) append(':').append(port)
             if (path.isNotEmpty()) append('/').append(path)
         }
         return "${kind}://$authority"
@@ -356,9 +361,7 @@ internal class RemoteEditor(
     private val locationId: String,
     private val decode: (ByteArray) -> Any?,
     private val encode: (Any) -> ByteArray,
-    private val rebuild: (Any, Map<String, String?>) -> Any?,
 ) : io.furryr.file.addon.api.location.LocationForm {
-    private var initialValues: Map<String, String?> = emptyMap()
 
     override val title: String get() = wizard.title
     override val description: String get() = wizard.description
@@ -372,7 +375,7 @@ internal class RemoteEditor(
     fun load(): Map<String, String?>? = runCatching {
         val stored = store.record(providerId, locationId) ?: return null
         val current = decode(stored.payload) ?: return null
-        wizard.valuesOf(current)?.also { initialValues = it }
+        wizard.valuesOf(current)
     }.getOrNull()
 
     /** This editor as the shell-facing edit, or null when the row is gone. */
@@ -382,46 +385,18 @@ internal class RemoteEditor(
     suspend fun save(values: Map<String, String?>): Result<Unit> = runCatching {
         val stored = store.record(providerId, locationId) ?: error("No location")
         val current = decode(stored.payload) ?: error("Cannot decode location")
-        val updated = rebuild(current, values) ?: error("Invalid values")
-        store.save(stored.copy(payload = encode(updated))).getOrThrow()
+        val merged = wizard.valuesOf(current).orEmpty() + values
+        val updated = when (val built = wizard.commit(merged).getOrThrow()) {
+            is FtpServer -> built.copy(sortOrder = stored.sortOrder)
+            is SftpServer -> built.copy(sortOrder = stored.sortOrder)
+            is SshLocation -> built.copy(id = stored.id, sortOrder = stored.sortOrder)
+            is AlistLocation -> built.copy(id = stored.id, sortOrder = stored.sortOrder)
+            else -> error("Invalid location")
+        }
+        val title = wizard.valuesOf(updated)?.get("name") ?: error("No location name")
+        store.save(stored.copy(title = title, payload = encode(updated))).getOrThrow()
         RemoteProviders.forget(locationId)
     }
 }
 
-/** Apply the edited fields to a decoded connection of one protocol. */
-internal fun rebuildRemote(current: Any, values: Map<String, String?>): Any? {
-    val name = values["name"].orEmpty()
-    return when (current) {
-        is FtpServer -> current.copy(
-            name = name,
-            host = values["host"].orEmpty().trim(),
-            port = values["port"]?.toIntOrNull() ?: current.port,
-            username = values["username"].orEmpty(),
-            identityId = values["identityId"].orEmpty(),
-        )
-        is SftpServer -> current.copy(
-            name = name,
-            host = values["host"].orEmpty().trim(),
-            port = values["port"]?.toIntOrNull() ?: current.port,
-            username = values["username"].orEmpty(),
-            identityId = values["identityId"].orEmpty(),
-        )
-        is SshLocation -> current.copy(
-            name = name,
-            host = values["host"].orEmpty().trim(),
-            port = values["port"]?.toIntOrNull() ?: current.port,
-            username = values["username"].orEmpty(),
-            identityId = values["identityId"].orEmpty(),
-            basePath = values["basePath"].orEmpty().ifBlank { current.basePath },
-        ).also { it.validate() }
-        is AlistLocation -> current.copy(
-            name = name,
-            endpoint = values["endpoint"].orEmpty().trim(),
-            username = values["username"].orEmpty(),
-            token = values["token"].orEmpty(),
-            identityId = values["identityId"].orEmpty(),
-            basePath = values["basePath"].orEmpty().ifBlank { current.basePath },
-        ).also { it.validate() }
-        else -> null
-    }
-}
+internal fun uriHost(host: String) = if (':' in host) "[${host.removeSurrounding("[", "]")}]" else host

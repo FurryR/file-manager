@@ -57,6 +57,7 @@ internal object WebTransfers {
         var reading: Int = 0,
         var paused: Boolean = false,
         var cancelled: Boolean = false,
+        var cancelRead: (() -> Unit)? = null,
         var updatedAt: Long = System.nanoTime(),
     )
 
@@ -115,7 +116,7 @@ internal object WebTransfers {
     /** Files allowed to download at once; further handles wait for a slot. */
     fun setFiles(value: Int) {
         synchronized(lock) {
-            files = value.coerceIn(1, 16)
+            files = value.coerceIn(1, 8)
             (lock as Object).notifyAll()
         }
     }
@@ -140,20 +141,42 @@ internal object WebTransfers {
         }
     }
 
-    fun cancel(id: Long) {
+    fun onCancel(id: Long, action: () -> Unit) {
         synchronized(lock) {
+            val entry = entries[id]
+            if (entry != null && !entry.cancelled) {
+                entry.cancelRead = action
+                return
+            }
+        }
+        action()
+    }
+
+    fun cancel(id: Long) {
+        val cancelRead = synchronized(lock) {
             val entry = entries[id] ?: return
+            if (entry.cancelled) return
             entry.cancelled = true
             entry.paused = false
+            activeFiles -= id
             (lock as Object).notifyAll()
             publish(force = true)
+            entry.cancelRead
+        }
+        // Closing a network stream can block. Never do it on the download screen's thread.
+        if (cancelRead != null) Thread({ cancelRead() }, "http-cancel").start()
+    }
+
+    fun checkActive(id: Long) {
+        synchronized(lock) {
+            if (entries[id]?.cancelled != false) throw IOException("download cancelled")
         }
     }
 
     fun readStarted(id: Long) {
         var ensure = false
         synchronized(lock) {
-            val entry = entries[id] ?: return
+            val entry = entries[id] ?: throw IOException("download closed")
             while (true) {
                 if (entries[id] !== entry || entry.cancelled) {
                     throw IOException("download cancelled")
@@ -199,7 +222,8 @@ internal object WebTransfers {
     fun advance(id: Long, bytes: Int) {
         if (bytes <= 0) return
         synchronized(lock) {
-            val entry = entries[id] ?: return
+            val entry = entries[id] ?: throw IOException("download closed")
+            if (entry.cancelled) throw IOException("download cancelled")
             entry.fetchedBytes += bytes
             entry.updatedAt = System.nanoTime()
             publish(force = false)
@@ -251,7 +275,7 @@ internal object WebTransfers {
                 url = it.url,
                 name = it.name,
                 onDemand = it.onDemand,
-                fetchedBytes = it.fetchedBytes.coerceAtMost(it.totalBytes.coerceAtLeast(0L)),
+                fetchedBytes = if (it.totalBytes > 0) minOf(it.fetchedBytes, it.totalBytes) else it.fetchedBytes,
                 totalBytes = it.totalBytes,
                 reading = it.reading,
                 updatedAt = it.updatedAt,

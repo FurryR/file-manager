@@ -129,14 +129,11 @@ class Vfs(
      * Callers ask the route table, not a provider, so a link or share never
      * rebuilds an address.
      */
-    fun liveFile(address: String, referer: String? = null): Result<VFile> = parsed(address) { path ->
-        val scheme = path.scheme
-            ?: return@parsed Result.failure(IllegalArgumentException("Not a live address: $address"))
-        val resolved = resolve(path).getOrElse { return@parsed Result.failure(it) }
-        runCatching {
-            resolved.provider.liveFile(address, referer)
-                ?: error("Scheme '$scheme' has no live resources")
-        }
+    fun liveFile(address: String, referer: String? = null): Result<VFile> = runCatching {
+        val path = Path.fromProviderAddress(address)
+        val scheme = requireNotNull(path.scheme) { "Not a live address: $address" }
+        resolve(path).getOrThrow().provider.liveFile(address, referer)
+            ?: error("Scheme '$scheme' has no live resources")
     }
 
     // ── Simple operations ──────────────────────────────────────────

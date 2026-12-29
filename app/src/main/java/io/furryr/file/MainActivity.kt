@@ -3,6 +3,7 @@ package io.furryr.file
 import android.content.Context
 import android.os.Bundle
 import android.util.Log
+import android.view.MotionEvent
 import android.webkit.WebView
 import androidx.activity.ComponentActivity
 import androidx.lifecycle.lifecycleScope
@@ -15,6 +16,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import io.furryr.file.ui.shell.ContentSwipeTracker
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
@@ -56,6 +58,11 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         if (AppLocale.current(this) != appliedLanguage) recreate()
+    }
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        ContentSwipeTracker.onTouch(ev)
+        return super.dispatchTouchEvent(ev)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {

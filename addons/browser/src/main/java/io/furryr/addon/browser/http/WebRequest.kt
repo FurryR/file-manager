@@ -1,10 +1,12 @@
 package io.furryr.addon.browser.http
 
 import android.webkit.CookieManager
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
 import java.net.URLDecoder
+import java.security.MessageDigest
 import java.util.Locale
 
 /**
@@ -32,24 +34,55 @@ internal object WebRequest {
         return headers
     }
 
+    /** Do not retain cookies or signed URLs in cache keys. */
+    fun cacheKey(url: String, headers: Map<String, String>): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        digest.update(url.toByteArray())
+        for ((name, value) in headers.toSortedMap()) {
+            digest.update("\u0000$name\u0000$value".toByteArray())
+        }
+        return java.util.Base64.getEncoder().encodeToString(digest.digest())
+    }
+
     fun connection(
         url: String,
         method: String,
         headers: Map<String, String>,
         range: String? = null,
+        onConnecting: (HttpURLConnection) -> Unit = {},
     ): HttpURLConnection {
-        val connection = URL(url).openConnection() as HttpURLConnection
-        connection.requestMethod = method
-        connection.instanceFollowRedirects = true
-        connection.connectTimeout = CONNECT_TIMEOUT_MS
-        connection.readTimeout = READ_TIMEOUT_MS
-        connection.setRequestProperty("User-Agent", USER_AGENT)
-        // No transparent gzip: ranged reads and byte offsets must match the
-        // resource length the server reported.
-        connection.setRequestProperty("Accept-Encoding", "identity")
-        for ((name, value) in headers) connection.setRequestProperty(name, value)
-        if (range != null) connection.setRequestProperty("Range", range)
-        return connection
+        var current = URL(url)
+        var requestHeaders = headers
+        repeat(11) {
+            val connection = current.openConnection() as HttpURLConnection
+            var handedOff = false
+            try {
+                connection.requestMethod = method
+                connection.instanceFollowRedirects = false
+                connection.connectTimeout = CONNECT_TIMEOUT_MS
+                connection.readTimeout = READ_TIMEOUT_MS
+                connection.setRequestProperty("User-Agent", USER_AGENT)
+                connection.setRequestProperty("Accept-Encoding", "identity")
+                for ((name, value) in requestHeaders) connection.setRequestProperty(name, value)
+                if (range != null) connection.setRequestProperty("Range", range)
+                onConnecting(connection)
+                if (connection.responseCode !in listOf(301, 302, 303, 307, 308)) {
+                    handedOff = true
+                    return connection
+                }
+                val next = URL(current, connection.getHeaderField("Location") ?: throw IOException("Missing redirect URL"))
+                if (next.protocol !in setOf("http", "https") || next.userInfo != null ||
+                    (current.protocol == "https" && next.protocol != "https")) throw IOException("Invalid download redirect")
+                if (current.protocol != next.protocol || !current.host.equals(next.host, true) || current.port != next.port) {
+                    // Only the new origin's cookies may ride the redirected request.
+                    requestHeaders = requestHeaders.filterKeys { it == "If-Range" } + WebRequest.headers(next.toString(), null)
+                }
+                current = next
+            } finally {
+                if (!handedOff) connection.disconnect()
+            }
+        }
+        throw IOException("Too many download redirects")
     }
 
     fun normalizeMime(raw: String?): String? =
@@ -62,7 +95,7 @@ internal object WebRequest {
             .find(disposition)
         if (extended != null) {
             val decoded = runCatching {
-                URLDecoder.decode(extended.groupValues[2].trim().trim('"'), "UTF-8")
+                URLDecoder.decode(extended.groupValues[2].trim().trim('"').replace("+", "%2B"), "UTF-8")
             }.getOrNull()
             if (!decoded.isNullOrBlank()) return safeName(decoded)
         }
@@ -87,5 +120,6 @@ internal object WebRequest {
 
     /** A response header must never turn into a path traversal. */
     fun safeName(name: String): String =
-        name.substringAfterLast('/').substringAfterLast('\\').ifBlank { "download" }
+        name.substringAfterLast('/').substringAfterLast('\\').filterNot(Char::isISOControl)
+            .takeUnless { it.isBlank() || it == "." || it == ".." } ?: "download"
 }

@@ -41,17 +41,34 @@ import io.furryr.file.addon.api.AddonThemed
  * or activity is involved.
  */
 internal object ContainerCreateDialog {
+    private const val PREFS = "settings"
+    private const val IMAGE_CONSENT_KEY = "container_image_consent"
+
     fun show(app: App, context: Context) {
         val host = activityContext(context)
         val dialog = ComponentDialog(host)
         dialog.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
         // The Material dialog is drawn by the Composable itself.
         dialog.window?.setDimAmount(0f)
+        val prefs = app.context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val view = ComposeView(dialog.context)
         view.setContent {
-            val prefs = app.context.getSharedPreferences("settings", Context.MODE_PRIVATE)
             AddonThemed(prefs.getBoolean("dark_theme", true)) {
-                Content(app) { dialog.dismiss() }
+                var consented by remember {
+                    mutableStateOf(prefs.getBoolean(IMAGE_CONSENT_KEY, false))
+                }
+                if (consented) {
+                    Content(app) { dialog.dismiss() }
+                } else {
+                    ConsentContent(
+                        app = app,
+                        onConfirm = {
+                            prefs.edit().putBoolean(IMAGE_CONSENT_KEY, true).apply()
+                            consented = true
+                        },
+                        onCancel = { dialog.dismiss() },
+                    )
+                }
             }
         }
         dialog.setContentView(view)
@@ -65,6 +82,29 @@ internal object ContainerCreateDialog {
             current = current.baseContext
         }
         return context
+    }
+
+    @Composable
+    private fun ConsentContent(app: App, onConfirm: () -> Unit, onCancel: () -> Unit) {
+        AlertDialog(
+            onDismissRequest = onCancel,
+            title = { Text(app.text("wizard_consent_title")) },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text(app.text("wizard_consent_message"))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = onCancel) {
+                    Text(app.text("cancel"))
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = onConfirm) {
+                    Text(app.text("wizard_consent_confirm"))
+                }
+            },
+        )
     }
 
     @Composable

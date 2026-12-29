@@ -29,6 +29,9 @@ object RemoteProviders {
         SshControls.close(id)
         SshWorkers.close(id)
         SshConnections.disconnect(id)
+        SshConnections.disconnect("sftp:$id")
+        SshExecBackend.invalidate(id)
+        AlistBackend.forget(id)
         AlistDirectoryPasswords.forget(id)
     }
 }

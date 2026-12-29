@@ -202,7 +202,7 @@ internal object RemoteSecrets {
         store?.allRecords().orEmpty().mapNotNull { record ->
             val value = runCatching { JSONObject(String(record.payload)) }.getOrNull()
                 ?: return@mapNotNull null
-            if (record.provider != "ssh") return@mapNotNull null
+            if (record.provider != "ssh" && record.provider != "sftp") return@mapNotNull null
             val matches = value.optString("host").equals(host, ignoreCase = true) &&
                 value.optInt("port", 22) == port
             if (matches) Reference(record.provider, record.id) else null
@@ -216,10 +216,13 @@ internal object RemoteSecrets {
 
     private fun load() {
         if (loaded) return
-        loaded = true
-        val envelope = RemoteDatabase.envelope(context) ?: return
+        val envelope = RemoteDatabase.envelope(context)
+        if (envelope == null) {
+            loaded = true
+            return
+        }
         val root = JSONObject(decrypt(envelope))
-        savedIdentities = root.optJSONArray("identities")?.let { rows ->
+        val identities = root.optJSONArray("identities")?.let { rows ->
             (0 until rows.length()).map { index ->
                 rows.getJSONObject(index).let { row ->
                     Identity(
@@ -239,6 +242,9 @@ internal object RemoteSecrets {
                 }
             }
         }.orEmpty()
+        // A failed read must never let the next write overwrite the store with empty lists.
+        savedIdentities = identities
+        loaded = true
     }
 
     private fun decrypt(envelope: ByteArray): String {

@@ -5,6 +5,10 @@
     <string name="agent_api_key">API Key（選用）</string>
     <string name="agent_config_required">請先在設定中設定 AI 介面。</string>
     <string name="agent_providers">AI 介面</string>
+    <string name="agent_default_approval_mode">Agent 預設核准模式</string>
+    <string name="agent_approval_ask">詢問 · 執行指令和修改檔案前要求核准</string>
+    <string name="agent_approval_auto">自動 · 允許常用的唯讀指令</string>
+    <string name="agent_approval_yolo">YOLO · 自動核准所有工具，包括刪除檔案</string>
     <string name="agent_providers_count">已設定 %1$d 個介面</string>
     <string name="agent_provider_add">新增介面</string>
     <string name="agent_provider_edit">編輯</string>
@@ -31,6 +35,8 @@
     <string name="agent_provider_type_deepseek">DeepSeek</string>
     <string name="agent_provider_type_compatible">OpenAI 相容</string>
     <string name="agent_provider_type_responses">OpenAI Responses</string>
+    <string name="agent_pricing_group">權杖計費群組（選填）</string>
+    <string name="agent_model_request_price">每次請求 $%1$s</string>
     <string name="agent_provider_hint_opencode_go">OpenCode Go 訂閱</string>
     <string name="agent_provider_hint_opencode_zen">OpenCode Zen 按量計費</string>
     <string name="agent_provider_hint_new_api">自架 New API 閘道</string>

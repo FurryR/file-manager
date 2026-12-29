@@ -2,7 +2,6 @@ package io.furryr.addon.remote
 
 import io.furryr.addon.remote.api.*
 
-import android.util.Base64
 import com.jcraft.jsch.Channel
 import com.jcraft.jsch.HostKey
 import com.jcraft.jsch.HostKeyRepository
@@ -11,6 +10,7 @@ import com.jcraft.jsch.JSchException
 import com.jcraft.jsch.Session
 import com.jcraft.jsch.UserInfo
 import java.security.MessageDigest
+import java.util.Base64
 
 /**
  * One SSH session of a remote location's pooled connection set.
@@ -21,10 +21,12 @@ import java.security.MessageDigest
  */
 internal class SshConnection(private val location: SshLocation) {
     private var session: Session? = null
+    private var retired = false
 
     private val pinnedHostKey: String = location.hostKey
 
     fun acquire(): Session = synchronized(this) {
+        if (retired) throw SshException(SshError.UNAVAILABLE)
         session?.takeIf { it.isConnected }?.let { return it }
         closeLocked()
         return connect(location).also { session = it }
@@ -59,7 +61,10 @@ internal class SshConnection(private val location: SshLocation) {
     }
 
     fun close() {
-        synchronized(this) { closeLocked() }
+        synchronized(this) {
+            retired = true
+            closeLocked()
+        }
     }
 
     private fun closeLocked() {
@@ -99,7 +104,7 @@ internal class SshConnection(private val location: SshLocation) {
             session.disconnect()
             val observed = repository.observed
             if (observed != null) {
-                val encoded = Base64.encodeToString(observed, Base64.NO_WRAP)
+                val encoded = Base64.getEncoder().encodeToString(observed)
                 if (pinnedHostKey.isEmpty()) {
                     throw SshHostKeyApprovalRequired(
                         location.host,
@@ -108,7 +113,7 @@ internal class SshConnection(private val location: SshLocation) {
                         encoded,
                     )
                 }
-                if (!MessageDigest.isEqual(observed, Base64.decode(pinnedHostKey, Base64.NO_WRAP))) {
+                if (!MessageDigest.isEqual(observed, Base64.getDecoder().decode(pinnedHostKey))) {
                     throw SshHostKeyChangedException(fingerprint(observed))
                 }
             }
@@ -122,7 +127,7 @@ internal class SshConnection(private val location: SshLocation) {
             observed = key.clone()
             return if (saved.isEmpty()) {
                 HostKeyRepository.NOT_INCLUDED
-            } else if (MessageDigest.isEqual(Base64.decode(saved, Base64.NO_WRAP), key)) {
+            } else if (MessageDigest.isEqual(Base64.getDecoder().decode(saved), key)) {
                 HostKeyRepository.OK
             } else {
                 HostKeyRepository.CHANGED
@@ -137,8 +142,8 @@ internal class SshConnection(private val location: SshLocation) {
     }
 
     private companion object {
-        fun fingerprint(key: ByteArray) = "SHA256:" + Base64.encodeToString(
-            MessageDigest.getInstance("SHA-256").digest(key), Base64.NO_WRAP or Base64.NO_PADDING,
+        fun fingerprint(key: ByteArray) = "SHA256:" + Base64.getEncoder().withoutPadding().encodeToString(
+            MessageDigest.getInstance("SHA-256").digest(key),
         )
     }
 }
@@ -191,7 +196,7 @@ internal object SshConnections {
     private val entries = HashMap<String, Entry>()
 
     /** Lease for a file operation; the session stays pooled after [SshLease.close]. */
-    fun open(location: SshLocation): SshLease {
+    @Synchronized fun open(location: SshLocation): SshLease {
         val entry = entry(location)
         val slot = synchronized(entry) {
             val chosen = entry.slots.firstOrNull { !it.transient && it.busy == 0 }
@@ -207,7 +212,7 @@ internal object SshConnections {
      * exit. An already-warm idle session is reused so a terminal opens without
      * a fresh handshake, and it is dropped instead of recycled afterwards.
      */
-    fun terminal(location: SshLocation): SshLease {
+    @Synchronized fun terminal(location: SshLocation): SshLease {
         val entry = entry(location)
         val slot = synchronized(entry) {
             (entry.slots.firstOrNull { it.busy == 0 }
@@ -246,7 +251,7 @@ internal object SshConnections {
     }
 
     private fun closeEntry(entry: Entry) {
-        entry.slots.forEach { it.connection.close() }
-        entry.slots.clear()
+        val slots = synchronized(entry) { entry.slots.toList().also { entry.slots.clear() } }
+        slots.forEach { it.connection.close() }
     }
 }

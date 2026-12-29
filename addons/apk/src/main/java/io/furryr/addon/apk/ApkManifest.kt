@@ -3,7 +3,9 @@ package io.furryr.addon.apk
 import android.graphics.BitmapFactory
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import io.furryr.file.apkformat.BinaryXmlElement
 import io.furryr.file.apkformat.ResourceTable
+import io.furryr.file.apkformat.parseBinaryXml
 import io.furryr.file.apkformat.parseManifest
 import io.furryr.file.apkformat.parseResourceTable
 import io.furryr.file.core.VFile
@@ -37,7 +39,13 @@ internal object ApkManifest {
                 ?: error("The APK has no resources.arsc"))
         }.getOrNull()
         val label = raw.label ?: raw.labelRes?.let { table?.resolveString(it) }
-        val icon = raw.iconRes?.let { table?.resolveIcon(it, folder) }
+        val iconIds = listOfNotNull(
+            raw.application?.androidAttribute("icon")?.value?.referenceId,
+            raw.application?.androidAttribute("roundIcon")?.value?.referenceId,
+        ).distinct()
+        val icon = table?.let { resources ->
+            iconIds.firstNotNullOfOrNull { resources.resolveIcon(it, folder) }
+        }
         return ApkManifestInfo(
             packageName = raw.packageName,
             versionName = raw.versionName,
@@ -49,13 +57,38 @@ internal object ApkManifest {
         )
     }
 
-    private suspend fun ResourceTable.resolveIcon(id: Int, folder: VFolder): ImageBitmap? {
+    private suspend fun ResourceTable.resolveIcon(
+        id: Int,
+        folder: VFolder,
+        depth: Int = 0,
+    ): ImageBitmap? {
+        if (depth > 8) return null
         for (path in iconCandidatePaths(id)) {
             val bytes = readEntry(folder, path) ?: continue
-            val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: continue
-            return bitmap.asImageBitmap()
+            val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            if (bitmap != null) return bitmap.asImageBitmap()
+            for (reference in iconReferences(bytes)) {
+                resolveIcon(reference, folder, depth + 1)?.let { return it }
+            }
         }
         return null
+    }
+
+    /** Adaptive icon / inset / layer-list wrappers point at another drawable resource. */
+    private fun iconReferences(bytes: ByteArray): List<Int> {
+        val root = runCatching { parseBinaryXml(bytes).root }.getOrNull() ?: return emptyList()
+        fun drawableRef(element: BinaryXmlElement, name: String): Int? =
+            (element.androidAttribute(name) ?: element.attribute(name))?.value?.referenceId
+        return when (root.name) {
+            "adaptive-icon" -> listOfNotNull(
+                drawableRef(root, "foreground"),
+                drawableRef(root, "monochrome"),
+            )
+            "inset" -> listOfNotNull(drawableRef(root, "drawable"))
+            "bitmap" -> listOfNotNull(drawableRef(root, "src"))
+            "layer-list" -> root.elements.mapNotNull { drawableRef(it, "drawable") }.reversed()
+            else -> emptyList()
+        }
     }
 
     private suspend fun readEntry(folder: VFolder, path: String): ByteArray? {

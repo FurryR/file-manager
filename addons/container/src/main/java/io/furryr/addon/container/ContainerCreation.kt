@@ -79,6 +79,12 @@ internal object ContainerCreation {
     private fun publish(app: App) {
         val state = mutable.value ?: return
         val manager = app.context.getSystemService(NotificationManager::class.java) ?: return
+        if (state.done) {
+            // The add finished (success or error): dismiss the download progress
+            // notification instead of leaving a completed one behind.
+            manager.cancel(NOTIFICATION_ID)
+            return
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             manager.createNotificationChannel(
                 NotificationChannel(
@@ -106,13 +112,9 @@ internal object ContainerCreation {
             .setContentText(state.name)
             .setSmallIcon(android.R.drawable.stat_sys_download)
             .setOnlyAlertOnce(true)
-            .setOngoing(!state.done)
+            .setOngoing(true)
+            .setProgress(100, ((state.progress ?: 0f) * 100).toInt(), state.progress == null)
         if (pending != null) builder.setContentIntent(pending)
-        when {
-            state.error != null -> builder.setContentText(state.error)
-            state.done -> builder.setContentText(app.text("wizard_create_done"))
-            else -> builder.setProgress(100, ((state.progress ?: 0f) * 100).toInt(), state.progress == null)
-        }
         manager.notify(NOTIFICATION_ID, builder.build())
     }
 }

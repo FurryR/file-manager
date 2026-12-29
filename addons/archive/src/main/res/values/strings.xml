@@ -1,5 +1,28 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="addon_name">Archive view</string>
-    <string name="addon_description">Browse and read files inside ZIP archives, including nested archives.</string>
+    <string name="addon_name">Archives</string>
+    <string name="addon_description">Browse and extract ZIP, 7z, TAR, gzip, bzip2 and xz archives; create and edit ZIP, 7z and TAR with 7-Zip.</string>
+    <string name="archive_compress">Compress</string>
+    <string name="archive_compressing">Compressing…</string>
+    <string name="archive_compressed">Compressed %1$s</string>
+    <string name="archive_default">Archive</string>
+    <string name="archive_name">Archive name</string>
+    <string name="archive_format">Format</string>
+    <string name="archive_level">Compression level</string>
+    <string name="archive_store">Store only</string>
+    <string name="archive_method">Algorithm</string>
+    <string name="archive_optional_password">Password (optional)</string>
+    <string name="archive_password">Password</string>
+    <string name="archive_zip_password">For ZIP, use up to 99 printable ASCII characters. For Unicode passwords, choose 7z.</string>
+    <string name="archive_locked">Enter the password for %1$s</string>
+    <string name="archive_wrong_password">Wrong password or damaged data in %1$s</string>
+    <string name="archive_unlock">Unlock</string>
+    <string name="archive_bad_name">Invalid archive or entry name.</string>
+    <string name="archive_exists">An item with this name already exists.</string>
+    <string name="archive_changed">The archive changed. Refresh and try again.</string>
+    <string name="archive_read_only">This folder cannot create and rename archives.</string>
+    <string name="archive_invalid">The archive is damaged or unsupported.</string>
+    <string name="archive_write_failed">Could not write or verify the archive.</string>
+    <string name="archive_recovery">Could not restore the original. It is saved as %1$s.</string>
+    <string name="archive_symlink">Cannot include the symbolic link %1$s.</string>
 </resources>

@@ -13,6 +13,9 @@ import io.furryr.file.addon.App
 import io.furryr.file.addon.Addon
 import io.furryr.file.addon.ConfigField
 import io.furryr.file.addon.ConfigType
+import io.furryr.file.addon.api.FileIconBinding
+import io.furryr.file.addon.api.FileIconTint
+import io.furryr.file.addon.api.FolderIcons
 import io.furryr.addon.container.api.ContainerApi
 import io.furryr.addon.container.api.ContainerSummary
 import io.furryr.addon.daemon.api.NamedDaemonLauncher
@@ -31,6 +34,14 @@ class ContainerAddon : Addon {
     override fun register(app: App) {
         ContainerServices.daemon = app.require(DaemonApi::class.java)
         ContainerServices.integrations = ContainerIntegrations(app)
+        app.fileIcon(
+            FileIconBinding(
+                directory = true,
+                scheme = ContainerUris.SCHEME,
+                icon = FolderIcons.DesktopWindows,
+                tint = FileIconTint.Primary,
+            ),
+        )
         app.clearData {
             java.io.File(app.context.filesDir, "containers").deleteRecursively()
         }

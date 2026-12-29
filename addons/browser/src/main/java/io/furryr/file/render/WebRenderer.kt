@@ -14,15 +14,19 @@ import io.furryr.file.addon.api.FolderIcons
 import io.furryr.file.home.HomeEntry
 import io.furryr.file.home.HomeEntryKind
 
+import android.Manifest
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.content.res.ColorStateList
 import android.content.pm.PackageManager
+import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.util.Log
@@ -33,7 +37,9 @@ import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.ProgressBar
 import android.widget.Toast
+import android.webkit.JsPromptResult
 import android.webkit.JsResult
+import android.webkit.PermissionRequest
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
@@ -42,6 +48,10 @@ import android.webkit.WebResourceError
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.activity.compose.BackHandler
+import androidx.activity.result.ActivityResultLauncher
+import androidx.activity.result.ActivityResultRegistryOwner
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -55,8 +65,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -83,9 +95,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import io.furryr.file.addon.api.Factory
 import io.furryr.addon.browser.BrowserAccess
 import io.furryr.file.addon.api.FactoryMetadata
+import io.furryr.file.core.Path
 import io.furryr.file.core.VFile
 import io.furryr.file.core.exception.ErrorPresentation
 import io.furryr.file.core.exception.NodeNotFoundException
@@ -114,6 +130,58 @@ private const val LOADING_TAG = "web-loading"
 
 /** `scheme:` prefix: a hit-test URL that already stands on its own. */
 private val ABSOLUTE_URL = Regex("^[a-zA-Z][a-zA-Z0-9+.\\-]*:")
+
+/** What one JS dialog decided; [text] is the prompt result when [accepted]. */
+private data class WebDialogOutcome(
+    val accepted: Boolean,
+    val text: String? = null,
+    val block: Boolean = false,
+)
+
+internal enum class WebDialogKind { ALERT, CONFIRM, PROMPT, BEFORE_UNLOAD }
+
+internal data class WebDialogAnswer(val accepted: Boolean, val text: String? = null)
+
+/**
+ * Per-host dialog suppression for the current browser session. Checking the
+ * "don't show again" box remembers the answer for that dialog kind and stops
+ * every later dialog from the same host until the process ends.
+ */
+internal object WebDialogGuards {
+    private val blocked = mutableMapOf<String, MutableMap<WebDialogKind, WebDialogAnswer>>()
+
+    fun hostOf(url: String?): String {
+        val raw = url?.takeIf { it.isNotBlank() } ?: return ASSET_HOST
+        return runCatching { Uri.parse(raw).host }.getOrNull()
+            ?.takeIf { it.isNotBlank() }
+            ?: raw
+    }
+
+    fun isBlocked(host: String): Boolean = blocked.containsKey(host)
+
+    fun answer(host: String, kind: WebDialogKind): WebDialogAnswer =
+        blocked[host]?.get(kind) ?: when (kind) {
+            WebDialogKind.ALERT -> WebDialogAnswer(true)
+            WebDialogKind.CONFIRM -> WebDialogAnswer(false)
+            WebDialogKind.PROMPT -> WebDialogAnswer(false, null)
+            WebDialogKind.BEFORE_UNLOAD -> WebDialogAnswer(true)
+        }
+
+    fun block(host: String, kind: WebDialogKind, answer: WebDialogAnswer) {
+        blocked.getOrPut(host) { mutableMapOf() }[kind] = answer
+    }
+
+    fun clear() = blocked.clear()
+}
+
+private fun Context.findWindowActivity(): Activity? {
+    var current: Context? = this
+    while (current is ContextWrapper) {
+        if (current is Activity) return current
+        current = current.baseContext
+    }
+    return null
+}
 
 /**
  * What a long press landed on inside the page: the link target or the image
@@ -171,6 +239,10 @@ internal class WebRendererSession(
     override val isLive: Boolean get() = isRemote
     override val webAddress: String? get() = address
 
+    // WebView uses raw URLs. History, bookmarks and forwarded files use VFS address text.
+    fun pageAddress(value: String = address): String =
+        if (isRemote && '!' in value) Path.fromProviderAddress(value).toString() else value
+
     var pageIcon by mutableStateOf<PageIcon>(PageIcon.Vector(BrowserIcons.Language))
         private set
     override val title: String? get() =
@@ -180,12 +252,11 @@ internal class WebRendererSession(
         get() {
             if (!contentVisible || probing || mainFrameFailed || committedAddress != address) return null
             if (isRemote && !isWebUrl(address)) return null
-            val location = address
             return HomeEntry(
                 if (isRemote) HomeEntryKind.WEB else HomeEntryKind.FILE,
-                location,
+                pageAddress(),
                 pageTitle.orEmpty(),
-                location,
+                address,
             )
         }
 
@@ -312,8 +383,10 @@ internal class WebRendererSession(
     override fun adopt(address: String, next: RendererSession): Boolean {
         val other = next as? WebRendererSession ?: return false
         if (!isRemote || !other.isRemote) return false
+        // The shell address can contain VFS escapes. The routed document has the raw URL.
+        val url = other.address
         other.dispose()
-        load(address)
+        load(url)
         return true
     }
 
@@ -358,6 +431,17 @@ internal class WebRendererSession(
     private var pendingUnload: JsResult? = null
     /** Non-null while a tab unload is driving about:blank to trigger beforeunload. */
     private var unloadResult: CompletableDeferred<Boolean>? = null
+    /** Fullscreen HTML5 video/canvas view hosted above the app shell. */
+    var isFullscreen by mutableStateOf(false)
+        private set
+    private var fullscreenView: View? = null
+    private var fullscreenCallback: WebChromeClient.CustomViewCallback? = null
+    /** One WebView permission request at a time, resolved after the Android grant. */
+    private var permissionLauncher: ActivityResultLauncher<Array<String>>? = null
+    private var permissionOwner: ActivityResultRegistryOwner? = null
+    private var permissionKeyCounter = 0
+    private var pendingPermission: PermissionRequest? = null
+    private var pendingPermissionResources: Array<String> = emptyArray()
     /** URLs this session already decided to load itself. */
     private val approvedNavigations = mutableSetOf<String>()
     /** URLs this session moved to by itself (a retrace); the tab already knows. */
@@ -432,7 +516,7 @@ internal class WebRendererSession(
         val view = webView ?: return false
         val list = view.copyBackForwardList()
         val target = (list.size - 1 downTo 0).firstOrNull { index ->
-            list.getItemAtIndex(index)?.url?.let(::displayAddress) == address
+            list.getItemAtIndex(index)?.url?.let(::displayAddress)?.let(::pageAddress) == address
         } ?: return false
         val delta = target - list.currentIndex
         if (delta == 0) return true
@@ -455,6 +539,10 @@ internal class WebRendererSession(
     }
 
     override fun reset() {
+        hideFullscreen(notifyCallback = false)
+        pendingPermission?.let { runCatching { it.deny() } }
+        pendingPermission = null
+        pendingPermissionResources = emptyArray()
         userScripts?.detach()
         userScripts = null
         host = null
@@ -485,6 +573,187 @@ internal class WebRendererSession(
         closing = true
         devToolsAlive = false
         reset()
+    }
+
+    private fun currentActivity(): Activity? =
+        webView?.context?.findWindowActivity() ?: hostContext?.findWindowActivity()
+
+    /** Show an HTML5 fullscreen view above the app shell. */
+    private fun showFullscreen(view: View, callback: WebChromeClient.CustomViewCallback) {
+        val activity = currentActivity()
+        val decor = activity?.window?.decorView as? ViewGroup
+        if (closing || activity == null || decor == null) {
+            runCatching { callback.onCustomViewHidden() }
+            return
+        }
+        hideFullscreen(notifyCallback = true)
+        (view.parent as? ViewGroup)?.removeView(view)
+        fullscreenView = view
+        fullscreenCallback = callback
+        isFullscreen = true
+        view.setBackgroundColor(Color.BLACK)
+        view.keepScreenOn = true
+        decor.addView(view, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            FrameLayout.LayoutParams.MATCH_PARENT,
+        ))
+        runCatching {
+            WindowCompat.getInsetsController(activity.window, decor).apply {
+                systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                hide(WindowInsetsCompat.Type.systemBars())
+            }
+        }
+    }
+
+    private fun hideFullscreen(notifyCallback: Boolean) {
+        val view = fullscreenView
+        val callback = fullscreenCallback
+        if (view == null && callback == null) return
+        val activity = currentActivity()
+        fullscreenView = null
+        fullscreenCallback = null
+        isFullscreen = false
+        view?.let {
+            (it.parent as? ViewGroup)?.removeView(it)
+            it.keepScreenOn = false
+        }
+        if (activity != null && !activity.isFinishing && !activity.isDestroyed) {
+            runCatching {
+                WindowCompat.getInsetsController(activity.window, activity.window.decorView).apply {
+                    systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_DEFAULT
+                    show(WindowInsetsCompat.Type.systemBars())
+                }
+            }
+        }
+        if (notifyCallback) runCatching { callback?.onCustomViewHidden() }
+    }
+
+    /** Exit HTML5 fullscreen from the shell (back gesture or view teardown). */
+    fun exitFullscreen() {
+        if (fullscreenView != null || fullscreenCallback != null) hideFullscreen(notifyCallback = true)
+    }
+
+    private fun handlePermissionRequest(request: PermissionRequest?) {
+        val req = request ?: return
+        if (closing) {
+            runCatching { req.deny() }
+            return
+        }
+        val activity = currentActivity()
+        if (activity == null || pendingPermission != null) {
+            runCatching { req.deny() }
+            return
+        }
+        val resources = req.resources ?: emptyArray()
+        val needed = buildList {
+            if (resources.contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE)) {
+                add(Manifest.permission.RECORD_AUDIO)
+            }
+            if (resources.contains(PermissionRequest.RESOURCE_VIDEO_CAPTURE)) {
+                add(Manifest.permission.CAMERA)
+            }
+        }.filter { activity.checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+        pendingPermission = req
+        pendingPermissionResources = resources
+        if (needed.isEmpty()) {
+            finishPermissionRequest(activity)
+            return
+        }
+        val owner = activity as? ActivityResultRegistryOwner
+        if (owner == null) {
+            finishPermissionRequest(activity)
+            return
+        }
+        if (permissionLauncher == null || permissionOwner !== owner) {
+            val key = "browser-web-permission-${System.identityHashCode(this)}-${permissionKeyCounter++}"
+            permissionLauncher = owner.activityResultRegistry.register(
+                key,
+                ActivityResultContracts.RequestMultiplePermissions(),
+            ) {
+                val pending = pendingPermission ?: return@register
+                val current = currentActivity()
+                if (current == null) {
+                    pendingPermission = null
+                    pendingPermissionResources = emptyArray()
+                    runCatching { pending.deny() }
+                } else {
+                    finishPermissionRequest(current)
+                }
+            }
+            permissionOwner = owner
+        }
+        permissionLauncher?.launch(needed.toTypedArray())
+    }
+
+    private fun finishPermissionRequest(activity: Activity) {
+        val req = pendingPermission ?: return
+        val resources = pendingPermissionResources
+        pendingPermission = null
+        pendingPermissionResources = emptyArray()
+        if (closing || webView == null) {
+            runCatching { req.deny() }
+            return
+        }
+        val allowed = resources.filter { resource ->
+            when (resource) {
+                PermissionRequest.RESOURCE_AUDIO_CAPTURE ->
+                    activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
+                        PackageManager.PERMISSION_GRANTED
+                PermissionRequest.RESOURCE_VIDEO_CAPTURE ->
+                    activity.checkSelfPermission(Manifest.permission.CAMERA) ==
+                        PackageManager.PERMISSION_GRANTED
+                PermissionRequest.RESOURCE_MIDI_SYSEX,
+                PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID -> true
+                else -> false
+            }
+        }.toTypedArray()
+        runCatching {
+            if (allowed.isNotEmpty()) req.grant(allowed) else req.deny()
+        }
+    }
+
+    /** Run a script dialog in the shell popup slot and remember a block choice. */
+    private fun showScriptDialog(
+        url: String?,
+        kind: WebDialogKind,
+        titleKey: String,
+        message: String?,
+        showInput: Boolean = false,
+        initialInput: String = "",
+        showCancel: Boolean = true,
+        dismissAccepted: Boolean = false,
+        onResult: (WebDialogOutcome) -> Unit,
+    ) {
+        val currentHost = host
+        val context = webView?.context ?: hostContext
+        if (currentHost == null || context == null) {
+            onResult(WebDialogOutcome(dismissAccepted))
+            return
+        }
+        val site = WebDialogGuards.hostOf(url)
+        val title = context.hostText(titleKey, site)
+        currentHost.scope.launch {
+            val outcome = currentHost.popup<WebDialogOutcome> { resolve ->
+                WebScriptDialog(
+                    site = site,
+                    title = title,
+                    message = message,
+                    showInput = showInput,
+                    initialInput = initialInput,
+                    showCancel = showCancel,
+                    dismissAccepted = dismissAccepted,
+                    onResolve = resolve,
+                )
+            }
+            if (outcome == null) {
+                onResult(WebDialogOutcome(dismissAccepted))
+            } else {
+                if (outcome.block) {
+                    WebDialogGuards.block(site, kind, WebDialogAnswer(outcome.accepted, outcome.text))
+                }
+                onResult(outcome)
+            }
+        }
     }
 
     /** Close the long-press dialog; the page itself keeps running. */
@@ -530,7 +799,7 @@ internal class WebRendererSession(
         return RendererPath(
             title = title,
             caption = address,
-            editText = address,
+            editText = pageAddress(),
         )
     }
 
@@ -546,6 +815,7 @@ internal class WebRendererSession(
                 cacheMode = WebSettings.LOAD_DEFAULT
                 javaScriptCanOpenWindowsAutomatically = false
                 setSupportMultipleWindows(false)
+                mediaPlaybackRequiresUserGesture = false
                 builtInZoomControls = false
                 displayZoomControls = false
             }
@@ -730,6 +1000,10 @@ internal class WebRendererSession(
                     // dead view instead and let the next render rebuild one
                     // from the address that was showing.
                     if (view == null || view !== webView) return true
+                    hideFullscreen(notifyCallback = false)
+                    pendingPermission?.let { runCatching { it.deny() } }
+                    pendingPermission = null
+                    pendingPermissionResources = emptyArray()
                     webView = null
                     externalUrl = null
                     userScripts?.detach()
@@ -786,6 +1060,20 @@ internal class WebRendererSession(
                         runCatching { target.confirm() }
                         return true
                     }
+                    val site = WebDialogGuards.hostOf(url)
+                    val unloading = unloadResult
+                    if (WebDialogGuards.isBlocked(site)) {
+                        if (WebDialogGuards.answer(site, WebDialogKind.BEFORE_UNLOAD).accepted) {
+                            runCatching { target.confirm() }
+                        } else {
+                            runCatching { target.cancel() }
+                            if (unloading != null) {
+                                if (unloadResult === unloading) unloadResult = null
+                                unloading.complete(false)
+                            }
+                        }
+                        return true
+                    }
                     // The page is asking to leave; use this renderer's own
                     // popup instead of WebView's default one.
                     runCatching { pendingUnload?.cancel() }
@@ -796,30 +1084,41 @@ internal class WebRendererSession(
                         runCatching { target.confirm() }
                         return true
                     }
-                    val unloading = unloadResult
+                    val context = view?.context ?: webView?.context ?: hostContext
+                    val title = context?.hostText("editor_unsaved") ?: "Unsaved changes"
                     currentHost.scope.launch {
-                        val leave = currentHost.popup<Boolean> { resolve ->
-                            AlertDialog(
-                                onDismissRequest = { resolve(false) },
-                                title = { Text(hostText("editor_unsaved")) },
-                                text = { Text(message) },
-                                confirmButton = {
-                                    TextButton(onClick = { resolve(true) }) {
-                                        Text(hostText("editor_leave"))
-                                    }
-                                },
-                                dismissButton = {
-                                    TextButton(onClick = { resolve(false) }) {
-                                        Text(hostText("cancel"))
-                                    }
-                                },
+                        val outcome = currentHost.popup<WebDialogOutcome> { resolve ->
+                            WebScriptDialog(
+                                site = site,
+                                title = title,
+                                message = message,
+                                showInput = false,
+                                initialInput = "",
+                                showCancel = true,
+                                dismissAccepted = false,
+                                confirmKey = "editor_leave",
+                                onResolve = resolve,
                             )
                         }
                         if (pendingUnload === target) {
                             pendingUnload = null
-                            if (leave == true) {
+                            if (outcome?.accepted == true) {
+                                if (outcome.block) {
+                                    WebDialogGuards.block(
+                                        site,
+                                        WebDialogKind.BEFORE_UNLOAD,
+                                        WebDialogAnswer(true),
+                                    )
+                                }
                                 runCatching { target.confirm() }
                             } else {
+                                if (outcome?.block == true) {
+                                    WebDialogGuards.block(
+                                        site,
+                                        WebDialogKind.BEFORE_UNLOAD,
+                                        WebDialogAnswer(false),
+                                    )
+                                }
                                 // A dismissed popup answers null; treat it as a
                                 // cancel so the WebView is not left waiting for
                                 // a verdict that will never come.
@@ -832,6 +1131,133 @@ internal class WebRendererSession(
                         }
                     }
                     return true
+                }
+
+                override fun onJsAlert(
+                    view: WebView?,
+                    url: String?,
+                    message: String?,
+                    result: JsResult?,
+                ): Boolean {
+                    val target = result ?: return false
+                    if (closing) {
+                        runCatching { target.cancel() }
+                        return true
+                    }
+                    if (view != null && view !== webView) return false
+                    val site = WebDialogGuards.hostOf(url)
+                    if (WebDialogGuards.isBlocked(site)) {
+                        runCatching { target.confirm() }
+                        return true
+                    }
+                    showScriptDialog(
+                        url = url,
+                        kind = WebDialogKind.ALERT,
+                        titleKey = "web_dialog_alert_title",
+                        message = message,
+                        showCancel = false,
+                        dismissAccepted = true,
+                    ) { outcome ->
+                        runCatching { if (outcome.accepted) target.confirm() else target.cancel() }
+                    }
+                    return true
+                }
+
+                override fun onJsConfirm(
+                    view: WebView?,
+                    url: String?,
+                    message: String?,
+                    result: JsResult?,
+                ): Boolean {
+                    val target = result ?: return false
+                    if (closing) {
+                        runCatching { target.cancel() }
+                        return true
+                    }
+                    if (view != null && view !== webView) return false
+                    val site = WebDialogGuards.hostOf(url)
+                    if (WebDialogGuards.isBlocked(site)) {
+                        val answer = WebDialogGuards.answer(site, WebDialogKind.CONFIRM).accepted
+                        runCatching { if (answer) target.confirm() else target.cancel() }
+                        return true
+                    }
+                    showScriptDialog(
+                        url = url,
+                        kind = WebDialogKind.CONFIRM,
+                        titleKey = "web_dialog_confirm_title",
+                        message = message,
+                        showCancel = true,
+                        dismissAccepted = false,
+                    ) { outcome ->
+                        runCatching { if (outcome.accepted) target.confirm() else target.cancel() }
+                    }
+                    return true
+                }
+
+                override fun onJsPrompt(
+                    view: WebView?,
+                    url: String?,
+                    message: String?,
+                    defaultValue: String?,
+                    result: JsPromptResult?,
+                ): Boolean {
+                    val target = result ?: return false
+                    if (closing) {
+                        runCatching { target.cancel() }
+                        return true
+                    }
+                    if (view != null && view !== webView) return false
+                    val site = WebDialogGuards.hostOf(url)
+                    if (WebDialogGuards.isBlocked(site)) {
+                        val answer = WebDialogGuards.answer(site, WebDialogKind.PROMPT)
+                        runCatching {
+                            if (answer.accepted) target.confirm(answer.text.orEmpty()) else target.cancel()
+                        }
+                        return true
+                    }
+                    showScriptDialog(
+                        url = url,
+                        kind = WebDialogKind.PROMPT,
+                        titleKey = "web_dialog_prompt_title",
+                        message = message,
+                        showInput = true,
+                        initialInput = defaultValue.orEmpty(),
+                        showCancel = true,
+                        dismissAccepted = false,
+                    ) { outcome ->
+                        runCatching {
+                            if (outcome.accepted) target.confirm(outcome.text.orEmpty()) else target.cancel()
+                        }
+                    }
+                    return true
+                }
+
+                override fun onShowCustomView(
+                    view: View?,
+                    callback: CustomViewCallback?,
+                ) {
+                    val custom = view ?: return
+                    val cb = callback ?: return
+                    if (closing) {
+                        runCatching { cb.onCustomViewHidden() }
+                        return
+                    }
+                    showFullscreen(custom, cb)
+                }
+
+                override fun onHideCustomView() {
+                    hideFullscreen(notifyCallback = true)
+                }
+
+                override fun onPermissionRequest(request: PermissionRequest?) {
+                    handlePermissionRequest(request)
+                }
+
+                override fun onPermissionRequestCanceled(request: PermissionRequest?) {
+                    if (request != null && pendingPermission === request) {
+                        pendingPermission = null
+                        pendingPermissionResources = emptyArray()
+                    }
                 }
             }
             // A long press on a link or an image opens this renderer's own
@@ -983,8 +1409,9 @@ internal class WebRendererSession(
         // visit, and the tab decides what it becomes: a new stop, a stop it
         // already holds, or nothing. Keep the previous title while the new
         // document loads; onReceivedTitle replaces it.
-        if (selfDriven.remove(next)) return
-        host?.onPageVisited(next, replacePrevious)
+        val path = pageAddress(next)
+        if (selfDriven.remove(path)) return
+        host?.onPageVisited(path, replacePrevious?.let(::pageAddress))
     }
 
     private fun stripFragment(url: String): String = url.substringBefore('#')
@@ -1234,8 +1661,12 @@ internal fun WebContent(
     // A tab switch drops this content but keeps the session: never bring a
     // stale long-press dialog back with the tab.
     DisposableEffect(session) {
-        onDispose { session.dismissHitTarget() }
+        onDispose {
+            session.dismissHitTarget()
+            session.exitFullscreen()
+        }
     }
+    BackHandler(enabled = session.isFullscreen) { session.exitFullscreen() }
     key(session) {
         // The WebView is attached only after this holder has been laid out.
         // Creating Chromium inside the first AndroidView pass can leave the
@@ -1328,6 +1759,88 @@ internal fun WebContent(
             )
         }
     }
+}
+
+/**
+ * One JS dialog (alert, confirm, prompt or beforeunload) with a checkbox that
+ * suppresses later dialogs from the same website for this session.
+ */
+@Composable
+private fun WebScriptDialog(
+    site: String,
+    title: String,
+    message: String?,
+    showInput: Boolean,
+    initialInput: String,
+    showCancel: Boolean,
+    dismissAccepted: Boolean,
+    confirmKey: String = "ok",
+    onResolve: (WebDialogOutcome) -> Unit,
+) {
+    var block by remember { mutableStateOf(false) }
+    var input by remember { mutableStateOf(initialInput) }
+    fun settle(accepted: Boolean) {
+        onResolve(
+            WebDialogOutcome(
+                accepted = accepted,
+                text = if (showInput) input else null,
+                block = block,
+            ),
+        )
+    }
+    AlertDialog(
+        onDismissRequest = { settle(dismissAccepted) },
+        title = { Text(title) },
+        text = {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                if (!message.isNullOrEmpty()) {
+                    Text(text = message, style = MaterialTheme.typography.bodyMedium)
+                    Spacer(Modifier.height(8.dp))
+                }
+                if (showInput) {
+                    OutlinedTextField(
+                        value = input,
+                        onValueChange = { input = it },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(8.dp))
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { block = !block }
+                        .padding(vertical = 4.dp),
+                ) {
+                    Checkbox(
+                        checked = block,
+                        onCheckedChange = { block = it },
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = hostText("web_dialog_block_site", site),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { settle(true) }) {
+                Text(hostText(confirmKey))
+            }
+        },
+        dismissButton = if (showCancel) {
+            {
+                TextButton(onClick = { settle(false) }) {
+                    Text(hostText("cancel"))
+                }
+            }
+        } else {
+            null
+        },
+    )
 }
 
 /**
@@ -1440,7 +1953,8 @@ class WebRenderer(
     initialState: WebPageState? = null,
 ) : RendererBase<WebPageState>(initialState) {
     val state: WebPageState get() = webSession.state
-    override val pagePath: String get() = state.address
+    override val pagePath: String get() = webSession.pageAddress()
+    override val address: String get() = pagePath
     override val pageIcon: PageIcon get() = webSession.pageIcon
 
     private val webSession: WebRendererSession get() = session as WebRendererSession

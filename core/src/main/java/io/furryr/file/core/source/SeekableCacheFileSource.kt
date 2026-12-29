@@ -2,8 +2,6 @@ package io.furryr.file.core.source
 
 import java.io.File
 import java.io.FileInputStream
-import java.io.FilterInputStream
-import java.io.InputStream
 import java.io.RandomAccessFile
 
 /**
@@ -19,7 +17,7 @@ class SeekableCacheFileSource(
     private val cacheFile: File,
     private val mode: OpenMode,
     override val absolutePath: String? = null,
-    private val commit: ((InputStream, Long) -> Unit)? = null,
+    private val commit: ((FileInputStream, Long) -> Unit)? = null,
     preload: ((SeekableCacheFileSource) -> Unit)? = null,
 ) : FileSource() {
     private val file = RandomAccessFile(cacheFile, "rw")
@@ -42,7 +40,7 @@ class SeekableCacheFileSource(
             } finally {
                 preloading = false
             }
-            if (mode == OpenMode.READ) dirty = false
+            if (mode != OpenMode.WRITE) dirty = false
         }
     }
 
@@ -62,8 +60,13 @@ class SeekableCacheFileSource(
     @Synchronized override fun writeAt(offset: Long, data: ByteArray) {
         check(!closed && (writable || preloading)) { "source is not writable" }
         require(offset >= 0)
-        file.seek(offset)
-        try { file.write(data) } catch (failure: Throwable) { failed = true; throw failure }
+        try {
+            file.seek(offset)
+            file.write(data)
+        } catch (failure: Throwable) {
+            failed = true
+            throw failure
+        }
         dirty = true
     }
     @Synchronized override fun seek(position: Long) { check(!closed); require(position >= 0); file.seek(position) }
@@ -78,14 +81,14 @@ class SeekableCacheFileSource(
         closed = true
         try {
             try {
-                if (dirty) file.fd.sync()
+                if (dirty && !failed && commit != null) file.fd.sync()
                 if (dirty && !failed) {
                     val sink = commit
                     if (sink != null) {
                         file.seek(0)
                         // The commit reader shares the open descriptor; its
                         // close must not close the handle this source owns.
-                        val input = object : FilterInputStream(FileInputStream(file.fd)) {
+                        val input = object : FileInputStream(file.fd) {
                             override fun close() = Unit
                         }
                         sink(input, file.length())
@@ -99,5 +102,5 @@ class SeekableCacheFileSource(
         }
     }
     /** Discard a partial operation without publishing its staged bytes. */
-    @Synchronized fun abort() { failed = true; close() }
+    @Synchronized override fun abort() { failed = true; close() }
 }

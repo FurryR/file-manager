@@ -2,7 +2,6 @@ package io.furryr.addon.folder
 
 import io.furryr.file.addon.api.*
 
-import io.furryr.addon.folder.api.*
 import io.furryr.addon.folder.api.FolderRendererState
 import io.furryr.file.addon.api.PageSession
 import io.furryr.file.addon.api.PageState
@@ -19,7 +18,6 @@ import io.furryr.addon.folder.api.FolderPageState
 import io.furryr.file.addon.api.FilterTitle
 import io.furryr.addon.folder.api.SortDialog
 import io.furryr.file.addon.api.SortMode
-import io.furryr.addon.folder.api.*
 import io.furryr.file.addon.api.FolderIcons
 import io.furryr.file.addon.api.folderText
 import io.furryr.file.addon.api.TerminalFactory
@@ -30,6 +28,7 @@ import android.content.Context
 import android.widget.Toast
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
@@ -37,15 +36,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import io.furryr.file.addon.api.PageIcon
-import io.furryr.file.provider.ProviderSchemes
 import io.furryr.file.addon.api.ClipboardEntry
 import io.furryr.file.addon.api.ClipboardState
 import io.furryr.file.addon.api.ClipboardSink
 import io.furryr.file.core.DirectoryStats
+import io.furryr.file.core.NodeTotals
 import io.furryr.file.core.Path
 import io.furryr.file.core.VFolder
 import io.furryr.file.core.VNode
 import io.furryr.file.core.Vfs
+import io.furryr.file.core.measureNode
 import io.furryr.file.core.model.FileEntry
 import io.furryr.file.addon.api.execution.ExecProvider
 import io.furryr.file.addon.api.TerminalAccess
@@ -58,6 +58,10 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+
+/** Give fast folders a moment to finish before showing the opening popup. */
+private const val PROGRESS_POPUP_DELAY = 150L
 
 
 /**
@@ -104,6 +108,7 @@ internal class FolderRendererSession(
     initialSelection: Set<String>,
     initialSelectedIndex: Int,
     initialState: FolderPageState? = null,
+    private val loader: FolderLoader? = null,
 ) : PageSession<FolderPageState>(initialState) {
     internal var host: RendererContext? = null
     internal val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -114,6 +119,7 @@ internal class FolderRendererSession(
             host?.onSelectionChanged(paths, index, entries)
         },
         inTransfer = { host?.clipboardInTransfer == true },
+        loader = loader,
     )
 
 
@@ -173,15 +179,18 @@ class FolderRenderer(
     private val initialSelection: Set<String> = emptySet(),
     private val initialSelectedIndex: Int = -1,
     initialState: FolderPageState? = null,
+    private val loader: FolderLoader? = null,
 ) : RendererBase<FolderPageState>(initialState), SelectCapabilities {
     val state: FolderPageState get() = folderSession.state
     override val pagePath: String get() = state.path.toString()
     override val pageIcon: PageIcon
-        get() = PageIcon.Vector(when (val scheme = state.path.scheme) {
-            "container" -> FolderIcons.DesktopWindows
-            null -> FolderIcons.Folder
-            else -> if (scheme in ProviderSchemes.remote) FolderIcons.Cloud else FolderIcons.Folder
-        })
+        get() = PageIcon.Vector(
+            FileIconRegistry.resolve(
+                mime = FileIconRegistry.DIRECTORY_MIME,
+                isDirectory = true,
+                scheme = state.path.scheme,
+            ).icon,
+        )
 
     override val entries: List<FileEntry> get() = listing.entries
     override val selectedEntries: List<FileEntry> get() = listing.selectedEntries
@@ -212,7 +221,7 @@ class FolderRenderer(
     }
 
     override fun createSession(state: FolderPageState?): PageSession<FolderPageState> =
-        FolderRendererSession(vfs, initialSelection, initialSelectedIndex, state)
+        FolderRendererSession(vfs, initialSelection, initialSelectedIndex, state, loader)
 
     private val folderSession: FolderRendererSession get() = session as FolderRendererSession
     internal val listing: FolderListing get() = folderSession.listing
@@ -227,10 +236,9 @@ class FolderRenderer(
     /** The node this page was opened from, if any. */
     internal fun folderNode(): VFolder? = state.folder
 
-    /** True for structural views and folder roots with no modify operations. */
+    /** A structural view may provide the same modify operations as a directory. */
     internal fun isReadOnly(): Boolean =
-        state.folder?.addressable == false ||
-            (listing.loadedCapabilities.rename == null && listing.loadedCapabilities.delete == null)
+        listing.loadedCapabilities.rename == null && listing.loadedCapabilities.delete == null
 
     override val isLocationRenderer: Boolean get() = true
 
@@ -292,17 +300,67 @@ class FolderRenderer(
             listing.finishAnimation()
             entered = true
         }
-        host.commit { h, dark, modifier ->
-            FolderSessionView(this).Content(h, dark, modifier)
-        }
         // Loading belongs to the session lifecycle, not to composition.
         val path = state.path.toString()
         val loadedPath = listing.loadedPath
-        if (loadedPath != path || listing.loadedOverride !== state.folder || listing.error != null) {
+        val needsLoad = loadedPath != path || listing.loadedOverride !== state.folder || listing.error != null
+        if (!needsLoad) {
+            host.commit { h, dark, modifier ->
+                FolderSessionView(this).Content(h, dark, modifier)
+            }
+            return
+        }
+        val animate = loadedPath == null || loadedPath != path
+        if (loader != null && state.folder != null) {
+            // A proxy's slow listing may decompress for a while before it can
+            // enumerate entries. Keep the old page alive and show a progress
+            // popup instead of committing an empty folder with a spinner.
+            val job = listing.load(
+                path = path,
+                folderOverride = state.folder,
+                animate = animate,
+                highlightPath = host.listingHighlightPath,
+                highlightDirectory = host.listingHighlightDirectory,
+                onNavigationLoaded = host::onFolderLoaded,
+                onHighlightConsumed = host::onHighlightConsumed,
+            )
+            if (job != null) {
+                val fast = withTimeoutOrNull(PROGRESS_POPUP_DELAY) {
+                    job.join()
+                    true
+                } ?: false
+                if (!fast && !job.isCompleted) {
+                    val finished = host.popup<Boolean> { resolve ->
+                        LaunchedEffect(job) {
+                            job.join()
+                            resolve(true)
+                        }
+                        OpeningProgressDialog(
+                            progress = listing.loadProgress,
+                            onCancel = {
+                                listing.cancelLoading()
+                                resolve(false)
+                            },
+                        )
+                    }
+                    if (finished != true) {
+                        listing.cancelLoading()
+                        host.dismissPending()
+                        return
+                    }
+                }
+            }
+            host.commit { h, dark, modifier ->
+                FolderSessionView(this).Content(h, dark, modifier)
+            }
+        } else {
+            host.commit { h, dark, modifier ->
+                FolderSessionView(this).Content(h, dark, modifier)
+            }
             listing.load(
                 path = path,
                 folderOverride = state.folder,
-                animate = loadedPath == null || loadedPath != path,
+                animate = animate,
                 highlightPath = host.listingHighlightPath,
                 highlightDirectory = host.listingHighlightDirectory,
                 onNavigationLoaded = host::onFolderLoaded,
@@ -535,16 +593,40 @@ class FolderRenderer(
     internal fun delete(context: Context, entries: List<FileEntry>) {
         deleteEntries = null
         if (entries.isEmpty() || deleteProgress != null) return
-        val total = entries.size
-        deleteProgress = DeleteProgress(total, 0, entries.first().name)
+        val nodes = entries.map { entry -> listing.nodeFor(entry) }
+        deleteProgress = DeleteProgress(0, 0, 0, 0, entries.first().name)
         lateinit var job: Job
         job = folderSession.scope.launch(start = CoroutineStart.LAZY) {
             var failure: Throwable? = null
             var cancelled = false
             try {
                 val delete = listing.loadedCapabilities.delete ?: error("cannot delete here")
+                val totals = withContext(Dispatchers.IO) {
+                    entries.mapIndexed { index, entry ->
+                        val node = nodes[index]
+                        if (node != null) measureNode(node)
+                        else NodeTotals(entry.size.coerceAtLeast(0L), 1L)
+                    }
+                }
+                val totalBytes = totals.sumOf { it.bytes }
+                val totalItems = totals.sumOf { it.items }
+                var completedBytes = 0L
+                var completedItems = 0L
+                deleteProgress = DeleteProgress(
+                    totalBytes,
+                    completedBytes,
+                    totalItems,
+                    completedItems,
+                    entries.first().name,
+                )
                 for ((index, entry) in entries.withIndex()) {
-                    deleteProgress = DeleteProgress(total, index, entry.name)
+                    deleteProgress = DeleteProgress(
+                        totalBytes,
+                        completedBytes,
+                        totalItems,
+                        completedItems,
+                        entry.name,
+                    )
                     val result = withContext(Dispatchers.IO) {
                         runCatching { delete(entry.name).getOrThrow() }
                     }
@@ -552,7 +634,15 @@ class FolderRenderer(
                         failure = result.exceptionOrNull()
                         break
                     }
-                    deleteProgress = DeleteProgress(total, index + 1, entry.name)
+                    completedBytes += totals[index].bytes
+                    completedItems += totals[index].items
+                    deleteProgress = DeleteProgress(
+                        totalBytes,
+                        completedBytes,
+                        totalItems,
+                        completedItems,
+                        entry.name,
+                    )
                 }
             } catch (cancelledError: kotlinx.coroutines.CancellationException) {
                 cancelled = true
@@ -640,9 +730,12 @@ class FolderRenderer(
 
     override val clipboardSink: ClipboardSink? = object : ClipboardSink {
         override fun accepts(state: ClipboardState): Boolean {
+            val folder = listing.loadedFolder ?: return false
             val caps = listing.loadedCapabilities
-            return state.inTransfer && listing.loadedFolder != null &&
-                (caps.createFile != null || caps.createDirectory != null)
+            if (!state.inTransfer) return false
+            val operation = state.operation
+            if (operation != null) return operation.accepts(folder, caps)
+            return caps.createFile != null || caps.createDirectory != null
         }
 
         override fun destinationFolder(): VFolder? = listing.loadedFolder

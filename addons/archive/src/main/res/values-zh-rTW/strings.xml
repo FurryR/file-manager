@@ -1,5 +1,28 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="addon_name">壓縮檔檢視</string>
-    <string name="addon_description">瀏覽和讀取 ZIP 壓縮檔中的檔案，支援巢狀壓縮檔。</string>
+    <string name="addon_name">壓縮檔</string>
+    <string name="addon_description">使用 7-Zip 瀏覽和解壓 ZIP、7z、TAR、gzip、bzip2 和 xz 壓縮檔，並可建立和修改 ZIP、7z 和 TAR。</string>
+    <string name="archive_compress">壓縮</string>
+    <string name="archive_compressing">正在壓縮…</string>
+    <string name="archive_compressed">已壓縮 %1$s</string>
+    <string name="archive_default">壓縮檔</string>
+    <string name="archive_name">壓縮檔名稱</string>
+    <string name="archive_format">壓縮格式</string>
+    <string name="archive_level">壓縮等級</string>
+    <string name="archive_store">僅儲存</string>
+    <string name="archive_method">壓縮演算法</string>
+    <string name="archive_optional_password">密碼（選填）</string>
+    <string name="archive_password">密碼</string>
+    <string name="archive_zip_password">ZIP 密碼最多可包含 99 個可列印的 ASCII 字元。如需使用中文等字元，請選擇 7z。</string>
+    <string name="archive_locked">請輸入 %1$s 的密碼</string>
+    <string name="archive_wrong_password">%1$s 的密碼錯誤或資料已損毀</string>
+    <string name="archive_unlock">解鎖</string>
+    <string name="archive_bad_name">壓縮檔或項目名稱無效。</string>
+    <string name="archive_exists">已有同名檔案或資料夾。</string>
+    <string name="archive_changed">壓縮檔已變更，請重新整理後再試。</string>
+    <string name="archive_read_only">無法在此資料夾建立和重新命名壓縮檔。</string>
+    <string name="archive_invalid">壓縮檔已損毀或格式不受支援。</string>
+    <string name="archive_write_failed">無法寫入或驗證壓縮檔。</string>
+    <string name="archive_recovery">無法還原原始檔案，已將原始檔案保留為 %1$s。</string>
+    <string name="archive_symlink">無法壓縮符號連結 %1$s。</string>
 </resources>

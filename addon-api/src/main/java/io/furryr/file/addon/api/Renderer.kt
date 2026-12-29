@@ -217,7 +217,11 @@ interface RendererContext {
     fun openEntry(entry: FileEntry, node: VNode?) {}
     fun requestShare(entries: List<ClipboardEntry>) {}
     fun requestProperties(entry: FileEntry) {}
-    fun putOnClipboard(entries: List<ClipboardEntry>, action: ClipboardAction) {}
+    fun putOnClipboard(
+        entries: List<ClipboardEntry>,
+        action: ClipboardAction,
+        operation: ClipboardOperation? = null,
+    ) {}
 
     /** One-shot reveal and scroll targets for the current directory listing. */
     val listingHighlightPath: String? get() = null

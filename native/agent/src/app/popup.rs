@@ -3,6 +3,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use crate::model_info::ModelInfo;
 
 pub enum PopupKind {
+    Tasks,
     Commands,
     Models,
     Effort,
@@ -33,6 +34,9 @@ pub struct PopupItem {
 pub(super) enum PopupAction {
     Clear,
     Compact,
+    Tasks,
+    Summary,
+    TaskInput,
     Models,
     Effort,
     Sessions,
@@ -87,15 +91,60 @@ impl Popup {
             title: "Commands",
             kind: PopupKind::Commands,
             items: vec![
-                item("/compact", "Summarize the conversation into a new context", Some(PopupAction::Compact)),
-                item("/effort", "Switch reasoning effort", Some(PopupAction::Effort)),
+                item("/tasks", "List background tasks", Some(PopupAction::Tasks)),
+                item(
+                    "/bg",
+                    "Run a shell command in background",
+                    Some(PopupAction::TaskInput),
+                ),
+                item(
+                    "/agent",
+                    "Start a read-only subagent",
+                    Some(PopupAction::TaskInput),
+                ),
+                item("/stop", "Cancel a task by ID", Some(PopupAction::TaskInput)),
+                item(
+                    "/compact",
+                    "Summarize the conversation into a new context",
+                    Some(PopupAction::Compact),
+                ),
+                item(
+                    "/summary",
+                    "Toggle latest summary",
+                    Some(PopupAction::Summary),
+                ),
+                item(
+                    "/effort",
+                    "Switch reasoning effort",
+                    Some(PopupAction::Effort),
+                ),
                 item("/models", "Switch model", Some(PopupAction::Models)),
-                item("/new", "Start a new conversation", Some(PopupAction::NewSession)),
-                item("/sessions", "Switch conversation", Some(PopupAction::Sessions)),
-                item("/undo", "Interrupt and revert the last message", Some(PopupAction::Undo)),
-                item("/redo", "Restore the reverted message", Some(PopupAction::Redo)),
+                item(
+                    "/new",
+                    "Start a new conversation",
+                    Some(PopupAction::NewSession),
+                ),
+                item(
+                    "/sessions",
+                    "Switch conversation",
+                    Some(PopupAction::Sessions),
+                ),
+                item(
+                    "/undo",
+                    "Interrupt and revert the last message",
+                    Some(PopupAction::Undo),
+                ),
+                item(
+                    "/redo",
+                    "Restore the reverted message",
+                    Some(PopupAction::Redo),
+                ),
                 item("/clear", "Clear the conversation", Some(PopupAction::Clear)),
-                item("/yolo", "Auto-approve every tool in this terminal", Some(PopupAction::Yolo)),
+                item(
+                    "/yolo",
+                    "Toggle automatic approval",
+                    Some(PopupAction::Yolo),
+                ),
                 item("/help", "Show keyboard shortcuts", Some(PopupAction::Help)),
                 item("/exit", "Exit the agent", Some(PopupAction::Exit)),
             ],

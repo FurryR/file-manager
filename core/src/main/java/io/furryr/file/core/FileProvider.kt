@@ -46,6 +46,16 @@ interface FileProvider {
     val writable: Boolean get() = true
 
     /**
+     * Capture the source before copying. A non-null action removes just this entry after
+     * publication, so directory moves prepare and remove every child in postorder.
+     * Providers returning null use ordinary node deletion for the whole source.
+     */
+    suspend fun prepareMoveSource(path: String, directory: Boolean): (suspend () -> Unit)? = null
+
+    /** Resolve aliases for transfer overlap checks only. Called on IO, never used for routing. */
+    fun transferPath(path: Path): Path = path
+
+    /**
      * Provider-facing address for [path].
      *
      * A provider that addresses files by full URI receives the URI intact; a
@@ -53,7 +63,7 @@ interface FileProvider {
      * this because a bare filesystem path is its native spelling.
      */
     fun innerPath(path: Path): String =
-        if (fullUriPaths) path.toFullUri() else path.toInnerPath()
+        if (fullUriPaths) path.toProviderUri() else path.toInnerPath()
 
     /**
      * The node for a live [address], or null when this provider serves no live

@@ -108,7 +108,14 @@ class Folder internal constructor(
 
     override suspend fun delete(): Result<Unit> = provider.delete(innerPath)
 
-    private fun nodeFor(entry: FileEntry): VNode = nodeAt(path.child(entry.name), entry.isDirectory)
+    private fun nodeFor(entry: FileEntry): VNode {
+        // A connection's label can differ from its authority and starting path.
+        if (path.scheme != null && path.host == null && path.isRoot && entry.path.startsWith("${path.scheme}://")) {
+            val address = Path.parse(entry.path)
+            if (address.host != null && !address.isViewed) return nodeAt(address, entry.isDirectory)
+        }
+        return nodeAt(path.child(entry.name), entry.isDirectory)
+    }
 
     private fun nodeAt(childPath: Path, isDirectory: Boolean): VNode {
         val childInner = innerPathFor(childPath)

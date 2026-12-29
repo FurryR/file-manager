@@ -7,9 +7,8 @@ import io.furryr.file.addon.api.ForwardUri
 import io.furryr.file.addon.api.formatModifiedTime
 import io.furryr.file.addon.api.formatPermissions
 import io.furryr.file.addon.api.formatSize
-import io.furryr.file.addon.api.fileIconTint
 import io.furryr.file.addon.api.folderText
-import io.furryr.file.addon.api.iconForFile
+import io.furryr.file.addon.api.FilePreviewIcon
 import io.furryr.file.core.VNode
 import io.furryr.file.core.model.FileEntry
 
@@ -34,7 +33,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -203,7 +201,7 @@ fun FolderContent(
                     key = { i, entry -> "${i}_${entry.path}" },
                     contentType = { _, _ -> "file" },
                 ) { index, entry ->
-                    val node = listing.nodesByName[entry.name]
+                    val node = listing.nodeFor(entry)
                     val selectionMode = !singleSelection &&
                         listing.selectedPaths.isNotEmpty() &&
                         !listing.selectionLocked &&
@@ -231,6 +229,7 @@ fun FolderContent(
                         key(listing.activeAnimationRun, entry.path) {
                             AnimatedFileRow(
                                 entry = entry,
+                                node = node,
                                 worldId = worldId,
                                 isInternal = listing.isInternal,
                                 draggable = folderOverride == null,
@@ -257,6 +256,7 @@ fun FolderContent(
                     } else {
                         FileRow(
                             entry = entry,
+                            node = node,
                             worldId = worldId,
                             isInternal = listing.isInternal,
                             draggable = folderOverride == null,
@@ -323,6 +323,7 @@ fun FolderContent(
 @Composable
 private fun AnimatedFileRow(
     entry: FileEntry,
+    node: VNode?,
     worldId: String,
     isInternal: Boolean,
     draggable: Boolean,
@@ -366,6 +367,7 @@ private fun AnimatedFileRow(
     ) {
         FileRow(
             entry = entry,
+            node = node,
             worldId = worldId,
             isInternal = isInternal,
             draggable = draggable,
@@ -385,6 +387,7 @@ private fun AnimatedFileRow(
 @Composable
 private fun FileRow(
     entry: FileEntry,
+    node: VNode?,
     worldId: String,
     isInternal: Boolean,
     draggable: Boolean,
@@ -447,10 +450,11 @@ private fun FileRow(
             }
             .padding(horizontal = 16.dp, vertical = 10.dp)
     ) {
-        Icon(
-            imageVector = iconForFile(entry.name, isDir),
+        FilePreviewIcon(
+            entry = entry,
+            node = node,
+            worldId = worldId,
             contentDescription = null,
-            tint = fileIconTint(entry.name, isDir),
             modifier = if (selectionMode) {
                 Modifier
             // The single-argument lambda form is ambiguous in Compose 1.9

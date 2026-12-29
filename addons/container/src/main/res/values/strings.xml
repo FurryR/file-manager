@@ -11,6 +11,9 @@
     <string name="addon_description">Create and run Linux containers with file access and terminal sessions.</string>
     <string name="wizard_create">Create container</string>
     <string name="wizard_pull_desc">Enter a Docker image reference to create a container.</string>
+    <string name="wizard_consent_title">Download executable image?</string>
+    <string name="wizard_consent_message">Creating a container downloads an executable Linux image from your configured Docker registry (Docker Hub by default), not from F-Droid. Programs in the image run on this device inside the container (chroot as root or proot as the app user) and may access files and network resources. These images are not reviewed or approved by F-Droid. Continue only if you trust the source and the image.</string>
+    <string name="wizard_consent_confirm">Agree and continue</string>
     <string name="wizard_name_label">Container name</string>
     <string name="wizard_image_label">Docker image</string>
     <string name="wizard_backend_label">Container backend</string>

@@ -52,13 +52,19 @@ object OperationNotification {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        val customTitle = progress.title
         val builder = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setContentTitle(context.getString(if (progress.isCopy) R.string.copying_title else R.string.moving_title))
+            .setContentTitle(
+                customTitle ?: context.getString(
+                    if (progress.isCopy) R.string.copying_title else R.string.moving_title,
+                ),
+            )
             .setContentText(
-                context.getString(
+                if (customTitle != null) progress.currentName.ifBlank { fromName }
+                else context.getString(
                     if (progress.isCopy) R.string.copying_notification_text else R.string.moving_notification_text,
                     fromName,
-                )
+                ),
             )
             .setSmallIcon(android.R.drawable.ic_menu_upload)
             .setContentIntent(pendingIntent)

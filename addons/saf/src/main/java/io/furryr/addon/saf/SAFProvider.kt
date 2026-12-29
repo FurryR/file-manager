@@ -487,11 +487,9 @@ class SAFProvider(
                             if (bytesRead <= 0) break
                             outputStream.write(buf, 0, bytesRead)
                             copied += bytesRead
-                            emit(CopyProgress(totalSize, copied, name, copied >= totalSize, isCopy))
+                            emit(CopyProgress(totalSize, copied, name, false, isCopy))
                         }
-                        if (totalSize == 0L) {
-                            emit(CopyProgress(0, 0, name, true, isCopy))
-                        }
+                        emit(CopyProgress(totalSize, copied, name, true, isCopy))
                     }
                 }
             }.flowOn(Dispatchers.IO)

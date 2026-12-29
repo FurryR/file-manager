@@ -35,7 +35,7 @@ jobs:
           path: |
             ${{ github.workspace }}/cache/file-manager
             ${{ github.workspace }}/cache/native/proot-*
-          key: native-downloads-${{ matrix.abi }}-${{ runner.os }}-${{ hashFiles('native/build-libsepol.sh', 'native/build-xkbcommon.sh', 'native/build-pulse.sh', 'native/build-proot.sh', 'scripts/fetch-xkbdata.sh') }}
+          key: native-downloads-${{ matrix.abi }}-${{ runner.os }}-${{ hashFiles('native/build-7zip.sh', 'native/build-libsepol.sh', 'native/build-xkbcommon.sh', 'native/build-pulse.sh', 'native/build-proot.sh', 'scripts/fetch-xkbdata.sh') }}
 
       - name: Install Nix
         uses: cachix/install-nix-action@v31

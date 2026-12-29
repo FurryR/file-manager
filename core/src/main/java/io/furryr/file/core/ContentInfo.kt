@@ -88,9 +88,15 @@ object ContentTypes {
         register("application/gzip", "gz", "tgz")
         register("application/x-7z-compressed", "7z")
         register("application/vnd.rar", "rar")
-        register("application/x-xz", "xz")
-        register("application/x-bzip2", "bz2")
-        register("application/octet-stream", "bin", "so", "dll", "dex", "class")
+        register("application/x-xz", "xz", "txz")
+        register("application/x-bzip2", "bz2", "tbz", "tbz2")
+        register("application/x-ms-wim", "wim", "swm", "esd", "ppkg")
+        register("application/x-iso9660-image", "iso", "udf")
+        register("application/vnd.ms-cab-compressed", "cab")
+        register("application/vnd.ms-htmlhelp", "chm", "chi", "chq", "chw")
+        register("application/x-apple-diskimage", "dmg")
+        register("application/x-msdownload", "exe", "dll", "sys")
+        register("application/octet-stream", "bin", "so", "dex", "class")
         register("font/ttf", "ttf")
         register("font/otf", "otf")
         register("font/collection", "ttc")
@@ -142,6 +148,12 @@ object ContentTypes {
         "application/vnd.rar",
         "application/x-xz",
         "application/x-bzip2",
+        "application/x-ms-wim",
+        "application/x-iso9660-image",
+        "application/vnd.ms-cab-compressed",
+        "application/vnd.ms-htmlhelp",
+        "application/x-apple-diskimage",
+        "application/x-msdownload",
     )
 
     /**

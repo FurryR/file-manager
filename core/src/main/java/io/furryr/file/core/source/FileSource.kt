@@ -36,6 +36,9 @@ abstract class FileSource : Closeable {
     /** Release underlying resources. Repeated calls are safe. */
     abstract override fun close()
 
+    /** Close after a failed write, discarding staged data where supported. */
+    open fun abort() = close()
+
     /** Create an independent handle to the same file (concurrent access). */
     open fun borrow(): FileSource? = null
 

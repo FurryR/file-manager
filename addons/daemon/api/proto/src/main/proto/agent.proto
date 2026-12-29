@@ -21,13 +21,18 @@ message AgentAttachRequest {
   bool workspace_mcp = 7;
 }
 
+// The terminal can temporarily override YOLO without changing the saved default.
+enum AgentApprovalMode {
+  AUTO = 0;
+  ASK = 1;
+  YOLO = 2;
+}
+
 message AgentAttachResponse {
   string session_id = 1;
   string target = 2;
   string cwd = 3;
 
-  // Former per-session YOLO flag. Auto-approval is a terminal-local setting
-  // now: the hub always asks and the TUI decides whether to answer.
   reserved 4;
 
   // Token accounting persisted with the session. The TUI shows it as soon as
@@ -36,12 +41,17 @@ message AgentAttachResponse {
   uint64 prompt_tokens = 6;
   uint64 completion_tokens = 7;
   uint64 requests = 8;
+  double cost_usd = 9;
+  uint64 priced_requests = 10;
+  AgentApprovalMode default_approval_mode = 11;
 }
 
 message AgentPromptRequest {
   string text = 1;
   string model = 2;
   string effort = 3;
+  // Consume delegated task results without inserting a synthetic user message.
+  bool resume = 4;
 }
 
 message AgentCompactRequest {
@@ -50,6 +60,19 @@ message AgentCompactRequest {
 }
 
 message AgentCancelRequest {}
+
+// Controls are independent of the foreground prompt. Events use the attach id.
+message AgentTaskControl {
+  oneof action {
+    string prompt = 1;
+    string command = 2;
+    string cancel_id = 3;
+    // Attachment-local execution token from tool_running. Never replay the arguments.
+    uint64 background_execution = 6;
+  }
+  string model = 4;
+  string effort = 5;
+}
 
 message AgentSteerRequest {
   // A prompt typed while the run is already working. The agent loop appends it
@@ -61,6 +84,8 @@ message AgentSteerRequest {
 message AgentApprovalReply {
   uint64 approval_id = 1;
   bool allow = 2;
+  // Remember only the exact tool and arguments for this attachment.
+  bool remember = 3;
 }
 
 message AgentMcpTools {
@@ -92,15 +117,48 @@ message AgentEvent {
     AgentCompaction compaction = 14;
     // A mid-run prompt that the agent loop has inserted into the conversation.
     string accepted_prompt = 15;
+    AgentTask task = 16;
+    uint64 approval_expired = 17;
+    bool turn_started = 18;
+    bool background_ready = 19;
+    // Sent after approval. The token expires on completion or handoff.
+    uint64 tool_running = 20;
+    uint64 mcp_cancel = 21;
+    AgentRetry retry = 22;
   }
 }
 
+// A retry replaces only the unfinished model response. Tool results are committed.
+message AgentRetry {
+  uint32 attempt = 1;
+  uint32 limit = 2;
+  uint32 delay_seconds = 3;
+  string reason = 4;
+}
+
 message AgentUsage {
+  // Cumulative session totals. Foreground and attachment events can race.
+  uint64 requests = 5;
+  double cost_usd = 6;
+  uint64 priced_requests = 7;
   uint64 prompt_tokens = 1;
   uint64 completion_tokens = 2;
   // Context size after the request. Set after a compaction so the TUI can show
   // the smaller context without waiting for the next request.
   uint64 context_tokens = 3;
+  bool background = 4;
+}
+
+// Each attachment has a private stream for both shell jobs and child agents.
+message AgentTask {
+  string task_id = 1;
+  string detail = 2;
+  bool finished = 3;
+  bool failed = 4;
+  string title = 5;
+  bool cancelled = 6;
+  string kind = 7;
+  bool delegated = 8;
 }
 
 message AgentCompaction {
@@ -128,6 +186,7 @@ message AgentApprovalRequest {
   string name = 3;
   string detail = 4;
   string reason = 5;
+  string task_id = 6;
 }
 
 message AgentMcpCall {

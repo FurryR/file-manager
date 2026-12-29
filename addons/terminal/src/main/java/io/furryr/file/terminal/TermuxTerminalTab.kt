@@ -16,6 +16,8 @@ import io.furryr.addon.container.api.PathUnavailableException
 import io.furryr.file.core.Path
 import io.furryr.file.core.Vfs
 import io.furryr.file.core.VFolder
+import io.furryr.file.core.exception.ErrorPresentation
+import io.furryr.file.core.exception.PresentableException
 import io.furryr.file.core.model.FileEntry
 import io.furryr.file.addon.api.shellQuote
 import kotlinx.coroutines.CancellationException
@@ -41,6 +43,22 @@ private data class TerminalSpec(
 
 private fun sanitizedTitle(raw: String?): String? =
     raw?.filterNot { it.isISOControl() }?.trim()?.takeIf { it.isNotEmpty() }
+
+private fun Context.terminalErrorText(error: Throwable): String {
+    if (error is PresentableException) {
+        val text = when (val presentation = error.presentation) {
+            is ErrorPresentation.Message -> presentation.text?.takeIf { it.isNotBlank() }
+            ErrorPresentation.PermissionDenied -> hostText("permission_denied")
+            is ErrorPresentation.ServiceUnavailable ->
+                hostText("service_not_started", presentation.endpoint)
+            is ErrorPresentation.Keyed -> null
+        }
+        return text ?: hostText("terminal_failed")
+    }
+    return error.localizedMessage?.takeIf { it.isNotBlank() }
+        ?: error::class.simpleName
+        ?: hostText("terminal_failed")
+}
 
 /**
  * Termux's terminal view, extra-key row, IME ownership and drop target.
@@ -127,9 +145,7 @@ internal class TermuxTerminalTab private constructor(
                 .onFailure { failure ->
                     Log.e(TAG, "Failed to create terminal", failure)
                     if (!closed) {
-                        error = failure.message
-                            ?: failure::class.simpleName
-                            ?: context.hostText("terminal_failed")
+                        error = context.terminalErrorText(failure)
                         connecting = false
                     }
                     ready.complete(Unit)

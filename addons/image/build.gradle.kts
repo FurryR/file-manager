@@ -1,0 +1,36 @@
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+    id("org.jetbrains.kotlin.plugin.compose")
+    id("filemanager.addon-packaging")
+}
+
+android {
+    namespace = "io.furryr.addon.image"
+    compileSdk = 35
+    defaultConfig {
+        applicationId = "io.furryr.addon.image"
+        minSdk = 26
+        targetSdk = 28
+        versionCode = 1
+        versionName = "1.0.0"
+    }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    kotlinOptions { jvmTarget = "17" }
+    buildFeatures { compose = true }
+    lint { disable += "ExpiredTargetSdkVersion" }
+}
+
+dependencies {
+    compileOnly(project(":addon-api"))
+    compileOnly(project(":core"))
+    compileOnly(platform("androidx.compose:compose-bom:2025.10.00"))
+    compileOnly("androidx.compose.foundation:foundation")
+    compileOnly("androidx.compose.material3:material3")
+    compileOnly("androidx.compose.runtime:runtime")
+    compileOnly("androidx.compose.ui:ui")
+    compileOnly("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+}

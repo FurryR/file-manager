@@ -35,7 +35,7 @@ require() {
 host_listing="$(unzip -Z1 "$host")"
 
 addon_ids=(
-    agent apk archive browser container daemon editor folder ftp hub local
+    agent apk archive browser container daemon editor folder ftp hub image local
     pulse remote saf terminal utility wayland
 )
 for id in "${addon_ids[@]}"; do
@@ -47,7 +47,7 @@ done
 plugin_libs=(
     libfiledaemon.so librun0.so libhere.so libagent.so libpulsehost.so
     libwayland_compositor.so libeglshim.so libproot.so libadblock.so
-    libtermux.so
+    libtermux.so libsevenzip.so
 )
 while IFS= read -r entry; do
     [[ "$entry" == lib/*/* ]] || continue
@@ -106,6 +106,7 @@ expect_native pulse assets/lib libpulsehost.so
 expect_native wayland assets/lib libwayland_compositor.so libeglshim.so
 expect_native utility assets/lib run0 here agent
 expect_native browser assets/lib libadblock.so
+expect_native archive assets/lib libsevenzip.so
 # Termux is an AAR-provided jniLib inside the terminal addon, not assets/lib.
 expect_native terminal lib libtermux.so
 

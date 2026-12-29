@@ -37,7 +37,7 @@ want() { [[ "$OWNERS" == "all" || ",$OWNERS," == *",$1,"* ]]; }
 export NATIVE_OWNERS="$OWNERS"
 
 if want daemon; then
-    echo "==> [1/6] libsepol + container policy shim (${ABIS[*]})"
+    echo "==> [1/7] libsepol + container policy shim (${ABIS[*]})"
     for abi in "${ABIS[@]}"; do
         case "$abi" in
             arm64-v8a) native_abi=aarch64 ;;
@@ -48,11 +48,11 @@ if want daemon; then
         bash native/build-libsepol.sh "$native_abi"
     done
 else
-    echo "==> [1/6] libsepol skipped (owner not selected)"
+    echo "==> [1/7] libsepol skipped (owner not selected)"
 fi
 
 if want wayland; then
-    echo "==> [2/6] libxkbcommon (${ABIS[*]})"
+    echo "==> [2/7] libxkbcommon (${ABIS[*]})"
     native_abis=()
     for abi in "${ABIS[@]}"; do
         case "$abi" in
@@ -64,29 +64,36 @@ if want wayland; then
     done
     bash native/build-xkbcommon.sh "${native_abis[@]}"
 
-    echo "==> [3/6] xkeyboard-config data"
+    echo "==> [3/7] xkeyboard-config data"
     bash scripts/fetch-xkbdata.sh
 else
-    echo "==> [2/6] libxkbcommon + xkeyboard-config skipped (owner not selected)"
+    echo "==> [2/7] libxkbcommon + xkeyboard-config skipped (owner not selected)"
 fi
 
 if want daemon || want utility || want wayland || want browser; then
-    echo "==> [4/6] file daemon, compositor, ad blocker and CLI utilities"
+    echo "==> [4/7] file daemon, compositor, ad blocker and CLI utilities"
     bash native/build-android.sh "${ABIS[@]}"
 else
-    echo "==> [4/6] Rust workspace skipped (owner not selected)"
+    echo "==> [4/7] Rust workspace skipped (owner not selected)"
 fi
 
 if want container; then
-    echo "==> [5/6] proot"
+    echo "==> [5/7] proot"
     bash native/build-proot.sh "${ABIS[@]}"
 else
-    echo "==> [5/6] proot skipped (owner not selected)"
+    echo "==> [5/7] proot skipped (owner not selected)"
 fi
 
 if want pulse; then
-    echo "==> [6/6] PulseAudio host"
+    echo "==> [6/7] PulseAudio host"
     bash native/build-pulse.sh "${ABIS[@]}"
 else
-    echo "==> [6/6] PulseAudio host skipped (owner not selected)"
+    echo "==> [6/7] PulseAudio host skipped (owner not selected)"
+fi
+
+if want archive; then
+    echo "==> [7/7] 7-Zip JNI (${ABIS[*]})"
+    bash native/build-7zip.sh "${ABIS[@]}"
+else
+    echo "==> [7/7] 7-Zip JNI skipped (owner not selected)"
 fi

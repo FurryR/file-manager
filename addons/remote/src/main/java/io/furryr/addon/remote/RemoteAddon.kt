@@ -7,6 +7,9 @@ import io.furryr.file.addon.ActionState
 import io.furryr.file.addon.Addon
 import io.furryr.file.addon.App
 import io.furryr.file.addon.DescribedAction
+import io.furryr.file.addon.api.FileIconBinding
+import io.furryr.file.addon.api.FileIconTint
+import io.furryr.file.addon.api.FolderIcons
 import io.furryr.file.addon.api.location.LocationStore
 import io.furryr.file.core.FileProvider
 import io.furryr.addon.remote.api.RemoteLocation
@@ -36,6 +39,16 @@ class RemoteAddon : Addon {
             }
         }
         RemoteStrings.install { key, args -> app.text(key, *args) }
+        for (scheme in listOf("ftp", "sftp", RemoteSchemes.SSH, RemoteSchemes.ALIST)) {
+            app.fileIcon(
+                FileIconBinding(
+                    directory = true,
+                    scheme = scheme,
+                    icon = FolderIcons.Cloud,
+                    tint = FileIconTint.Primary,
+                ),
+            )
+        }
         RemoteSecrets.configure(app.context, store)
         app.clearData {
             val providers = setOf("ftp", "sftp", RemoteSchemes.SSH, RemoteSchemes.ALIST)

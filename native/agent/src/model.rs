@@ -20,6 +20,22 @@ pub struct Message {
     /// transcript for display but is no longer sent to the provider.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compaction_summary: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task: Option<TaskBlock>,
+}
+
+impl Message {
+    pub fn report(task: TaskBlock, content: String) -> Self {
+        Self {
+            role: "background".into(),
+            content: Some(content),
+            task: Some(task),
+            reasoning_content: None,
+            tool_calls: None,
+            tool_call_id: None,
+            compaction_summary: None,
+        }
+    }
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -41,54 +57,19 @@ fn function_type() -> String {
     "function".to_owned()
 }
 
-impl Message {
-    pub fn user(content: impl Into<String>) -> Self {
-        Self::new("user", content)
-    }
-
-    fn new(role: &str, content: impl Into<String>) -> Self {
-        Self {
-            role: role.to_owned(),
-            content: Some(content.into()),
-            reasoning_content: None,
-            tool_calls: None,
-            tool_call_id: None,
-            compaction_summary: None,
-        }
-    }
-
-    pub fn content_text(&self) -> &str {
-        self.content.as_deref().unwrap_or_default()
-    }
-
-
-}
-
-/// Token usage reported by the provider for one request.
-#[derive(Clone, Copy, Default)]
-pub struct Usage {
-    pub prompt_tokens: u64,
-    pub completion_tokens: u64,
-    /// Context size reported after the request. Zero means "use prompt_tokens".
-    pub context_tokens: u64,
-}
-
-impl Usage {
-    pub fn context(&self) -> u64 {
-        if self.context_tokens > 0 {
-            self.context_tokens
-        } else {
-            self.prompt_tokens
-        }
-    }
-}
+pub use hub_client::fileagent::AgentUsage as Usage;
 
 /// Progress emitted by the tool loop for the terminal UI.
 #[derive(Clone)]
 pub enum AgentEvent {
+    TurnStarted,
+    Retry(hub_client::fileagent::AgentRetry),
     ReasoningDelta(String),
     AnswerDelta(String),
     ToolCalling,
+    ToolRunning(u64),
+    McpCall(hub_client::fileagent::AgentMcpCall),
+    McpCancel(u64),
     ToolCall {
         name: String,
         detail: String,
@@ -105,12 +86,11 @@ pub enum AgentEvent {
         ok: bool,
     },
     Usage(Usage),
-    ApprovalRequest {
-        id: u64,
-        name: String,
-        detail: String,
-        reason: String,
-    },
+    Task(hub_client::fileagent::AgentTask),
+    BackgroundReady,
+    ControlError(String),
+    ApprovalExpired(u64),
+    ApprovalRequest(hub_client::fileagent::AgentApprovalRequest),
     /// A previously queued mid-run prompt has entered the conversation.
     AcceptedPrompt(String),
     /// The agent summarized its context. Older messages stay visible.
@@ -129,6 +109,7 @@ pub enum Role {
     Reverted,
     /// The horizontal `Compaction` divider plus the model's summary.
     Compaction,
+    Task,
 }
 
 /// Live view of an exec tool call rendered as a shell-style block.
@@ -157,6 +138,27 @@ pub struct Entry {
     pub started: Option<std::time::Instant>,
     pub tool: Option<ToolBlock>,
     pub write: Option<WriteBlock>,
+    pub task: Option<TaskBlock>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct TaskBlock {
+    pub id: String,
+    pub title: String,
+    pub kind: String,
+    pub state: String,
+    pub delegated: bool,
+}
+
+impl TaskBlock {
+    pub fn status(&self) -> &'static str {
+        match self.state.as_str() {
+            "running" => "Running",
+            "cancelled" => "Stopped",
+            "completed" => "Done",
+            _ => "Failed",
+        }
+    }
 }
 
 impl Entry {
@@ -169,6 +171,7 @@ impl Entry {
             started: None,
             tool: None,
             write: None,
+            task: None,
         }
     }
 
@@ -235,5 +238,13 @@ impl Entry {
 
     pub fn compaction(summary: impl Into<String>) -> Self {
         Self::new(Role::Compaction, summary)
+    }
+
+    pub fn task(task: TaskBlock, content: String) -> Self {
+        Self {
+            started: (task.state == "running").then(std::time::Instant::now),
+            task: Some(task),
+            ..Self::new(Role::Task, content)
+        }
     }
 }

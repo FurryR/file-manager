@@ -40,7 +40,8 @@ This directory keeps the source-side F-Droid notes and a draft of the
   bison, gettext, gawk and a host C toolchain. These are installed through
   `sudo`/`prebuild`.
 - `gradle/wrapper/gradle-wrapper.jar` is a build tool, not shipped in the
-  APK; it is listed under `scanignore` for the source scanner.
+  APK; the source scanner removes wrapper scripts and the jar itself, so no
+  `scanignore` entry is needed.
 - Root and Shizuku are optional. `RequiresRoot` stays `false`.
 - The container root filesystem download happens only after the user creates
   a container; the AI agent only contacts the provider the user configures.

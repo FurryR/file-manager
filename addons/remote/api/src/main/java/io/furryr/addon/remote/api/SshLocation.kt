@@ -26,11 +26,11 @@ data class SshLocation(
         append(username).append('@')
         // IPv6 literals need brackets in a URI authority, otherwise the
         // address colons read as a port separator.
-        if (':' in host) append('[').append(host).append(']') else append(host)
+        if (':' in host) append('[').append(host.removeSurrounding("[", "]")).append(']') else append(host)
         if (port != 22) append(':').append(port)
     }
 
-    override val uri: String get() = "$scheme://$pathAuthority${normalizeRemotePath(basePath)}"
+    override val uri: String get() = "$scheme://$pathAuthority${normalizeRemotePath(basePath).replace("!", "!!")}"
 
     /**
      * SSH starts at the server root: the configured base path is a default

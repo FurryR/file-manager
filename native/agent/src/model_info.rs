@@ -7,11 +7,6 @@ pub struct ModelInfo {
     pub provider: Option<String>,
     pub context_window: Option<u64>,
     pub max_output: Option<u64>,
-    pub input_per_million: Option<f64>,
-    pub output_per_million: Option<f64>,
-    pub cache_read_per_million: Option<f64>,
-    pub cache_write_per_million: Option<f64>,
-    pub request_price: Option<f64>,
     /// Reasoning efforts the provider/model accepts. An empty list means the
     /// model has no configurable effort beyond the provider default.
     pub efforts: Vec<String>,
@@ -52,13 +47,6 @@ impl ModelCatalog {
                     .map(str::to_owned);
                 info.context_window = entry.get("context_window").and_then(as_u64);
                 info.max_output = entry.get("max_output").and_then(as_u64);
-                info.input_per_million = entry.get("input_per_million").and_then(Value::as_f64);
-                info.output_per_million = entry.get("output_per_million").and_then(Value::as_f64);
-                info.cache_read_per_million =
-                    entry.get("cache_read_per_million").and_then(Value::as_f64);
-                info.cache_write_per_million =
-                    entry.get("cache_write_per_million").and_then(Value::as_f64);
-                info.request_price = entry.get("request_price").and_then(Value::as_f64);
                 info.efforts = entry
                     .get("efforts")
                     .and_then(Value::as_array)
@@ -72,12 +60,18 @@ impl ModelCatalog {
                             .collect()
                     })
                     .unwrap_or_default();
-                info.thinking = entry.get("thinking").and_then(Value::as_bool).unwrap_or(false);
+                info.thinking = entry
+                    .get("thinking")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
                 info.tool_call = entry
                     .get("tool_call")
                     .and_then(Value::as_bool)
                     .unwrap_or(true);
-                info.vision = entry.get("vision").and_then(Value::as_bool).unwrap_or(false);
+                info.vision = entry
+                    .get("vision")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
             }
         }
         if catalog.models.is_empty() {

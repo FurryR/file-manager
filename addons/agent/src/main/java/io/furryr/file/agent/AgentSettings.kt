@@ -40,6 +40,7 @@ object AgentSettings {
         val kind: String = AGENT_PROVIDER_COMPATIBLE,
         val models: List<AgentModelConfig> = emptyList(),
         val type: String = "",
+        val pricingGroup: String = "",
     )
 
     /** A remote (Streamable HTTP) MCP server. Local stdio servers are configured
@@ -86,6 +87,8 @@ object AgentSettings {
                         kind = item.kind,
                         models = item.models,
                         wellKnown = catalogPricing(item),
+                        newApi = item.type == "new_api",
+                        pricingGroup = item.pricingGroup,
                     )
                 },
             )
@@ -160,6 +163,7 @@ object AgentSettings {
                 kind = item.optString("kind").ifBlank { AGENT_PROVIDER_COMPATIBLE },
                 models = readModels(item.optJSONArray("models")),
                 type = item.optString("type"),
+                pricingGroup = item.optString("pricing_group"),
             )
         }
     }
@@ -527,6 +531,7 @@ object AgentSettings {
                     .put("base_url", provider.baseUrl)
                     .put("kind", provider.kind)
                     .put("type", provider.type)
+                    .put("pricing_group", provider.pricingGroup)
                     .put("models", writeModels(provider.models))
                     .put(
                         "api_key",
@@ -546,10 +551,8 @@ object AgentSettings {
                 id = id,
                 contextWindow = item.optLong("context_window", 0L),
                 maxOutput = item.optLong("max_output", 0L),
-                inputPerMillion = item.optDouble("input_per_million", 0.0),
-                outputPerMillion = item.optDouble("output_per_million", 0.0),
-                cacheReadPerMillion = item.optDouble("cache_read_per_million", 0.0),
-                cacheWritePerMillion = item.optDouble("cache_write_per_million", 0.0),
+                rates = item.rates(),
+                manualPricing = item.optBoolean("manual_pricing"),
                 thinking = item.optBoolean("thinking", false),
                 toolCall = item.optBoolean("tool_call", true),
                 vision = item.optBoolean("vision", false),
@@ -569,10 +572,8 @@ object AgentSettings {
                     .put("id", model.id)
                     .put("context_window", model.contextWindow)
                     .put("max_output", model.maxOutput)
-                    .put("input_per_million", model.inputPerMillion)
-                    .put("output_per_million", model.outputPerMillion)
-                    .put("cache_read_per_million", model.cacheReadPerMillion)
-                    .put("cache_write_per_million", model.cacheWritePerMillion)
+                    .putRates(model.rates)
+                    .put("manual_pricing", model.manualPricing)
                     .put("thinking", model.thinking)
                     .put("tool_call", model.toolCall)
                     .put("vision", model.vision)
@@ -605,6 +606,8 @@ object AgentSettings {
             promptTokens = usage.optLong("prompt_tokens", 0L),
             completionTokens = usage.optLong("completion_tokens", 0L),
             requests = usage.optLong("requests", 0L),
+            costUsd = usage.optDouble("cost_usd", 0.0),
+            pricedRequests = usage.optLong("priced_requests"),
         )
     }
 
@@ -626,7 +629,9 @@ object AgentSettings {
                             .put("context_tokens", usage.contextTokens)
                             .put("prompt_tokens", usage.promptTokens)
                             .put("completion_tokens", usage.completionTokens)
-                            .put("requests", usage.requests),
+                            .put("requests", usage.requests)
+                            .put("cost_usd", usage.costUsd)
+                            .put("priced_requests", usage.pricedRequests),
                     )
                     .put("messages", session.messages)
                     .toString(),

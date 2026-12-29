@@ -6,6 +6,7 @@ import io.furryr.file.addon.api.PageIcon
 
 import io.furryr.file.core.FileProvider
 import io.furryr.file.core.MetadataProvider
+import io.furryr.file.core.Path
 import io.furryr.file.core.ProviderFeature
 import io.furryr.file.core.SystemAccounts
 import io.furryr.file.core.VFolder
@@ -58,7 +59,6 @@ internal class SshProvider(
             locationId = locationId,
             decode = { RemoteLocations.decodeSsh(it) },
             encode = { RemoteLocations.encodeSsh(it as SshLocation) },
-            rebuild = ::rebuildRemote,
         ).asEdit()
     }
 
@@ -70,7 +70,6 @@ internal class SshProvider(
             locationId = locationId,
             decode = { RemoteLocations.decodeSsh(it) },
             encode = { RemoteLocations.encodeSsh(it as SshLocation) },
-            rebuild = ::rebuildRemote,
         )
         return editor.save(values)
     }
@@ -107,7 +106,7 @@ internal class SshProvider(
                     }
 
                     override suspend fun delete(): Result<Unit> =
-                        store.delete(RemoteSchemes.SSH, location.id)
+                        store.delete(RemoteSchemes.SSH, location.id).onSuccess { RemoteProviders.forget(location.id) }
                 },
             )
         }
@@ -129,7 +128,7 @@ internal class SshProvider(
                 validName(entry.name)
                 FileEntry(
                     name = entry.name,
-                    path = "${RemoteSchemes.SSH}://${location.pathAuthority}${remote.trimEnd('/')}/${entry.name}",
+                    path = location.entryUri + (remote.trim('/') + "/" + entry.name).trimStart('/').replace("!", "!!"),
                     isDirectory = entry.isDirectory,
                     modifiedAt = entry.modifiedAt,
                     isSymlink = entry.isSymlink,
@@ -153,6 +152,7 @@ internal class SshProvider(
             ProviderStat(
                 exists = info != null,
                 isDirectory = info?.isDirectory == true,
+                canCreateChildren = info?.isDirectory == true && client.canWrite(remote),
                 totalBytes = space?.first ?: info?.size ?: 0,
                 usableBytes = space?.second ?: 0,
                 size = info?.size ?: 0,
@@ -176,6 +176,11 @@ internal class SshProvider(
         SshExecBackend(location).delete(mutablePath(remote))
     }
 
+    override suspend fun prepareMoveSource(path: String, directory: Boolean) =
+        remoteRemoval(path, directory, ::resolve) { location, remote ->
+            SshExecBackend(location).removeMovedEntry(remote, directory)
+        }
+
     override suspend fun rename(path: String, newName: String): Result<Unit> = io {
         val (location, remote) = resolve(path)
         SshExecBackend(location).rename(mutablePath(remote), validName(newName))
@@ -188,15 +193,26 @@ internal class SshProvider(
         SshExecBackend(location).prepareReplacement(mutablePath(source), mutablePath(target))
     }
 
-    override suspend fun open(path: String, mode: OpenMode): Result<FileSource> = io {
+    override suspend fun open(path: String, mode: OpenMode): Result<FileSource> = openRemote {
         val (location, remote) = resolve(path)
         val client = SshExecBackend(location)
-        val display = "${RemoteSchemes.SSH}://${location.pathAuthority}$remote"
-        if (mode == OpenMode.WRITE) {
+        val display = location.entryUri + remote.trimStart('/').replace("!", "!!")
+        if (mode != OpenMode.READ) {
+            mutablePath(remote)
             val file = newCache()
-            return@io try {
-                mutablePath(remote)
-                SeekableCacheFileSource(file, mode, display, commit = { input, length -> client.uploadStream(remote, input, length) })
+            return@openRemote try {
+                SeekableCacheFileSource(
+                    file, mode, display,
+                    commit = { input, length ->
+                        check(resolve(path).first == location) { "Connection changed during transfer" }
+                        client.uploadStream(remote, input, length)
+                    },
+                    preload = if (mode == OpenMode.READ_WRITE) { target ->
+                        val info = client.stat(remote) ?: throw FileNotFoundException(remote)
+                        require(!info.isDirectory && !info.isSymlink) { "Cannot replace a directory or symbolic link" }
+                        client.openRead(remote, info.size).use { it.copyBytes(target) {} }
+                    } else null,
+                )
             } catch (failure: Throwable) {
                 file.delete()
                 throw failure
@@ -207,11 +223,14 @@ internal class SshProvider(
         client.openRead(remote, info.size)
     }
 
-    override fun copy(from: String, to: String, isCopy: Boolean): Flow<CopyProgress> = flow {
-        require(from != to) { "Source and destination are the same file" }
-        val source = open(from, OpenMode.READ).getOrThrow()
-        source.use { copy(it, to, isCopy).collect { progress -> emit(progress) } }
-    }.flowOn(Dispatchers.IO)
+    override fun transferPath(path: Path): Path {
+        if (path.host == null) return path
+        val (location, remote) = resolve(innerPath(path))
+        return sshTransferPath(location.host, location.port, remote)
+    }
+
+    override fun copy(from: String, to: String, isCopy: Boolean) =
+        copyRemote(from, to, isCopy, ::resolve) { a, b -> a.host.equals(b.host, true) && a.port == b.port }
 
     override fun copy(src: FileSource, destPath: String, isCopy: Boolean): Flow<CopyProgress> = flow {
         val (location, remote) = resolve(destPath)
@@ -239,33 +258,7 @@ internal class SshProvider(
             emit(CopyProgress(total, total, remote, true, isCopy))
             return@flow
         }
-        val staged = newCache()
-        val target = try {
-            SeekableCacheFileSource(
-                staged,
-                OpenMode.WRITE,
-                commit = { input, length -> client.uploadStream(remote, input, length) },
-            )
-        } catch (failure: Throwable) {
-            staged.delete()
-            throw failure
-        }
-        try {
-            var offset = 0L
-            while (true) {
-                interrupted()
-                val bytes = src.readChunk(offset, 256 * 1024)
-                if (bytes.isEmpty()) break
-                target.writeAt(offset, bytes)
-                offset += bytes.size
-                emit(CopyProgress(src.size, offset, remote, false, isCopy))
-            }
-            interrupted()
-            target.close()
-            emit(CopyProgress(offset, offset, remote, true, isCopy))
-        } finally {
-            runCatching { target.close() }
-        }
+        copyStaged(src, destPath, isCopy).collect { emit(it) }
     }.flowOn(Dispatchers.IO)
 
     override suspend fun setMode(
@@ -329,9 +322,9 @@ internal class SshProvider(
         if (node.provider !== this) return null
         val target = cwd.path
         val remote = node.path
-        if (remote.scheme != target.scheme) return null
+        if (target.host == null || remote.scheme != target.scheme || remote.isViewed) return null
         if (remote.userInfo != target.userInfo) return null
-        if (remote.host != target.host || remote.port != target.port) return null
+        if (!target.host.equals(remote.host, true) || (remote.port ?: 22) != (target.port ?: 22)) return null
         return "/" + remote.segmentList.joinToString("/")
     }
 
@@ -342,8 +335,13 @@ internal class SshProvider(
         require(path != "/") { "Select a remote connection first" }
         val inner = path.trimStart('/')
         val authority = inner.substringBefore('/')
-        val location = candidates().firstOrNull { it.id == authority }
-            ?: candidates().firstOrNull { it.pathAuthority == authority }
+        val locations = candidates()
+        val address = Path.parse("ssh://$authority/")
+        val location = locations.firstOrNull { it.id == authority }
+            ?: locations.firstOrNull {
+                it.username == address.userInfo && it.port == (address.port ?: 22) &&
+                    uriHost(it.host).equals(address.host, ignoreCase = true)
+            }
             ?: error("Remote connection $authority no longer exists; edit the location")
         return location to normalizeRemotePath(if ('/' in inner) "/" + inner.substringAfter('/') else "/")
     }

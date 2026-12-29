@@ -1,6 +1,23 @@
 package io.furryr.addon.remote
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Button
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
 import io.furryr.file.addon.api.RendererContext
 import io.furryr.file.addon.api.RendererErrorPresentation
 import io.furryr.file.core.exception.ErrorPresentation
@@ -46,8 +63,33 @@ internal class AlistDirectoryPasswordRequired(
     val locationId: String,
     val directory: String,
 ) : PresentableException("AList directory password required: $directory") {
-    override val presentation: ErrorPresentation =
-        ErrorPresentation.Message(RemoteStrings.text("remote_directory_password_title"))
+    override val presentation: ErrorPresentation = object : RendererErrorPresentation(
+        RemoteStrings.text("remote_directory_password_title"),
+    ) {
+        @Composable
+        override fun Content(ctx: RendererContext, retry: () -> Unit) {
+            var password by remember(this) { mutableStateOf("") }
+            Column(
+                Modifier.fillMaxSize().padding(24.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(RemoteStrings.text("remote_directory_password_title"))
+                Text(directory)
+                OutlinedTextField(
+                    value = password, onValueChange = { password = it }, singleLine = true,
+                    label = { Text(RemoteStrings.text("identity_password")) },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    visualTransformation = PasswordVisualTransformation(),
+                )
+                Button(enabled = password.isNotEmpty(), onClick = {
+                    AlistDirectoryPasswords.put(locationId, directory, password)
+                    password = ""
+                    retry()
+                }) { Text(RemoteStrings.text("confirm")) }
+            }
+        }
+    }
 }
 
 /** SSH host key must be accepted before the provider connects. */

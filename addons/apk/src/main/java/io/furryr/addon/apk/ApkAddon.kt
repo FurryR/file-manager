@@ -3,6 +3,9 @@ package io.furryr.addon.apk
 import io.furryr.file.addon.App
 import io.furryr.file.addon.Addon
 import io.furryr.file.addon.api.FactoryBinding
+import io.furryr.file.addon.api.FileIconBinding
+import io.furryr.file.addon.api.FileIconTint
+import io.furryr.file.addon.api.FilePreviewBinding
 import io.furryr.addon.apk.api.ApkText
 import io.furryr.addon.apk.api.ApkIcons
 import io.furryr.file.addon.api.PageIcon
@@ -20,6 +23,19 @@ class ApkAddon : Addon {
             FactoryBinding(
                 mime = "application/vnd.android.package-archive",
                 bind = { ApkOpener(app.text("apk_info")) },
+            ),
+        )
+        app.fileIcon(
+            FileIconBinding(
+                mime = "application/vnd.android.package-archive",
+                icon = ApkIcons.Android,
+                tint = FileIconTint.Secondary,
+            ),
+        )
+        app.filePreview(
+            FilePreviewBinding(
+                mime = "application/vnd.android.package-archive",
+                provider = ApkPreviewProvider(),
             ),
         )
         app.actions("drawer.tools", object : io.furryr.file.addon.Action,

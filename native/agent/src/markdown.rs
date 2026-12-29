@@ -21,6 +21,10 @@ pub struct Rendered {
 
 const EXEC_LEFT_PAD: usize = 3;
 const EXEC_RIGHT_PAD: usize = 2;
+/// One bar, two spaces before the text and two after it, including on narrow terminals.
+pub(crate) fn block_width(width: usize) -> usize {
+    width.saturating_sub(EXEC_LEFT_PAD + EXEC_RIGHT_PAD).max(1)
+}
 const EXEC_PREVIEW_LINES: usize = 8;
 const EXEC_EXPANDED_LINES: usize = 400;
 const EXEC_PREVIEW_BYTES: usize = 64 * 1024;
@@ -57,7 +61,10 @@ pub fn render(entries: &[Entry], width: usize, spinner: usize) -> Rendered {
             }
             Role::Error => render_error(&mut output, &entry.content, width),
             Role::Reverted => render_reverted(&mut output, &entry.content, width),
-            Role::Compaction => render_compaction(&mut output, &entry.content, width),
+            Role::Compaction | Role::Task => {
+                reasoning_headers.push((output.len(), index));
+                render_card(&mut output, entry, width);
+            }
         }
     }
     Rendered {
@@ -67,14 +74,18 @@ pub fn render(entries: &[Entry], width: usize, spinner: usize) -> Rendered {
     }
 }
 
+pub fn render_retry(output: &mut Vec<Line<'static>>, reason: &str, width: usize) {
+    output.push(Line::default());
+    output.extend(wrap_segments(
+        &[(theme::warn(), sanitize(reason))],
+        width,
+        true,
+    ));
+}
+
 fn render_user(output: &mut Vec<Line<'static>>, content: &str, width: usize) {
     let start = output.len();
-    render_entry(
-        output,
-        content,
-        width.saturating_sub(3).max(1),
-        theme::user(),
-    );
+    render_entry(output, content, block_width(width), theme::user());
     if output.len() > start {
         let text: String = output[start]
             .spans
@@ -121,12 +132,14 @@ fn user_line(mut line: Line<'static>, width: usize) -> Line<'static> {
 
 fn render_error(output: &mut Vec<Line<'static>>, content: &str, width: usize) {
     let start = output.len();
-    render_entry(
-        output,
-        content,
-        width.saturating_sub(3).max(1),
-        theme::error(),
-    );
+    // Provider diagnostics and request IDs are literal text, including `_` and `*`.
+    for line in content.lines() {
+        output.extend(wrap_segments(
+            &[(theme::error(), sanitize(line))],
+            block_width(width),
+            true,
+        ));
+    }
     output.insert(start, Line::default());
     for line in &mut output[start..] {
         *line = error_line(std::mem::take(line), width);
@@ -162,34 +175,79 @@ fn render_reverted(output: &mut Vec<Line<'static>>, content: &str, width: usize)
         let mut spans = vec![
             Span::styled("┃", Style::new().fg(theme::MUTED).bg(theme::BLOCK_BG)),
             Span::styled("  ", theme::exec()),
-            Span::styled(fit(line, width.saturating_sub(EXEC_LEFT_PAD)), style),
+            Span::styled(fit(line, block_width(width)), style),
         ];
         let used: usize = spans
             .iter()
             .map(|span| UnicodeWidthStr::width(span.content.as_ref()))
             .sum();
-        if used < width.saturating_sub(EXEC_RIGHT_PAD) {
-            spans.push(Span::styled(
-                " ".repeat(width - EXEC_RIGHT_PAD - used),
-                theme::exec(),
-            ));
+        if used < width {
+            spans.push(Span::styled(" ".repeat(width - used), theme::exec()));
         }
         output.push(Line::from(spans).style(theme::exec()));
     }
 }
 
-fn render_compaction(output: &mut Vec<Line<'static>>, summary: &str, width: usize) {
-    let width = width.max(1);
-    let label = " Compaction ";
-    let label_width = UnicodeWidthStr::width(label);
-    let side = width.saturating_sub(label_width) / 2;
-    output.push(Line::from(vec![
-        Span::styled("─".repeat(side), theme::muted()),
-        Span::styled(label.to_owned(), theme::warn()),
-        Span::styled("─".repeat(width.saturating_sub(side + label_width)), theme::muted()),
-    ]));
-    output.push(Line::default());
-    render_entry(output, summary, width, theme::text());
+fn render_card(output: &mut Vec<Line<'static>>, entry: &Entry, width: usize) {
+    let arrow = if entry.expanded { "▾" } else { "▸" };
+    let (label, style) = if let Some(task) = &entry.task {
+        let style = match task.state.as_str() {
+            "running" => theme::tool_active(),
+            "cancelled" => theme::muted(),
+            "completed" => theme::accent(),
+            _ => theme::error(),
+        };
+        (
+            format!(
+                "{arrow} #{} {} · {} · {}",
+                task.id,
+                task.status(),
+                task.kind,
+                task.title
+            ),
+            style,
+        )
+    } else {
+        (
+            format!(
+                "{arrow} Context compacted · {} lines",
+                entry.content.lines().count()
+            ),
+            theme::warn(),
+        )
+    };
+    output.push(Line::from(Span::styled(fit(&label, width), style)));
+    if entry.expanded {
+        let start = output.len();
+        if entry.task.as_ref().is_some_and(|task| task.kind == "shell") {
+            for line in sanitize(&entry.content).lines() {
+                output.extend(wrap_segments(
+                    &[(theme::text(), line.to_owned())],
+                    width.saturating_sub(2),
+                    false,
+                ));
+            }
+        } else {
+            render_entry(
+                output,
+                &entry.content,
+                width.saturating_sub(2),
+                theme::text(),
+            );
+        }
+        for line in &mut output[start..] {
+            line.spans.insert(0, Span::styled("│ ", theme::muted()));
+        }
+    } else if let Some(preview) = entry
+        .content
+        .lines()
+        .find(|line| !line.trim().is_empty() && !line.trim_start().starts_with('#'))
+    {
+        output.push(Line::from(Span::styled(
+            fit(&format!("  {}", preview.trim()), width),
+            theme::muted(),
+        )));
+    }
 }
 
 fn render_tool(
@@ -322,7 +380,10 @@ fn render_tool(
         } else {
             theme::muted()
         };
-        output.push(exec_block_line(vec![Span::styled(label, style)], width));
+        output.push(exec_block_line(
+            vec![Span::styled(fit(label, block_width(width)), style)],
+            width,
+        ));
         output.push(exec_block_line(Vec::new(), width));
         headers.extend((block_start..output.len()).map(|line| (line, index)));
     }
@@ -414,11 +475,8 @@ fn exec_block_line(mut spans: Vec<Span<'static>>, width: usize) -> Line<'static>
         .iter()
         .map(|span| UnicodeWidthStr::width(span.content.as_ref()))
         .sum();
-    // Leave a right margin so code and exec blocks never touch the terminal
-    // edge. The background spans the content plus that breathing room only.
-    let target = width.saturating_sub(EXEC_RIGHT_PAD).max(used);
-    if used < target {
-        line.push(Span::styled(" ".repeat(target - used), theme::exec()));
+    if used < width {
+        line.push(Span::styled(" ".repeat(width - used), theme::exec()));
     }
     Line::from(line).style(theme::exec())
 }
@@ -461,7 +519,7 @@ fn exec_marked(
 }
 
 fn plain_lines(text: &str, width: usize, style: Style, limit: usize) -> (Vec<Line<'static>>, bool) {
-    let inner = width.saturating_sub(EXEC_LEFT_PAD + EXEC_RIGHT_PAD).max(1);
+    let inner = block_width(width);
     let clean = sanitize(text);
     let mut source: Vec<&str> = clean.split('\n').collect();
     while source.last() == Some(&"") {
@@ -485,7 +543,7 @@ fn plain_lines(text: &str, width: usize, style: Style, limit: usize) -> (Vec<Lin
 /// Walking backwards from the final logical line keeps live exec rendering
 /// cheap even when the command has produced a lot of output.
 fn tail_lines(text: &str, width: usize, style: Style, limit: usize) -> (Vec<Line<'static>>, bool) {
-    let inner = width.saturating_sub(EXEC_LEFT_PAD + EXEC_RIGHT_PAD).max(1);
+    let inner = block_width(width);
     let clean = sanitize(text);
     let mut source: Vec<&str> = clean.split('\n').collect();
     while source.last() == Some(&"") {
@@ -519,12 +577,7 @@ pub fn queued(messages: &[String], width: usize) -> Vec<Line<'static>> {
     for message in messages {
         output.push(Line::default());
         let start = output.len();
-        render_entry(
-            &mut output,
-            message,
-            width.saturating_sub(3).max(1),
-            theme::muted(),
-        );
+        render_entry(&mut output, message, block_width(width), theme::muted());
         output.insert(start, Line::default());
         for line in &mut output[start..] {
             let used: usize = line
@@ -539,10 +592,7 @@ pub fn queued(messages: &[String], width: usize) -> Vec<Line<'static>> {
             spans.extend(line.spans.iter().cloned());
             let used = used + 3;
             if used < width {
-                spans.push(Span::styled(
-                    " ".repeat(width - used),
-                    theme::user(),
-                ));
+                spans.push(Span::styled(" ".repeat(width - used), theme::user()));
             }
             *line = Line::from(spans).style(theme::user());
         }
@@ -551,16 +601,19 @@ pub fn queued(messages: &[String], width: usize) -> Vec<Line<'static>> {
 }
 
 pub(crate) fn fit(text: &str, width: usize) -> String {
+    if width == 0 {
+        return String::new();
+    }
     let clean = sanitize(text).replace('\n', " ");
-    let width = width.max(1);
+    if UnicodeWidthStr::width(clean.as_str()) <= width {
+        return clean;
+    }
     let mut output = String::new();
     let mut used = 0usize;
     for grapheme in clean.graphemes(true) {
         let cell = UnicodeWidthStr::width(grapheme);
-        if used + cell > width {
-            if used < width {
-                output.push('…');
-            }
+        if used + cell >= width {
+            output.push('…');
             break;
         }
         output.push_str(grapheme);
@@ -599,7 +652,10 @@ fn render_reasoning(
         theme::reasoning()
     };
     headers.push((output.len(), index));
-    output.push(Line::from(Span::styled(format!("{sign}{label}"), style)));
+    output.push(Line::from(Span::styled(
+        fit(&format!("{sign}{label}"), width),
+        style,
+    )));
     if entry.expanded {
         output.push(Line::default());
         let start = output.len();

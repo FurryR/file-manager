@@ -1,57 +1,23 @@
 package io.furryr.addon.browser.http
 
-import org.json.JSONObject
 import java.io.File
 import java.security.MessageDigest
 
 /**
  * Disk block cache for one remote resource.
  *
- * Blocks live under `cacheDir/http-blocks/<sha256(url)>/<index>.blk` next to a
- * `meta.json` naming the size and validator the blocks were fetched with. A
- * resource without an ETag or Last-Modified gets no cache at all: without a
- * validator a changed file would silently splice new bytes into old blocks.
- *
- * The directory is disposable: the system may clear `cacheDir` at any time, and
- * [prepare] wipes it whenever the validator or size no longer matches.
+ * Each request context and representation has its own directory. A late write
+ * from an older handle must never replace a block of the current version.
  */
 internal class HttpBlockCache(
     root: File,
-    url: String,
+    requestKey: String,
     private val size: Long,
-    private val etag: String?,
-    private val lastModified: String?,
+    validator: String,
 ) {
-    private val dir = File(root, digest(url))
-    private val meta = File(dir, "meta.json")
-    private val usable = !etag.isNullOrBlank() || !lastModified.isNullOrBlank()
-
-    /** True when this resource may use the disk cache. */
-    val enabled: Boolean get() = usable && size > 0L
-
-    /** Wipe the directory when it holds another version of the resource. */
-    fun prepare() {
-        if (!enabled) return
-        val stored = runCatching { JSONObject(meta.readText()) }.getOrNull()
-        val same = stored != null &&
-            stored.optLong("size") == size &&
-            stored.optString("etag") == etag.orEmpty() &&
-            stored.optString("lastModified") == lastModified.orEmpty()
-        if (same) return
-        dir.deleteRecursively()
-        if (dir.mkdirs()) {
-            meta.writeText(
-                JSONObject()
-                    .put("size", size)
-                    .put("etag", etag.orEmpty())
-                    .put("lastModified", lastModified.orEmpty())
-                    .toString(),
-            )
-        }
-    }
+    private val dir = File(root, digest("$requestKey\u0000$size\u0000$validator"))
 
     fun read(index: Long): ByteArray? {
-        if (!enabled) return null
         val file = blockFile(index)
         val bytes = runCatching { file.readBytes() }.getOrNull() ?: return null
         val expected = expectedSize(index)
@@ -60,24 +26,26 @@ internal class HttpBlockCache(
             return null
         }
         // Touch so an eviction sweep keeps blocks that are still in use.
-        runCatching { file.setLastModified(System.currentTimeMillis()) }
+        runCatching { dir.setLastModified(System.currentTimeMillis()) }
         return bytes
     }
 
     fun write(index: Long, bytes: ByteArray) {
-        if (!enabled) return
         runCatching {
             if (!dir.isDirectory && !dir.mkdirs()) return
             val file = blockFile(index)
-            val temporary = File(dir, "${file.name}.tmp")
-            temporary.writeBytes(bytes)
-            if (!temporary.renameTo(file)) temporary.delete()
+            val temporary = File.createTempFile("blk-", ".tmp", dir)
+            try {
+                temporary.writeBytes(bytes)
+                temporary.renameTo(file)
+            } finally {
+                temporary.delete()
+            }
         }
     }
 
     /** Drop every block of this resource, e.g. after the server changed it. */
     fun clear() {
-        if (!enabled) return
         runCatching { dir.deleteRecursively() }
     }
 

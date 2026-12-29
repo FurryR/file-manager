@@ -12,6 +12,7 @@ use crate::model_info::{ModelCatalog, ModelInfo};
 mod events;
 mod popup;
 mod prompt;
+mod tasks;
 mod view;
 
 pub use popup::Popup;
@@ -19,20 +20,34 @@ use popup::{PopupAction, PopupKind};
 
 pub const HELP: &str = "agent - terminal AI chat configured in the file manager
 
-Enter: send   Shift+Enter / Ctrl+J: newline   Esc: stop the run and its commands   Ctrl+C: cancel request / exit   Ctrl+Q: exit
+Enter: send   Shift+Enter / Ctrl+J: newline   Esc twice: stop foreground   Ctrl+C: cancel / exit   Ctrl+Q: exit and stop all
 Enter while a request runs: hand it to the running turn, inserted after the current tool call
 Left/Right/Home/End: move   Up/Down: previous/next line; at first/last line: prompt history   Ctrl+U: clear input   Ctrl+W: delete word
 PageUp/PageDown, Ctrl/Shift+Up/Down, mouse wheel: scroll   click a Thought header: toggle thinking
 Ctrl+P: commands   /models: switch model (type to search)   /effort: reasoning effort
-/compact: summarize without hiding history   /clear: clear   /undo: interrupt and revert
+/compact: summarize   /summary: toggle latest summary   /clear: clear   /undo: interrupt and revert
+/bg <command>: start a background shell job   /agent <prompt>: start a read-only investigation
+Manual job reports stay in this terminal's history. Model-delegated results can trigger an automatic reply.
+Ctrl+B: move the running tool to the background   /tasks: list tasks   Enter: show output   x: stop selected
+/tasks <id>: show output   /stop <id>: cancel
+Tasks keep running across prompts. Leaving the conversation stops unfinished tasks.
+Default approval mode: Settings → Terminal. Ask prompts for shell commands; Auto allows routine read-only commands.
+YOLO approves all tool requests, including file deletion. /yolo only changes this conversation.
+Cost: session total in USD. A trailing + means some requests have no price.
+Approval: arrows or Tab to select, Enter to confirm, Esc to deny one call, PgUp/PgDn to inspect. Session grants match identical arguments.
 /redo: restore it   /new: new conversation   /sessions: switch conversation
-/yolo: auto-approve every tool in this terminal
+/yolo: toggle approval of all requests in this conversation
 /help: shortcuts   /exit: exit
 
 Configure an AI provider in the app's settings first.";
 
-pub const COMMANDS: [(&str, &str); 11] = [
+pub const COMMANDS: [(&str, &str); 16] = [
+    ("/tasks", "List background tasks"),
+    ("/bg", "Run a shell command in background"),
+    ("/agent", "Start a read-only subagent"),
+    ("/stop", "Cancel a task by ID"),
     ("/compact", "Summarize the conversation into a new context"),
+    ("/summary", "Toggle latest summary"),
     ("/effort", "Switch reasoning effort"),
     ("/models", "Switch model"),
     ("/new", "Start a new conversation"),
@@ -40,7 +55,7 @@ pub const COMMANDS: [(&str, &str); 11] = [
     ("/undo", "Revert the last message"),
     ("/redo", "Restore the reverted message"),
     ("/clear", "Clear the conversation"),
-    ("/yolo", "Auto-approve every tool in this terminal"),
+    ("/yolo", "Toggle automatic approval"),
     ("/help", "Show keyboard shortcuts"),
     ("/exit", "Exit the agent"),
 ];
@@ -55,43 +70,60 @@ pub enum Action {
     Cancel,
     /// Cancel the current run, then persist the restored history.
     CancelAndPersist(Vec<Message>),
-    Submit(Vec<Message>),
+    Submit(String),
+    Task(hub_client::fileagent::agent_task_control::Action),
     /// A prompt typed while a run is working. It goes to the agent loop right
     /// away and is spliced into the conversation at the next gap, instead of
     /// waiting for the run to finish.
     Steer(String),
-    Compact(Vec<Message>),
+    Compact,
     PersistSelection,
     PersistHistory(Vec<Message>),
     ListSessions,
-    SelectSession { id: String, title: String },
+    SelectSession {
+        id: String,
+        title: String,
+    },
     NewSession,
-    Approval { id: u64, allow: bool },
+    Approval {
+        id: u64,
+        allow: bool,
+        remember: bool,
+    },
 }
 
 /// The input block becomes this confirmation while a tool call is waiting.
 pub struct ApprovalState {
     pub id: u64,
+    pub task_id: String,
     pub name: String,
     pub detail: String,
     pub reason: String,
     pub selected: usize,
     pub confirm_always: bool,
+    pub page: usize,
+    pub pages: usize,
+    pub opened: Instant,
+    pub visible: bool,
 }
 
-/// Session token accounting, persisted by the app and restored on attach.
-#[derive(Clone, Copy, Default)]
-pub struct UsageState {
-    pub context_tokens: u64,
-    pub prompt_tokens: u64,
-    pub completion_tokens: u64,
-    pub requests: u64,
-}
-
-pub const APPROVAL_BUTTONS: [&str; 3] = ["Allow multiple", "Allow once", "Deny"];
+pub const APPROVAL_BUTTONS: [&str; 3] = ["Once", "Session", "Deny"];
 
 struct Pending {
     started: Instant,
+    retry: Option<(hub_client::fileagent::AgentRetry, Instant)>,
+    // Indices created by the current model attempt. Background events can interleave.
+    draft: Vec<usize>,
+}
+
+impl Pending {
+    fn new() -> Self {
+        Self {
+            started: Instant::now(),
+            retry: None,
+            draft: Vec::new(),
+        }
+    }
 }
 
 struct UndoState {
@@ -115,6 +147,7 @@ pub struct App {
     prompt_draft: String,
     input: Input,
     pending: Option<Pending>,
+    resume_ready: bool,
     revision: u64,
     follow: bool,
     scroll: usize,
@@ -129,22 +162,17 @@ pub struct App {
     tool_headers: Vec<(usize, usize)>,
     thinking_frame: usize,
     active_tool: Option<usize>,
+    running_execution: Option<u64>,
     calling_tool: Option<usize>,
     undo: Vec<UndoState>,
     redo: Vec<UndoState>,
     compact_snapshot: Option<UndoState>,
     cwd: String,
-    context_tokens: u64,
-    prompt_tokens: u64,
-    completion_tokens: u64,
-    requests: u64,
+    usage: crate::model::Usage,
     popup: Option<Popup>,
-    /// Auto-approve every approval request in this terminal. Never sent to the
-    /// hub; the TUI answers requests as they arrive.
-    yolo: bool,
-    /// Rules accepted with "Allow multiple": tool name plus the path/command it
-    /// asked about, so the same access is not asked twice in this session.
-    allow_rules: Vec<String>,
+    default_approval_mode: hub_client::fileagent::AgentApprovalMode,
+    /// `/yolo` is local to the current conversation, including across undo/redo.
+    yolo_override: Option<bool>,
     pub approval: Option<ApprovalState>,
     /// Prompts typed while a run is working and not yet inserted by the agent.
     /// They are drawn below the newest transcript line with a grey marker.
@@ -152,10 +180,6 @@ pub struct App {
     esc_armed: bool,
     command_selection: usize,
     command_done: bool,
-}
-
-pub(super) fn approval_rule(name: &str, detail: &str) -> String {
-    format!("{name}\u{0}{detail}")
 }
 
 fn tool_line(name: &str, detail: &str) -> String {
@@ -177,16 +201,40 @@ fn tool_arrow(name: &str) -> &'static str {
 
 fn tool_info(name: &str, arguments: &str) -> (String, Option<String>, Option<String>) {
     let args = serde_json::from_str::<serde_json::Value>(arguments).unwrap_or_default();
-    let command = args.get("command").and_then(|value| value.as_str()).map(str::to_owned);
+    let command = args
+        .get("command")
+        .and_then(|value| value.as_str())
+        .map(str::to_owned);
     let detail = match name {
-        "read" | "write" => args.get("path").and_then(|value| value.as_str()).unwrap_or("?").to_owned(),
-        "glob" => args.get("pattern").and_then(|value| value.as_str()).unwrap_or("?").to_owned(),
+        "read" | "write" => args
+            .get("path")
+            .and_then(|value| value.as_str())
+            .unwrap_or("?")
+            .to_owned(),
+        "glob" => args
+            .get("pattern")
+            .and_then(|value| value.as_str())
+            .unwrap_or("?")
+            .to_owned(),
         "copy" => format!(
             "{} -> {}",
-            args.get("from").and_then(|value| value.as_str()).unwrap_or("?"),
-            args.get("to").and_then(|value| value.as_str()).unwrap_or("?"),
+            args.get("from")
+                .and_then(|value| value.as_str())
+                .unwrap_or("?"),
+            args.get("to")
+                .and_then(|value| value.as_str())
+                .unwrap_or("?"),
         ),
         "exec" => command.clone().unwrap_or_default(),
+        "subagent" => args
+            .get("description")
+            .and_then(|v| v.as_str())
+            .unwrap_or("Background task")
+            .to_owned(),
+        "background_list" => String::new(),
+        "background_output" | "background_cancel" => {
+            args["task_id"].as_str().unwrap_or("?").to_owned()
+        }
         "list_targets" => String::new(),
         _ => arguments.replace('\n', " ").chars().take(120).collect(),
     };
@@ -196,7 +244,11 @@ fn tool_info(name: &str, arguments: &str) -> (String, Option<String>, Option<Str
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .map(str::to_owned);
-    (detail, description, command)
+    (
+        detail,
+        description,
+        command.filter(|_| args["background"] != true),
+    )
 }
 
 fn tool_label(name: &str) -> String {
@@ -220,6 +272,14 @@ fn transcript_from_history(history: &[Message]) -> Vec<Entry> {
     let mut tool_entries = std::collections::HashMap::new();
     for message in history {
         match message.role.as_str() {
+            "background" => {
+                if let Some(task) = &message.task {
+                    transcript.push(Entry::task(
+                        task.clone(),
+                        message.content.clone().unwrap_or_default(),
+                    ));
+                }
+            }
             "user" => {
                 if let Some(content) = message
                     .content
@@ -273,10 +333,10 @@ fn transcript_from_history(history: &[Message]) -> Vec<Entry> {
                 let Some(entry) = transcript.get_mut(index) else {
                     continue;
                 };
+                let content = message.content.as_deref().unwrap_or_default();
                 let Some(tool) = entry.tool.as_mut() else {
                     continue;
                 };
-                let content = message.content.as_deref().unwrap_or_default();
                 let (output, failed) = saved_tool_output(content);
                 tool.output.extend_from_slice(output.as_bytes());
                 tool.failed = failed;
@@ -348,6 +408,7 @@ impl App {
             prompt_draft: String::new(),
             input: Input::default(),
             pending: None,
+            resume_ready: false,
             revision: 0,
             follow: true,
             scroll: 0,
@@ -362,18 +423,16 @@ impl App {
             tool_headers: Vec::new(),
             thinking_frame: 0,
             active_tool: None,
+            running_execution: None,
             calling_tool: None,
             undo: Vec::new(),
             redo: Vec::new(),
             compact_snapshot: None,
             cwd,
-            context_tokens: 0,
-            prompt_tokens: 0,
-            completion_tokens: 0,
-            requests: 0,
+            usage: Default::default(),
             popup: None,
-            yolo: false,
-            allow_rules: Vec::new(),
+            default_approval_mode: Default::default(),
+            yolo_override: None,
             approval: None,
             queued: Vec::new(),
             esc_armed: false,
@@ -400,7 +459,7 @@ impl App {
     }
 
     pub fn context_tokens(&self) -> u64 {
-        self.context_tokens
+        self.usage.context_tokens
     }
 
     pub fn effort(&self) -> &str {
@@ -408,7 +467,18 @@ impl App {
     }
 
     pub fn yolo(&self) -> bool {
-        self.yolo
+        self.yolo_override
+            .unwrap_or(self.default_approval_mode == hub_client::fileagent::AgentApprovalMode::Yolo)
+    }
+
+    pub fn approval_label(&self) -> &'static str {
+        if self.yolo() {
+            "YOLO"
+        } else if self.default_approval_mode == hub_client::fileagent::AgentApprovalMode::Ask {
+            "Ask"
+        } else {
+            "Auto"
+        }
     }
 
     fn info(&self) -> Option<&ModelInfo> {
@@ -420,14 +490,14 @@ impl App {
     }
 
     pub fn efforts(&self) -> Vec<String> {
-        self.info().map(|info| info.efforts.clone()).unwrap_or_default()
+        self.info()
+            .map(|info| info.efforts.clone())
+            .unwrap_or_default()
     }
 
-    pub fn set_usage(&mut self, usage: UsageState) {
-        self.context_tokens = usage.context_tokens;
-        self.prompt_tokens = usage.prompt_tokens;
-        self.completion_tokens = usage.completion_tokens;
-        self.requests = usage.requests;
+    pub fn set_attachment(&mut self, attached: crate::hub::AttachResult) {
+        self.usage = attached.usage;
+        self.default_approval_mode = attached.default_approval_mode;
         self.bump();
     }
 
@@ -445,9 +515,7 @@ impl App {
 
     pub fn command_active(&self) -> bool {
         let text = self.input.text();
-        !self.command_done
-            && text.starts_with('/')
-            && !text.chars().any(char::is_whitespace)
+        !self.command_done && text.starts_with('/') && !text.chars().any(char::is_whitespace)
     }
 
     /// Commands whose name starts with the current `/...` token.
@@ -474,23 +542,33 @@ impl App {
         let Some((command, _)) = matches.get(self.command_selection) else {
             return;
         };
-        self.input.set((*command).to_owned());
+        self.input
+            .set(if matches!(*command, "/agent" | "/bg" | "/stop") {
+                format!("{command} ")
+            } else {
+                (*command).to_owned()
+            });
         self.command_done = true;
         self.command_selection = 0;
         self.bump();
     }
 
-    pub fn cost(&self) -> Option<f64> {
-        let info = self.info()?;
-        if let Some(price) = info.request_price {
-            return Some(price * self.requests as f64);
+    pub fn cost(&self) -> Option<String> {
+        if self.usage.priced_requests == 0 {
+            return None;
         }
-        let input = info.input_per_million?;
-        let output = info.output_per_million.unwrap_or(input);
-        Some(
-            self.prompt_tokens as f64 / 1_000_000.0 * input
-                + self.completion_tokens as f64 / 1_000_000.0 * output,
-        )
+        let cost = self.usage.cost_usd;
+        let mut text = if cost > 0.0 && cost < 0.000001 {
+            "<$0.000001".to_owned()
+        } else if cost > 0.0 && cost < 0.1 {
+            format!("${cost:.6}").trim_end_matches('0').to_owned()
+        } else {
+            format!("${cost:.2}")
+        };
+        if self.usage.priced_requests < self.usage.requests {
+            text.push('+');
+        }
+        Some(text)
     }
 
     pub fn set_catalog(&mut self, catalog: ModelCatalog) {
@@ -510,12 +588,27 @@ impl App {
         match event {
             Event::Key(key) => self.handle_key(key),
             Event::Mouse(mouse) => self.handle_mouse(mouse),
-            Event::Paste(value) => self.insert_text(&value),
+            Event::Paste(value) if self.approval.is_none() && self.popup.is_none() => {
+                self.insert_text(&value)
+            }
             _ => Action::None,
         }
     }
 
     fn handle_mouse(&mut self, mouse: MouseEvent) -> Action {
+        if let Some(approval) = self.approval.as_mut() {
+            match mouse.kind {
+                MouseEventKind::ScrollUp => approval.page = approval.page.saturating_sub(1),
+                MouseEventKind::ScrollDown => {
+                    approval.page = (approval.page + 1).min(approval.pages - 1)
+                }
+                _ => {}
+            }
+            return Action::None;
+        }
+        if self.popup.is_some() || self.command_active() {
+            return Action::None;
+        }
         match mouse.kind {
             MouseEventKind::ScrollUp => {
                 self.scroll_lines(true, SCROLL_LINES);
@@ -536,6 +629,9 @@ impl App {
     fn handle_key(&mut self, key: KeyEvent) -> Action {
         if key.kind != KeyEventKind::Press {
             return Action::None;
+        }
+        if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('q') {
+            return Action::Quit;
         }
         if self.approval.is_some() {
             return self.handle_approval_key(key);
@@ -560,9 +656,13 @@ impl App {
                     return Action::None;
                 }
                 KeyCode::Enter => {
-                    if self.command_matches().is_empty() {
-                        return Action::None;
+                    let choices = self.command_matches();
+                    if choices.is_empty()
+                        || choices.iter().any(|(name, _)| *name == self.input.text())
+                    {
+                        return self.submit();
                     }
+                    // Prefix completion must never accidentally enable /yolo or clear a session.
                     self.complete_command();
                     return Action::None;
                 }
@@ -589,7 +689,7 @@ impl App {
         match key.code {
             KeyCode::Char(c) if control => match c.to_ascii_lowercase() {
                 'c' => self.interrupt(),
-                'q' | 'd' => Action::Quit,
+                'd' => Action::Quit,
                 'u' => {
                     self.input.clear();
                     self.detach_prompt_browse();
@@ -610,6 +710,14 @@ impl App {
                     Action::None
                 }
                 'j' => self.insert_text("\n"),
+                'b' => match self.running_execution {
+                    Some(token) => Action::Task(
+                        hub_client::fileagent::agent_task_control::Action::BackgroundExecution(
+                            token,
+                        ),
+                    ),
+                    None => Action::None,
+                },
                 'p' => {
                     self.open_commands();
                     Action::None
@@ -704,6 +812,15 @@ impl App {
     fn handle_popup_key(&mut self, key: KeyEvent) -> Action {
         let control = key.modifiers.contains(KeyModifiers::CONTROL);
         match key.code {
+            KeyCode::Char('x') if self.in_tasks() && !control => {
+                let selected = self
+                    .popup
+                    .as_ref()
+                    .and_then(Popup::selected_item)
+                    .and_then(|i| i.session.clone());
+                self.popup = None;
+                return selected.map_or(Action::None, |id| self.stop_task(&id));
+            }
             KeyCode::Esc => {
                 self.popup = None;
                 Action::None
@@ -758,8 +875,24 @@ impl App {
                     return Action::None;
                 };
                 match popup.kind {
+                    PopupKind::Tasks => {
+                        if let Some(id) = item.session {
+                            self.show_task(&id);
+                        }
+                        Action::None
+                    }
                     PopupKind::Commands => match item.action {
                         Some(PopupAction::Compact) => self.begin_compact().unwrap_or(Action::None),
+                        Some(PopupAction::Tasks) => self.open_tasks(),
+                        Some(PopupAction::TaskInput) => {
+                            self.input.set(format!("{} ", item.label));
+                            self.reset_command_menu();
+                            Action::None
+                        }
+                        Some(PopupAction::Summary) => {
+                            self.toggle_summary();
+                            Action::None
+                        }
                         Some(PopupAction::Yolo) => self.toggle_yolo(),
                         Some(PopupAction::Models) => {
                             self.open_models();
@@ -770,6 +903,7 @@ impl App {
                             Action::None
                         }
                         Some(PopupAction::Sessions) => Action::ListSessions,
+                        Some(PopupAction::NewSession) if self.is_pending() => Action::None,
                         Some(PopupAction::NewSession) => Action::NewSession,
                         Some(PopupAction::Undo) => {
                             self.input.clear();
@@ -780,8 +914,9 @@ impl App {
                             return self.redo();
                         }
                         Some(PopupAction::Clear) => {
-                            if self.pending.is_none() {
+                            if self.pending.is_none() && !self.block_history_change() {
                                 self.clear_conversation();
+                                return Action::PersistHistory(Vec::new());
                             }
                             Action::None
                         }
@@ -831,75 +966,57 @@ impl App {
 
     fn handle_approval_key(&mut self, key: KeyEvent) -> Action {
         let control = key.modifiers.contains(KeyModifiers::CONTROL);
+        if control && key.code == KeyCode::Char('c') {
+            if let Some(id) = self
+                .approval
+                .as_ref()
+                .map(|a| a.task_id.clone())
+                .filter(|id| !id.is_empty())
+            {
+                self.approval = None;
+                return self.stop_task(&id);
+            }
+            return self.interrupt();
+        }
         let Some(approval) = self.approval.as_mut() else {
             return Action::None;
         };
-        match key.code {
-            KeyCode::Esc => {
-                if approval.confirm_always {
-                    approval.confirm_always = false;
-                    self.bump();
-                    Action::None
-                } else {
-                    let id = approval.id;
-                    self.approval = None;
-                    self.esc_armed = false;
-                    self.bump();
-                    Action::Approval { id, allow: false }
-                }
-            }
-            KeyCode::Left | KeyCode::Char('h') => {
-                if !approval.confirm_always {
-                    approval.selected = approval.selected.saturating_sub(1);
-                    self.bump();
-                }
-                Action::None
-            }
-            KeyCode::Right | KeyCode::Char('l') => {
-                if !approval.confirm_always {
-                    approval.selected = (approval.selected + 1) % APPROVAL_BUTTONS.len();
-                    self.bump();
-                }
-                Action::None
-            }
-            KeyCode::Up | KeyCode::Down | KeyCode::Tab => {
-                if !approval.confirm_always {
-                    approval.selected = (approval.selected + 1) % APPROVAL_BUTTONS.len();
-                    self.bump();
-                }
-                Action::None
-            }
-            KeyCode::Enter if !control => {
-                if approval.confirm_always {
-                    let id = approval.id;
-                    let rule = approval_rule(&approval.name, &approval.detail);
-                    self.allow_rules.push(rule);
-                    self.approval = None;
-                    self.bump();
-                    return Action::Approval { id, allow: true };
-                }
-                match approval.selected {
-                    0 => {
-                        approval.confirm_always = true;
-                        self.bump();
-                        Action::None
-                    }
-                    1 => {
-                        let id = approval.id;
-                        self.approval = None;
-                        self.bump();
-                        Action::Approval { id, allow: true }
-                    }
-                    _ => {
-                        let id = approval.id;
-                        self.approval = None;
-                        self.bump();
-                        Action::Approval { id, allow: false }
-                    }
-                }
-            }
-            _ => Action::None,
+        if !approval.visible && key.code != KeyCode::Esc {
+            return Action::None;
         }
+        match key.code {
+            KeyCode::PageUp => approval.page = approval.page.saturating_sub(1),
+            KeyCode::PageDown => approval.page = (approval.page + 1).min(approval.pages - 1),
+            KeyCode::Home => approval.page = 0,
+            KeyCode::End => approval.page = approval.pages - 1,
+            KeyCode::Esc if approval.confirm_always => approval.confirm_always = false,
+            KeyCode::Left | KeyCode::Up | KeyCode::Char('h') if !approval.confirm_always => {
+                approval.selected =
+                    (approval.selected + APPROVAL_BUTTONS.len() - 1) % APPROVAL_BUTTONS.len();
+            }
+            KeyCode::Right | KeyCode::Down | KeyCode::Tab | KeyCode::Char('l')
+                if !approval.confirm_always =>
+            {
+                approval.selected = (approval.selected + 1) % APPROVAL_BUTTONS.len();
+            }
+            KeyCode::Enter if approval.selected == 1 && !approval.confirm_always && !control => {
+                approval.confirm_always = true;
+            }
+            KeyCode::Enter | KeyCode::Esc if !control => {
+                let id = approval.id;
+                let allow = key.code == KeyCode::Enter && approval.selected != 2;
+                let remember = allow && approval.confirm_always;
+                self.approval = None;
+                self.esc_armed = false;
+                return Action::Approval {
+                    id,
+                    allow,
+                    remember,
+                };
+            }
+            _ => {}
+        }
+        Action::None
     }
 
     fn open_commands(&mut self) {
@@ -911,6 +1028,8 @@ impl App {
     }
 
     pub(super) fn switch_session(&mut self, history: Vec<Message>, title: &str) {
+        self.resume_ready = false;
+        self.yolo_override = None;
         self.title = if title.is_empty() {
             "New conversation".to_owned()
         } else {
@@ -941,6 +1060,7 @@ impl App {
         self.input.clear();
         self.reasoning_active = None;
         self.active_tool = None;
+        self.running_execution = None;
         self.calling_tool = None;
         self.streaming_index = None;
         self.answer_streamed = false;
@@ -950,25 +1070,68 @@ impl App {
         self.bump();
     }
 
-    pub fn open_approval(&mut self, id: u64, name: &str, detail: &str, reason: &str) {
+    fn open_approval(&mut self, request: hub_client::fileagent::AgentApprovalRequest) {
         self.popup = None;
         self.approval = Some(ApprovalState {
-            id,
-            name: name.to_owned(),
-            detail: detail.to_owned(),
-            reason: reason.to_owned(),
-            selected: 1,
+            id: request.approval_id,
+            task_id: request.task_id,
+            name: request.name,
+            detail: request.detail,
+            reason: request.reason,
+            selected: 2,
             confirm_always: false,
+            page: 0,
+            pages: 1,
+            opened: Instant::now(),
+            visible: false,
         });
         self.bump();
     }
 
-    pub fn auto_approval(&self, name: &str, detail: &str) -> bool {
-        self.yolo
-            || self
-                .allow_rules
-                .iter()
-                .any(|rule| rule == &approval_rule(name, detail))
+    pub fn active_tasks(&self) -> usize {
+        self.transcript
+            .iter()
+            .filter(|entry| entry.task.is_some() && entry.started.is_some())
+            .count()
+    }
+
+    pub fn can_background(&self) -> bool {
+        self.running_execution.is_some()
+    }
+
+    pub fn backgrounded(&mut self) {
+        self.finish_tool(Some("background"));
+        self.esc_armed = false;
+        self.bump();
+    }
+
+    fn toggle_summary(&mut self) {
+        let Some(index) = self
+            .transcript
+            .iter()
+            .rposition(|entry| entry.role == Role::Compaction)
+        else {
+            self.transcript
+                .push(Entry::notice("No summary yet. Use /compact."));
+            self.follow = true;
+            self.bump();
+            return;
+        };
+        let expand = !self.transcript[index].expanded;
+        self.transcript[index].expanded = expand;
+        self.focus_card(index, expand);
+    }
+
+    fn focus_card(&mut self, index: usize, expand: bool) {
+        self.follow = !expand;
+        if let Some((line, _)) = self
+            .reasoning_headers
+            .iter()
+            .find(|(_, entry)| *entry == index)
+        {
+            self.scroll = *line;
+        }
+        self.bump();
     }
 
     fn open_models(&mut self) {
@@ -997,12 +1160,10 @@ impl App {
             transcript: self.transcript.clone(),
             input: self.input.text().to_owned(),
         });
-        self.pending = Some(Pending {
-            started: Instant::now(),
-        });
+        self.pending = Some(Pending::new());
         self.follow = true;
         self.bump();
-        Some(Action::Compact(self.history.clone()))
+        Some(Action::Compact)
     }
 
     pub fn tick(&mut self) {
@@ -1014,8 +1175,8 @@ impl App {
             .is_some_and(|entry| entry.tool.is_some() && entry.started.is_some());
         // A pending run animates the interrupt hint in the status bar even
         // when the model is silent and no tool is drawing a spinner.
-        if self.pending.is_some() || self.reasoning_active.is_some() || exec_running {
-            self.thinking_frame = self.thinking_frame.wrapping_add(1);
+        self.thinking_frame = self.thinking_frame.wrapping_add(1);
+        if self.reasoning_active.is_some() || exec_running {
             self.bump();
         }
     }
@@ -1026,8 +1187,11 @@ impl App {
 
     fn toggle_reasoning(&mut self, index: usize) {
         if let Some(entry) = self.transcript.get_mut(index) {
-            if entry.role == Role::Reasoning {
+            if matches!(entry.role, Role::Reasoning | Role::Task | Role::Compaction) {
                 entry.expanded = !entry.expanded;
+                if entry.expanded {
+                    self.follow = false;
+                }
                 self.bump();
             }
         }
@@ -1072,6 +1236,12 @@ impl App {
 
     pub fn is_pending(&self) -> bool {
         self.pending.is_some()
+    }
+
+    pub fn retry(&self) -> Option<(&hub_client::fileagent::AgentRetry, u64)> {
+        let (retry, started) = self.pending.as_ref()?.retry.as_ref()?;
+        let remaining = u64::from(retry.delay_seconds).saturating_sub(started.elapsed().as_secs());
+        Some((retry, remaining))
     }
 
     pub fn pending_elapsed(&self) -> Option<Duration> {

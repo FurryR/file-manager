@@ -109,12 +109,11 @@ extensions.configure<ApplicationExtension> {
     // :proto hands its sources to the build as Java resources and the SSH/FTP
     // runtime pulls a multi-release OSGi manifest from jsch and jspecify; an
     // addon APK reads neither, and the duplicate manifest breaks the merge.
+    // Dependency license texts stay in the APK for attribution.
     packaging {
         resources.excludes.add("**/*.proto")
         resources.excludes.add("**/*.proto.bin")
         resources.excludes.add("META-INF/versions/**/OSGI-INF/MANIFEST.MF")
-        resources.excludes.add("META-INF/**/LICENSE.txt")
-        resources.excludes.add("META-INF/LICENSE.*")
         resources.excludes.add("META-INF/androidx/**/*.version")
         resources.excludes.add("DebugProbesKt.bin")
         resources.excludes.add("kotlin-tooling-metadata.json")

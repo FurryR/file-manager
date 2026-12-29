@@ -2,12 +2,14 @@ package io.furryr.file
 
 import io.furryr.file.addon.api.RendererBase
 import io.furryr.file.addon.api.Factory
+import io.furryr.file.addon.api.FolderRendererProvider
 import io.furryr.file.addon.AddonRegistry
 
 import io.furryr.file.core.ContentTypes
 import io.furryr.file.core.FileWorld
 import io.furryr.file.core.MimeType
 import io.furryr.file.core.Path
+import io.furryr.file.core.Proxy
 import io.furryr.file.core.VFile
 import io.furryr.file.core.VFolder
 import io.furryr.file.core.VNode
@@ -150,8 +152,12 @@ class Opener(
      */
     override suspend fun route(node: VNode, mimeHint: MimeType?): RendererBase<*> = when (node) {
         is VFile -> routeFile(node, mimeHint)
-        is VFolder -> requireNotNull(registry?.folderFactory) { "folder renderer is not installed" }
-            .invoke(files.vfs, node)
+        is VFolder -> createFolderRenderer(
+            files,
+            registry,
+            node,
+            folderProxyFor(files, node),
+        )
         else -> error("unsupported node: ${node.path}")
     }
 
@@ -179,8 +185,8 @@ class Opener(
         // folder step, so an archive is registered once, not in this table.
         files.proxies.forMime(mime)?.let { proxy ->
             return try {
-                requireNotNull(registry?.folderFactory) { "folder renderer is not installed" }
-                    .invoke(files.vfs, proxy.open(file).getOrThrow())
+                val folder = proxy.open(file).getOrThrow()
+                createFolderRenderer(files, registry, folder, proxy)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Throwable) {
@@ -221,4 +227,29 @@ class Opener(
 
     /** The open-with chooser for [file], even when a MIME factory claims it. */
     override fun chooser(file: VFile): RendererBase<*> = generic(file, null)
+}
+
+/** Build the folder renderer, letting a proxy pass its own slow-listing loader. */
+internal fun createFolderRenderer(
+    files: FileWorld,
+    registry: AddonRegistry?,
+    folder: VFolder,
+    proxy: Proxy?,
+): RendererBase<*> {
+    val factory = requireNotNull(registry?.folderFactory) {
+        "folder renderer is not installed"
+    }
+    val provider = proxy as? FolderRendererProvider
+    return provider?.createFolderRenderer(files.vfs, folder, factory)
+        ?: factory.create(files.vfs, folder, null)
+}
+
+/** Resolve the proxy behind a viewed folder so its loader reaches the renderer. */
+private suspend fun folderProxyFor(files: FileWorld, folder: VFolder): Proxy? {
+    if (!folder.path.isViewed) return null
+    val backing = runCatching {
+        files.vfs.node(folder.path.providerPath()).getOrThrow() as? VFile
+    }.getOrNull() ?: return null
+    val mime = runCatching { backing.stat().getOrThrow().mime }.getOrNull() ?: return null
+    return files.proxies.forMime(mime)
 }

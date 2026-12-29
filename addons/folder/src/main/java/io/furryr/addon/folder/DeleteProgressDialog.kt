@@ -13,13 +13,25 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import io.furryr.file.addon.api.formatSize
 import io.furryr.file.addon.api.folderText
 
 data class DeleteProgress(
-    val total: Int,
-    val completed: Int,
+    val totalBytes: Long,
+    val completedBytes: Long,
+    val totalItems: Long,
+    val completedItems: Long,
     val currentName: String,
-)
+) {
+    val computing: Boolean get() = totalBytes == 0L && totalItems == 0L
+    val byBytes: Boolean get() = totalBytes > 0L
+    val fraction: Float
+        get() = when {
+            byBytes -> (completedBytes.toDouble() / totalBytes.toDouble()).toFloat()
+            totalItems > 0L -> completedItems.toFloat() / totalItems.toFloat()
+            else -> 0f
+        }.coerceIn(0f, 1f)
+}
 
 @Composable
 internal fun DeleteProgressDialog(
@@ -38,22 +50,30 @@ internal fun DeleteProgressDialog(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Spacer(Modifier.height(8.dp))
-                LinearProgressIndicator(
-                    progress = {
-                        if (progress.total > 0) {
-                            progress.completed.toFloat() / progress.total.toFloat()
+                if (progress.computing) {
+                    Text(
+                        text = folderText("computing_size"),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                } else {
+                    LinearProgressIndicator(
+                        progress = { progress.fraction },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = if (progress.byBytes) {
+                            "${formatSize(progress.completedBytes)} / ${formatSize(progress.totalBytes)}"
                         } else {
-                            0f
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = "${progress.completed}/${progress.total}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                            "${progress.completedItems}/${progress.totalItems}"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         },
         dismissButton = {

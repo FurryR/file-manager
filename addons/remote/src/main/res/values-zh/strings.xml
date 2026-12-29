@@ -52,7 +52,8 @@
     <string name="remote_sftp_desc">通过 SFTP 安全访问文件。</string>
     <string name="remote_ssh_desc">通过 SSH 访问文件，无需 SFTP。</string>
     <string name="remote_alist_desc">连接 AList 文件服务。</string>
-    <string name="remote_error_host">请输入主机</string>
+    <string name="remote_error_host">请输入有效的主机地址</string>
+    <string name="remote_error_port">请输入 1 到 65535 之间的端口号</string>
     <string name="remote_error_username">请输入用户名</string>
     <string name="remote_error_ssh_target">请输入主机、端口和用户名</string>
     <string name="remote_error_base_path">起始目录必须是绝对路径</string>

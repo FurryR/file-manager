@@ -72,6 +72,7 @@
     <string name="no_results">結果なし</string>
     <string name="copying_title">コピー中</string>
     <string name="moving_title">移動中</string>
+    <string name="opening_folder">開いています…</string>
     <string name="refresh">更新</string>
     <string name="exit">終了</string>
     <string name="toast_cannot_open">%1$s を開けません</string>
@@ -119,6 +120,8 @@
     <string name="settings_color_scheme">配色</string>
     <string name="settings_amoled_black">AMOLED ブラック</string>
     <string name="settings_amoled_black_desc">ダークモードを純黒で表示し、AMOLED での消費電力を抑えます</string>
+    <string name="settings_auto_hide_address_bar">アドレスバーを自動的に隠す</string>
+    <string name="settings_auto_hide_address_bar_desc">縦向きでコンテンツを下にスクロールするとタブバーとアドレスバーを折りたたみます</string>
     <string name="color_scheme_indigo">インディゴ</string>
     <string name="color_scheme_sage">セージ</string>
     <string name="color_scheme_rose">ローズ</string>

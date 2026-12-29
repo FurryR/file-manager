@@ -5,6 +5,10 @@
     <string name="agent_api_key">API Key（可选）</string>
     <string name="agent_config_required">请先在设置中配置 AI 接口。</string>
     <string name="agent_providers">AI 接口</string>
+    <string name="agent_default_approval_mode">Agent 默认审批模式</string>
+    <string name="agent_approval_ask">询问 · 执行命令和修改文件前请求审批</string>
+    <string name="agent_approval_auto">自动 · 放行常用只读命令</string>
+    <string name="agent_approval_yolo">YOLO · 自动批准所有工具，包括删除文件</string>
     <string name="agent_providers_count">已配置 %1$d 个接口</string>
     <string name="agent_provider_add">添加接口</string>
     <string name="agent_provider_edit">编辑</string>
@@ -31,6 +35,8 @@
     <string name="agent_provider_type_deepseek">DeepSeek</string>
     <string name="agent_provider_type_compatible">OpenAI 兼容</string>
     <string name="agent_provider_type_responses">OpenAI Responses</string>
+    <string name="agent_pricing_group">令牌计费分组（可选）</string>
+    <string name="agent_model_request_price">每次请求 $%1$s</string>
     <string name="agent_provider_hint_opencode_go">OpenCode Go 订阅</string>
     <string name="agent_provider_hint_opencode_zen">OpenCode Zen 按量付费</string>
     <string name="agent_provider_hint_new_api">自建 New API 网关</string>

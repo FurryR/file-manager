@@ -385,7 +385,7 @@ class ForwardFileProvider : ContentProvider() {
         ): Uri {
             val live = file.liveAddress
             return if (live != null) {
-                buildUri(live, file.liveReferer, facts, worldId)
+                buildUri(file.path.toString(), file.liveReferer, facts, worldId)
             } else {
                 buildUri(file.path, facts, worldId)
             }

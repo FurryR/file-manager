@@ -149,7 +149,7 @@ internal class HttpProvider(
                 id = location.id,
                 title = location.name.ifBlank { location.url },
                 subtitle = location.url,
-                root = location.url,
+                root = Path.fromProviderAddress(location.url).toString(),
                 provider = this,
                 actions = object : io.furryr.file.core.LocationActions {
                     override suspend fun rename(name: String): Result<Unit> = runCatching {
@@ -211,7 +211,7 @@ internal class HttpProvider(
                 id = locationId,
                 name = values["name"].orEmpty().ifBlank { uri.host.orEmpty() },
                 url = raw,
-                sortOrder = 0,
+                sortOrder = stored.sortOrder,
             )
             store.save(stored.copy(title = updated.name, payload = encodeLocation(updated)!!)).getOrThrow()
         }
@@ -249,42 +249,22 @@ internal class HttpProvider(
      * and rides along with the range probe and every block request, so a
      * hotlink-protected or session-bound server still answers.
      */
-    suspend fun source(path: String, referer: String?, mode: OpenMode): Result<FileSource> =
-        withContext(Dispatchers.IO) {
-            runCatching {
-                require(mode == OpenMode.READ) { "web resources are read-only" }
-                val headers = WebRequest.headers(path, referer)
-                val meta = HttpFacts.probe(path, headers)
-                val displayName = meta.fileName ?: WebRequest.displayName(path)
-                if (meta.seekable && meta.size > 0L) {
-                    val blocks = HttpBlockCache(
-                        root = java.io.File(cacheDir, "http-blocks"),
-                        url = path,
-                        size = meta.size,
-                        etag = meta.etag,
-                        lastModified = meta.lastModified,
-                    ).also {
-                        it.prepare()
-                        HttpBlockCache.trim(java.io.File(cacheDir, "http-blocks"))
-                    }
-                    HttpRangeSource(
-                        url = path,
-                        size = meta.size,
-                        headers = headers,
-                        name = displayName,
-                        cache = blocks,
-                        validator = meta.etag ?: meta.lastModified,
-                    )
-                } else {
-                    HttpStreamSource(
-                        stream = HttpFacts.openStream(path, headers),
-                        size = meta.size.coerceAtLeast(0L),
-                        url = path,
-                        name = displayName,
-                    )
+    suspend fun source(path: String, referer: String?, mode: OpenMode): Result<FileSource> {
+        var opened: FileSource? = null
+        try {
+            return withContext(Dispatchers.IO) {
+                runCatching {
+                    require(mode == OpenMode.READ) { "web resources are read-only" }
+                    val headers = WebRequest.headers(path, referer)
+                    HttpFacts.open(path, headers, java.io.File(cacheDir, "http-blocks")).also { opened = it }
                 }
             }
+        } catch (failure: Throwable) {
+            // Cancellation can win the dispatch back to the caller after the pump started.
+            opened?.close()
+            throw failure
         }
+    }
 
     override suspend fun createFile(path: String): Result<Unit> = readOnly(path)
 

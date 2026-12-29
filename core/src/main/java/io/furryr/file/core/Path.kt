@@ -37,6 +37,8 @@ class Path private constructor(
     private val segments: List<String>,
     /** View levels entered inside the file, outermost first. Provider-blind. */
     val views: List<List<String>> = emptyList(),
+    /** Exact URI spelling when a URL cannot be reconstructed from filesystem segments. */
+    private val rawUri: String? = null,
 ) : java.io.Serializable {
     // ── Companion & factory ──────────────────────────────────────────────
 
@@ -78,6 +80,9 @@ class Path private constructor(
             val views = splitViews(viewText)
             return parseProviderPath(provider).enterViews(views)
         }
+
+        /** A provider or platform supplied this address verbatim, without VFS view syntax. */
+        fun fromProviderAddress(raw: String): Path = parseProviderPath(raw)
 
         private fun firstDelimiter(text: String): Int {
             var index = 0
@@ -139,9 +144,13 @@ class Path private constructor(
                 return Path(scheme, null, null, null, emptyList())
             }
 
-            val authorityEnd = afterScheme.indexOf('/')
+            // A URL can have an empty path, repeated slashes and a query containing another URL.
+            // Storage names, on the other hand, can contain literal '?' and '#' characters.
+            val web = scheme == "http" || scheme == "https"
+            val authorityEnd = if (web) afterScheme.indexOfAny(charArrayOf('/', '?', '#')) else afterScheme.indexOf('/')
             val authorityPart = if (authorityEnd >= 0) afterScheme.substring(0, authorityEnd) else afterScheme
-            val pathPart = if (authorityEnd >= 0) afterScheme.substring(authorityEnd) else "/"
+            val target = if (authorityEnd >= 0) afterScheme.substring(authorityEnd) else ""
+            val pathPart = if (web) target.substringBefore('?').substringBefore('#') else target
 
             var userInfo: String? = null
             var host: String? = null
@@ -169,7 +178,10 @@ class Path private constructor(
             }
 
             val segs = parseSegments(pathPart)
-            return Path(scheme, userInfo, host, port, segs)
+            val path = Path(scheme, userInfo, host, port, segs)
+            if (!web) return path
+            val uri = "$scheme://$afterScheme"
+            return if (uri == path.toProviderUri()) path else Path(scheme, userInfo, host, port, segs, rawUri = uri)
         }
 
         private fun parseBarePath(path: String): Path {
@@ -210,12 +222,13 @@ class Path private constructor(
     /** Enter the root of a view (the `a.zip!` address). */
     fun enterViewRoot(): Path = enterView(emptyList())
 
-    private fun enterViews(extra: List<List<String>>): Path =
-        Path(scheme, userInfo, host, port, segments, views + extra)
+    private fun withViews(levels: List<List<String>>) = Path(scheme, userInfo, host, port, segments, levels, rawUri)
+
+    private fun enterViews(extra: List<List<String>>): Path = withViews(views + extra)
 
     /** The provider-visible address, with every view level dropped. */
     fun providerPath(): Path =
-        if (views.isEmpty()) this else Path(scheme, userInfo, host, port, segments)
+        if (views.isEmpty()) this else withViews(emptyList())
 
     // ── Navigation ───────────────────────────────────────────────────────
 
@@ -237,12 +250,12 @@ class Path private constructor(
             if (last.isEmpty()) {
                 // The view root's parent is the backing file, never itself.
                 val remaining = views.dropLast(1)
-                return Path(scheme, userInfo, host, port, segments, remaining)
+                return withViews(remaining)
             }
             // One level up inside the innermost view; an emptied level stays
             // as that view's root instead of collapsing to the backing file.
             val remaining = views.dropLast(1) + listOf(last.dropLast(1))
-            return Path(scheme, userInfo, host, port, segments, remaining)
+            return withViews(remaining)
         }
         if (segments.isEmpty()) {
             // A host root belongs to the scheme's collection of locations.
@@ -265,7 +278,7 @@ class Path private constructor(
             return Path(scheme, userInfo, host, port, segments + name)
         }
         val last = views.last() + name
-        return Path(scheme, userInfo, host, port, segments, views.dropLast(1) + listOf(last))
+        return withViews(views.dropLast(1) + listOf(last))
     }
 
     /**
@@ -329,7 +342,11 @@ class Path private constructor(
      * - URI: `"example://box/home/test"`
      * - Scheme root: `"example:///"`
      */
-    fun toFullUri(): String {
+    fun toFullUri(): String = encode(toProviderUri())
+
+    /** The URI as sent to a full-URI provider, with literal exclamation marks and no views. */
+    fun toProviderUri(): String {
+        rawUri?.let { return it }
         if (scheme == null) return toLocalPath()
         val sb = StringBuilder()
         sb.append(scheme).append("://")
@@ -337,7 +354,7 @@ class Path private constructor(
         if (host != null) sb.append(host)
         if (port != null) sb.append(':').append(port)
         sb.append('/')
-        sb.append(segments.joinToString("/") { encode(it) })
+        sb.append(segments.joinToString("/"))
         return sb.toString()
     }
 
@@ -382,7 +399,7 @@ class Path private constructor(
         if (other !is Path) return false
         return scheme == other.scheme && userInfo == other.userInfo &&
             host == other.host && port == other.port &&
-            segments == other.segments && views == other.views
+            segments == other.segments && views == other.views && rawUri == other.rawUri
     }
 
     override fun hashCode(): Int {
@@ -392,6 +409,7 @@ class Path private constructor(
         result = 31 * result + (port ?: 0)
         result = 31 * result + segments.hashCode()
         result = 31 * result + views.hashCode()
+        result = 31 * result + (rawUri?.hashCode() ?: 0)
         return result
     }
 }

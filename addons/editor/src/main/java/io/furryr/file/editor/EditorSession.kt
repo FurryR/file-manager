@@ -282,13 +282,9 @@ internal class EditorRendererSession(
             HomeEntry(HomeEntryKind.FILE, file.path.toString(), file.name, file.path.toString())
         } else null
 
-    /**
-     * A live resource and a view cannot commit bytes, and so can the providers
-     * whose `open(WRITE)` is not implemented. The buffer stays viewable but
-     * never pretends a save could succeed.
-     */
+    /** A view can provide its own write-back handle. Ask the file about write support. */
     val readOnly: Boolean
-        get() = pagedDocument != null || file.path.isViewed || !file.writable || document?.previewOnly == true
+        get() = pagedDocument != null || !file.writable || document?.previewOnly == true
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var appContext: Context? = null

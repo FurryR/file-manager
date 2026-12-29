@@ -1,15 +1,16 @@
 use super::App;
 
 impl App {
+    pub(crate) fn set_viewport(&mut self, top: u16, height: u16) {
+        self.transcript_top = top;
+        self.transcript_height = height;
+    }
+
     pub(crate) fn set_transcript_map(
         &mut self,
-        top: u16,
-        height: u16,
         reasoning_headers: Vec<(usize, usize)>,
         tool_headers: Vec<(usize, usize)>,
     ) {
-        self.transcript_top = top;
-        self.transcript_height = height;
         self.reasoning_headers = reasoning_headers;
         self.tool_headers = tool_headers;
     }

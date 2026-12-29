@@ -13,8 +13,8 @@ impl App {
         self.finish_tool(None);
         self.finish_calling(None);
         self.streaming_index = None;
-        self.history = messages;
-        if !self.answer_streamed {
+        self.replace_history(messages);
+        if !self.answer_streamed && !answer.is_empty() {
             self.transcript.push(Entry::assistant(answer));
         }
         self.drop_unsent_queue();
@@ -35,12 +35,9 @@ impl App {
         self.finish_tool(None);
         self.finish_calling(None);
         self.streaming_index = None;
-        self.history = messages;
-        if let Some(usage) = usage {
-            self.context_tokens = usage.context();
-            self.prompt_tokens += usage.prompt_tokens;
-            self.completion_tokens += usage.completion_tokens;
-            self.requests += 1;
+        self.replace_history(messages);
+        if let Some(usage) = usage.filter(|u| u.requests >= self.usage.requests) {
+            self.usage = usage;
         }
         if let Some(snapshot) = self.compact_snapshot.take() {
             self.push_undo(snapshot);
@@ -60,8 +57,9 @@ impl App {
             let count = self.queued.len();
             self.queued.clear();
             let label = if count == 1 { "message" } else { "messages" };
-            self.transcript
-                .push(Entry::notice(format!("{count} queued {label} not delivered.")));
+            self.transcript.push(Entry::notice(format!(
+                "{count} queued {label} not delivered."
+            )));
         }
     }
 
@@ -71,16 +69,15 @@ impl App {
     /// approval request is answered immediately instead of opening a dialog.
     pub fn agent_event(&mut self, event: AgentEvent) -> Action {
         let action = match event {
-            AgentEvent::ApprovalRequest {
-                id,
-                name,
-                detail,
-                reason,
-            } => {
-                if self.auto_approval(&name, &detail) {
-                    Action::Approval { id, allow: true }
+            AgentEvent::ApprovalRequest(request) => {
+                if self.yolo() {
+                    Action::Approval {
+                        id: request.approval_id,
+                        allow: true,
+                        remember: false,
+                    }
                 } else {
-                    self.open_approval(id, &name, &detail, &reason);
+                    self.open_approval(request);
                     Action::None
                 }
             }
@@ -93,14 +90,67 @@ impl App {
         action
     }
 
+    fn push_draft(&mut self, entry: Entry) -> usize {
+        let index = self.transcript.len();
+        if let Some(pending) = &mut self.pending {
+            pending.draft.push(index);
+            pending.retry = None;
+        }
+        self.transcript.push(entry);
+        index
+    }
+
     fn apply_event(&mut self, event: AgentEvent) {
+        // A finished model response is committed before any tools execute. A later
+        // retry (including automatic compaction) must keep those entries intact.
+        if matches!(
+            &event,
+            AgentEvent::TurnStarted | AgentEvent::ToolCall { .. } | AgentEvent::Compaction(_)
+        ) || matches!(&event, AgentEvent::Usage(usage) if !usage.background)
+        {
+            if let Some(pending) = &mut self.pending {
+                pending.draft.clear();
+                pending.retry = None;
+            }
+        }
         match event {
+            AgentEvent::Retry(retry) => {
+                if let Some(pending) = &mut self.pending {
+                    for index in pending.draft.drain(..).rev() {
+                        self.transcript.remove(index);
+                    }
+                    self.reasoning_active = None;
+                    self.streaming_index = None;
+                    self.calling_tool = None;
+                    self.answer_streamed = false;
+                    pending.retry = Some((retry, Instant::now()));
+                }
+            }
+            AgentEvent::TurnStarted => {
+                self.finish_reasoning();
+                self.streaming_index = None;
+                self.answer_streamed = false;
+            }
+            AgentEvent::Task(task) => self.update_task(task),
+            AgentEvent::ToolRunning(token) => {
+                if self.active_tool.is_some() && token != 0 {
+                    self.running_execution = Some(token);
+                }
+            }
+            AgentEvent::BackgroundReady => self.resume_ready = true,
+            AgentEvent::ControlError(message) => self.push_error(&message),
+            AgentEvent::ApprovalExpired(id) => {
+                if self.approval.as_ref().is_some_and(|a| a.id == id) {
+                    self.approval = None;
+                    self.transcript
+                        .push(Entry::notice("Approval expired. Operation denied."));
+                }
+            }
             AgentEvent::ReasoningDelta(text) => {
                 let index = match self.reasoning_active {
                     Some(index) if index < self.transcript.len() => index,
                     _ => {
-                        let index = self.transcript.len();
-                        self.transcript.push(Entry::reasoning());
+                        let index = self.push_draft(Entry::reasoning());
                         self.reasoning_active = Some(index);
                         index
                     }
@@ -115,8 +165,7 @@ impl App {
                 let index = match self.streaming_index {
                     Some(index) if index < self.transcript.len() => index,
                     _ => {
-                        let index = self.transcript.len();
-                        self.transcript.push(Entry::assistant(""));
+                        let index = self.push_draft(Entry::assistant(""));
                         self.streaming_index = Some(index);
                         index
                     }
@@ -129,8 +178,7 @@ impl App {
                 self.finish_reasoning();
                 self.streaming_index = None;
                 if self.calling_tool.is_none() {
-                    let index = self.transcript.len();
-                    self.transcript.push(Entry::tool(GENERATING_CALL));
+                    let index = self.push_draft(Entry::tool(GENERATING_CALL));
                     self.calling_tool = Some(index);
                 }
             }
@@ -193,14 +241,13 @@ impl App {
                 }
             }
             AgentEvent::ToolResult { ok, .. } => {
-                self.approval = None;
                 self.finish_tool((!ok).then_some("failed"));
             }
             AgentEvent::Usage(usage) => {
-                self.context_tokens = usage.context();
-                self.prompt_tokens += usage.prompt_tokens;
-                self.completion_tokens += usage.completion_tokens;
-                self.requests += 1;
+                // The foreground stream can arrive after a newer background snapshot.
+                if usage.requests >= self.usage.requests {
+                    self.usage = usage;
+                }
             }
             AgentEvent::AcceptedPrompt(prompt) => {
                 // The agent loop reports the exact moment a mid-run prompt was
@@ -216,7 +263,9 @@ impl App {
                 self.transcript.push(Entry::compaction(summary));
                 self.follow = true;
             }
-            AgentEvent::ApprovalRequest { .. } => {}
+            AgentEvent::ApprovalRequest(_) | AgentEvent::McpCall(_) | AgentEvent::McpCancel(_) => {
+                unreachable!()
+            }
         }
     }
 
@@ -229,10 +278,9 @@ impl App {
         self.finish_tool(Some("failed"));
         self.finish_calling(Some("failed"));
         self.streaming_index = None;
-        self.approval = None;
         self.transcript.push(Entry::error(error));
         if let Some(messages) = messages {
-            self.history = messages;
+            self.replace_history(messages);
         }
         self.drop_unsent_queue();
         self.esc_armed = false;
@@ -241,6 +289,7 @@ impl App {
     }
 
     pub(super) fn finish_tool(&mut self, status: Option<&str>) {
+        self.running_execution = None;
         let Some(index) = self.active_tool.take() else {
             return;
         };

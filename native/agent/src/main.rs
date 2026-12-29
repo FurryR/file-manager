@@ -19,7 +19,7 @@ use tokio::signal::unix::{signal, SignalKind};
 
 use crate::app::{Action, App, HELP};
 use crate::hub::{AgentOutcome, Hub};
-use crate::mcp::McpManager;
+use crate::mcp::{McpCalls, McpManager};
 use crate::model::{AgentEvent, Message};
 use crate::terminal::Terminal;
 use crate::ui::UiState;
@@ -64,9 +64,9 @@ async fn run() -> io::Result<()> {
         .map(|path| path.display().to_string())
         .unwrap_or_else(|_| "/".to_owned());
     let capabilities = hub.capabilities(&cwd).await.unwrap_or_default();
-    let mcp_hub = Arc::new(Hub::connect().await?);
-    let mcp = Arc::new(McpManager::connect(&capabilities, mcp_hub, &cwd).await);
-    let agent_hub = Hub::connect().await?;
+    let mcp = Arc::new(McpManager::connect(&capabilities, &cwd).await);
+    let mut calls = McpCalls::default();
+    let (agent_hub, mut notifications) = Hub::connect_agent().await?;
     let attached = agent_hub
         .agent_attach(
             &session_id,
@@ -79,7 +79,6 @@ async fn run() -> io::Result<()> {
         )
         .await
         .map_err(io::Error::other)?;
-    let initial_usage = attached.usage;
     agent_hub
         .agent_set_mcp_tools(&mcp.definitions())
         .await
@@ -116,16 +115,10 @@ async fn run() -> io::Result<()> {
         Vec::new(),
         String::new(),
     );
-    app.set_usage(crate::app::UsageState {
-        context_tokens: initial_usage.context_tokens,
-        prompt_tokens: initial_usage.prompt_tokens,
-        completion_tokens: initial_usage.completion_tokens,
-        requests: initial_usage.requests,
-    });
+    app.set_attachment(attached);
     let mut state = UiState::default();
     let mut pending: Option<tokio::task::JoinHandle<Result<AgentOutcome, String>>> = None;
     let mut pending_kind = TaskKind::Chat;
-    let mut approvals: Option<tokio::sync::mpsc::UnboundedSender<(u64, bool)>> = None;
     let mut events: Option<tokio::sync::mpsc::UnboundedReceiver<AgentEvent>> = None;
     let mut ticker = tokio::time::interval(Duration::from_millis(100));
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -136,6 +129,13 @@ async fn run() -> io::Result<()> {
     let mut hub_gone = false;
 
     loop {
+        calls.attach(agent_hub.attachment_id());
+        if pending.is_none() && app.begin_resume() {
+            let (handle, receiver) = spawn_agent(&app, &agent_hub, None);
+            pending = Some(handle);
+            events = Some(receiver);
+            pending_kind = TaskKind::Chat;
+        }
         terminal.draw(|frame| ui::draw(frame, &mut app, &mut state))?;
 
         tokio::select! {
@@ -145,6 +145,25 @@ async fn run() -> io::Result<()> {
             _ = quit.recv() => break,
             _ = suspend.recv() => break,
             _ = resize.recv() => {},
+
+            result = calls.next() => {
+                if let Err(error) = agent_hub.mcp_result(result).await { app.push_error(&error); }
+            }
+            response = notifications.recv() => {
+                let Some(response) = response else { break };
+                match agent_hub.notification(response) {
+                    Some(AgentEvent::McpCall(call)) => calls.start(Arc::clone(&mcp), call),
+                    Some(AgentEvent::McpCancel(id)) => calls.cancel(id),
+                    Some(event) => {
+                        if let Action::Approval { id, allow, remember } = app.agent_event(event) {
+                            if let Err(error) = agent_hub.agent_approval(id, allow, remember).await {
+                                app.push_error(&error);
+                            }
+                        }
+                    }
+                    None => {}
+                }
+            }
 
             maybe_event = terminal.next_event() => {
                 let Some(event) = maybe_event else { break };
@@ -165,7 +184,6 @@ async fn run() -> io::Result<()> {
                         // next run (responses are matched by request id).
                         pending = None;
                         events = None;
-                        approvals = None;
                     }
                     Action::CancelAndPersist(messages) => {
                         if let Err(error) = agent_hub.agent_cancel().await {
@@ -173,7 +191,6 @@ async fn run() -> io::Result<()> {
                         }
                         pending = None;
                         events = None;
-                        approvals = None;
                         let _ = hub.save_history(&session_id, &messages).await;
                         let attached = agent_hub
                             .agent_attach(
@@ -187,33 +204,26 @@ async fn run() -> io::Result<()> {
                             )
                             .await;
                         if let Ok(attached) = attached {
-                            app.set_usage(crate::app::UsageState {
-                                context_tokens: attached.usage.context_tokens,
-                                prompt_tokens: attached.usage.prompt_tokens,
-                                completion_tokens: attached.usage.completion_tokens,
-                                requests: attached.usage.requests,
-                            });
+                            app.set_attachment(attached);
                         }
                         let _ = agent_hub
                             .agent_set_mcp_tools(&mcp.definitions())
                             .await;
                     }
-                    Action::Submit(messages) => {
-                        if let Some(handle) = pending.take() {
-                            handle.abort();
-                            let _ = handle.await;
-                        }
-                        if let Some(text) = last_user(&messages) {
-                            let (handle, receiver, approval) = spawn_agent(
-                                &app,
-                                &agent_hub,
-                                Arc::clone(&mcp),
-                                text,
-                            );
-                            pending = Some(handle);
-                            events = Some(receiver);
-                            approvals = Some(approval);
-                            pending_kind = TaskKind::Chat;
+                    Action::Submit(text) => {
+                        let (handle, receiver) = spawn_agent(
+                            &app, &agent_hub, Some(text),
+                        );
+                        pending = Some(handle);
+                        events = Some(receiver);
+                        pending_kind = TaskKind::Chat;
+                    }
+                    Action::Task(action) => {
+                        let moving = matches!(action, hub_client::fileagent::agent_task_control::Action::BackgroundExecution(_));
+                        match agent_hub.agent_task(action, app.model(), app.effort()).await {
+                            Ok(()) if moving => app.backgrounded(),
+                            Ok(()) => {}
+                            Err(error) => app.push_error(&error),
                         }
                     }
                     Action::Steer(text) => {
@@ -224,33 +234,20 @@ async fn run() -> io::Result<()> {
                             app.push_error(&format!("prompt could not be inserted: {error}"));
                         }
                     }
-                    Action::Compact(_messages) => {
-                        if let Some(handle) = pending.take() {
-                            handle.abort();
-                        }
-                        events = None;
-                        approvals = None;
+                    Action::Compact => {
+                        let (sender, receiver) = tokio::sync::mpsc::unbounded_channel();
+                        events = Some(receiver);
                         pending_kind = TaskKind::Compact;
                         let model = app.model().to_owned();
                         let effort = app.effort().to_owned();
                         let hub = Arc::clone(&agent_hub);
                         pending = Some(tokio::spawn(async move {
-                            hub.agent_compact(&model, &effort).await
+                            hub.agent_compact(&model, &effort, &sender).await
                         }));
                     }
-                    Action::Approval { id, allow } => {
-                        if let Some(sender) = approvals.as_ref() {
-                            let _ = sender.send((id, allow));
-                        }
-                        if !allow {
-                            // Denying a tool call stops the turn by default: the
-                            // model should not keep spending tokens down a path
-                            // the user already rejected.
-                            app.cancel();
-                            let _ = agent_hub.agent_cancel().await;
-                            pending = None;
-                            events = None;
-                            approvals = None;
+                    Action::Approval { id, allow, remember } => {
+                        if let Err(error) = agent_hub.agent_approval(id, allow, remember).await {
+                            app.push_error(&error);
                         }
                     }
                     Action::PersistSelection => {
@@ -260,7 +257,7 @@ async fn run() -> io::Result<()> {
                         let _ = hub
                             .save_history(&session_id, &messages)
                             .await;
-                        let _ = agent_hub
+                        let attached = agent_hub
                             .agent_attach(
                                 &session_id,
                                 &terminal_id,
@@ -271,6 +268,9 @@ async fn run() -> io::Result<()> {
                                 capabilities.workspace_mcp,
                             )
                             .await;
+                        if let Ok(attached) = attached {
+                            app.set_attachment(attached);
+                        }
                         let _ = agent_hub
                             .agent_set_mcp_tools(&mcp.definitions())
                             .await;
@@ -287,7 +287,6 @@ async fn run() -> io::Result<()> {
                             let _ = handle.await;
                         }
                         events = None;
-                        approvals = None;
                         let (history_json, stored_title) = hub
                             .load_history(&id)
                             .await
@@ -307,14 +306,8 @@ async fn run() -> io::Result<()> {
                                 capabilities.workspace_mcp,
                             )
                             .await;
-                        if let Ok(attached) = attached {
-                            app.set_usage(crate::app::UsageState {
-                                context_tokens: attached.usage.context_tokens,
-                                prompt_tokens: attached.usage.prompt_tokens,
-                                completion_tokens: attached.usage.completion_tokens,
-                                requests: attached.usage.requests,
-                            });
-                        }
+                        let attached = attached.map_err(io::Error::other)?;
+                        app.set_attachment(attached);
                         let _ = agent_hub
                             .agent_set_mcp_tools(&mcp.definitions())
                             .await;
@@ -332,7 +325,6 @@ async fn run() -> io::Result<()> {
                             let _ = handle.await;
                         }
                         events = None;
-                        approvals = None;
                         let id = new_session_id(&terminal_id);
                         let _ = hub.set_active_session(&id).await;
                         let attached = agent_hub
@@ -346,17 +338,10 @@ async fn run() -> io::Result<()> {
                                 capabilities.workspace_mcp,
                             )
                             .await;
+                        let attached = attached.map_err(io::Error::other)?;
                         session_id = id;
                         app.switch_session(Vec::new(), "New conversation");
-                        app.set_usage(match attached {
-                            Ok(attached) => crate::app::UsageState {
-                                context_tokens: attached.usage.context_tokens,
-                                prompt_tokens: attached.usage.prompt_tokens,
-                                completion_tokens: attached.usage.completion_tokens,
-                                requests: attached.usage.requests,
-                            },
-                            Err(_) => crate::app::UsageState::default(),
-                        });
+                        app.set_attachment(attached);
                         let _ = agent_hub
                             .agent_set_mcp_tools(&mcp.definitions())
                             .await;
@@ -370,10 +355,10 @@ async fn run() -> io::Result<()> {
                 }
             }, if events.is_some() => {
                 if let Some(event) = event {
-                    dispatch_event(&mut app, approvals.as_ref(), event);
+                    app.agent_event(event);
                     if let Some(receiver) = events.as_mut() {
                         while let Ok(event) = receiver.try_recv() {
-                            dispatch_event(&mut app, approvals.as_ref(), event);
+                            app.agent_event(event);
                         }
                     }
                 } else {
@@ -385,9 +370,14 @@ async fn run() -> io::Result<()> {
                 }
             }
             result = async { pending.as_mut().unwrap().await }, if pending.is_some() => {
+                // The terminal event and final deltas can become ready in the same tick.
+                if let Some(receiver) = events.as_mut() {
+                    while let Ok(event) = receiver.try_recv() {
+                        app.agent_event(event);
+                    }
+                }
                 pending = None;
                 events = None;
-                approvals = None;
                 match (pending_kind, result) {
                     (TaskKind::Chat, Ok(Ok(outcome))) => {
                         app.complete_success(outcome.messages, outcome.answer)
@@ -401,9 +391,6 @@ async fn run() -> io::Result<()> {
                         app.complete_error(error, messages)
                     }
                     (TaskKind::Compact, Ok(Ok(outcome))) => {
-                        let _ = hub
-                            .save_history(&session_id, &outcome.messages)
-                            .await;
                         app.complete_compact(outcome.messages, outcome.answer, outcome.usage)
                     }
                     (TaskKind::Compact, Ok(Err(error))) => {
@@ -505,47 +492,15 @@ fn new_session_id(terminal: &str) -> String {
     format!("{base}-{}-{millis}", std::process::id())
 }
 
-fn last_user(messages: &[Message]) -> Option<String> {
-    messages
-        .iter()
-        .rev()
-        .find(|message| message.role == "user")
-        .map(|message| message.content_text())
-        .map(str::trim)
-        .filter(|text| !text.is_empty())
-        .map(str::to_owned)
-}
-
-/// Feed one agent event to the UI and forward any approval it produces.
-///
-/// YOLO mode is answered entirely here: the hub still asks, and this side
-/// replies through the same channel a click on the popup would use. Nothing
-/// about `/yolo` crosses the hub connection, so toggling it cannot stall the
-/// run or the redraw.
-fn dispatch_event(
-    app: &mut App,
-    approvals: Option<&tokio::sync::mpsc::UnboundedSender<(u64, bool)>>,
-    event: AgentEvent,
-) {
-    if let Action::Approval { id, allow } = app.agent_event(event) {
-        if let Some(sender) = approvals {
-            let _ = sender.send((id, allow));
-        }
-    }
-}
-
 fn spawn_agent(
     app: &App,
     agent_hub: &Arc<Hub>,
-    mcp: Arc<McpManager>,
-    text: String,
+    text: Option<String>,
 ) -> (
     tokio::task::JoinHandle<Result<AgentOutcome, String>>,
     tokio::sync::mpsc::UnboundedReceiver<AgentEvent>,
-    tokio::sync::mpsc::UnboundedSender<(u64, bool)>,
 ) {
     let (sender, receiver) = tokio::sync::mpsc::unbounded_channel();
-    let (approval_sender, mut approval_receiver) = tokio::sync::mpsc::unbounded_channel();
     let hub = Arc::clone(agent_hub);
     let model = app.model().to_owned();
     let effort = app.effort().to_owned();
@@ -553,17 +508,10 @@ fn spawn_agent(
     // the hub while this run is streaming, so nothing may hold a lock for the
     // lifetime of a request.
     let handle = tokio::spawn(async move {
-        hub.agent_run(
-            &text,
-            &model,
-            &effort,
-            mcp,
-            &mut approval_receiver,
-            &sender,
-        )
-        .await
+        hub.agent_run(text.as_deref(), &model, &effort, &sender)
+            .await
     });
-    (handle, receiver, approval_sender)
+    (handle, receiver)
 }
 
 fn persist_selection(hub: &Arc<Hub>, model: &str, effort: &str) {

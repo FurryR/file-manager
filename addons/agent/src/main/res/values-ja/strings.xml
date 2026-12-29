@@ -5,6 +5,10 @@
     <string name="agent_api_key">API キー (任意)</string>
     <string name="agent_config_required">先に設定で AI プロバイダーを構成してください。</string>
     <string name="agent_providers">AI プロバイダー</string>
+    <string name="agent_default_approval_mode">エージェントの既定の承認モード</string>
+    <string name="agent_approval_ask">確認 · コマンド実行やファイル変更の前に承認を求める</string>
+    <string name="agent_approval_auto">自動 · 一般的な読み取り専用コマンドを許可する</string>
+    <string name="agent_approval_yolo">YOLO · ファイル削除を含むすべてのツールを自動承認する</string>
     <string name="agent_providers_count">%1$d 個のプロバイダーを構成済み</string>
     <string name="agent_provider_add">プロバイダーを追加</string>
     <string name="agent_provider_edit">編集</string>
@@ -31,6 +35,8 @@
     <string name="agent_provider_type_deepseek">DeepSeek</string>
     <string name="agent_provider_type_compatible">OpenAI 互換</string>
     <string name="agent_provider_type_responses">OpenAI Responses</string>
+    <string name="agent_pricing_group">トークンの料金グループ（任意）</string>
+    <string name="agent_model_request_price">1 リクエスト $%1$s</string>
     <string name="agent_provider_hint_opencode_go">OpenCode Go サブスクリプション</string>
     <string name="agent_provider_hint_opencode_zen">OpenCode Zen 従量課金</string>
     <string name="agent_provider_hint_new_api">セルフホスト New API ゲートウェイ</string>

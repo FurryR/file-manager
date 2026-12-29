@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="addon_name">Images</string>
+    <string name="addon_description">View images in tabs with zoom, pan and rotation.</string>
+    <string name="open_with_image">Image viewer</string>
+    <string name="open_with_video">Video player</string>
+    <string name="image_fit">Fit to screen</string>
+    <string name="image_view">View</string>
+    <string name="image_actual_size">Actual size</string>
+    <string name="image_rotate_left">Rotate left</string>
+    <string name="image_rotate_right">Rotate right</string>
+    <string name="image_open_failed">Cannot open this image.</string>
+    <string name="image_too_large">This image is too large to open.</string>
+    <string name="image_decode_failed">Cannot decode this image.</string>
+    <string name="video_open_failed">Cannot play this video.</string>
+</resources>

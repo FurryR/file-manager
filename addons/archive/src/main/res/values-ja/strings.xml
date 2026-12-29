@@ -1,5 +1,28 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="addon_name">アーカイブ表示</string>
-    <string name="addon_description">入れ子のアーカイブを含む ZIP 内のファイルを閲覧できます。</string>
+    <string name="addon_name">圧縮ファイル</string>
+    <string name="addon_description">ZIP、7z、TAR、gzip、bzip2、xz ファイルを閲覧・解凍し、ZIP、7z、TAR を 7-Zip で作成・編集できます。</string>
+    <string name="archive_compress">圧縮</string>
+    <string name="archive_compressing">圧縮中…</string>
+    <string name="archive_compressed">%1$s を圧縮しました</string>
+    <string name="archive_default">圧縮ファイル</string>
+    <string name="archive_name">圧縮ファイル名</string>
+    <string name="archive_format">圧縮形式</string>
+    <string name="archive_level">圧縮レベル</string>
+    <string name="archive_store">無圧縮</string>
+    <string name="archive_method">圧縮方式</string>
+    <string name="archive_optional_password">パスワード（任意）</string>
+    <string name="archive_password">パスワード</string>
+    <string name="archive_zip_password">ZIP のパスワードには印字可能な ASCII 文字を 99 文字まで使用できます。日本語などを使うには 7z を選択してください。</string>
+    <string name="archive_locked">%1$s のパスワードを入力してください</string>
+    <string name="archive_wrong_password">%1$s のパスワードが違うか、データが破損しています</string>
+    <string name="archive_unlock">ロック解除</string>
+    <string name="archive_bad_name">圧縮ファイル名または項目名が無効です。</string>
+    <string name="archive_exists">同じ名前のファイルまたはフォルダーが既にあります。</string>
+    <string name="archive_changed">圧縮ファイルが変更されました。更新してから再試行してください。</string>
+    <string name="archive_read_only">このフォルダーでは圧縮ファイルの作成と名前の変更ができません。</string>
+    <string name="archive_invalid">圧縮ファイルが破損しているか、未対応の形式です。</string>
+    <string name="archive_write_failed">圧縮ファイルの書き込みまたは検証に失敗しました。</string>
+    <string name="archive_recovery">元のファイルを復元できませんでした。%1$s として保存されています。</string>
+    <string name="archive_symlink">シンボリックリンク %1$s は圧縮できません。</string>
 </resources>

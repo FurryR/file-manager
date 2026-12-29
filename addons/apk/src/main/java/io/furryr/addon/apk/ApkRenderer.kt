@@ -125,7 +125,7 @@ internal class ApkRenderer(private val file: VFile) : RendererBase<ApkPageState>
             // through its resource table.
             icon = installed?.applicationInfo?.let { application ->
                 runCatching { application.loadIcon(pm).toBitmap(96, 96).asImageBitmap() }.getOrNull()
-            } ?: manifest.icon,
+            } ?: manifest.icon ?: platformApkIcon(context, file),
             size = stat.size,
         )
     }

@@ -5,7 +5,6 @@ plugins {
     id("org.jetbrains.kotlin.jvm") version "2.1.21" apply false
     id("org.jetbrains.kotlin.plugin.compose") version "2.1.21" apply false
     id("com.google.protobuf") version "0.9.4" apply false
-    id("com.github.jk1.dependency-license-report") version "2.9" apply false
     id("filemanager.addon-verification")
 }
 
@@ -40,6 +39,7 @@ val moduleDependencies: Map<String, Set<String>> = mapOf(
     ":addons:wayland-api" to setOf(":addon-api"),
     ":addons:container-api" to setOf(":addon-api", ":addons:daemon-api"),
     ":addons:archive" to setOf(":core", ":addon-api"),
+    ":addons:image" to setOf(":core", ":addon-api"),
     ":addons:container" to setOf(":core", ":addon-api", ":addons:container-api", ":addons:daemon-api", ":addons:agent-api", ":addons:pulse-api", ":addons:wayland-api"),
     ":addons:daemon" to setOf(":core", ":addon-api", ":addons:daemon-api", ":addons:utility-api", ":proto", ":uds"),
     ":addons:local" to setOf(":core", ":addon-api", ":addons:daemon-api"),
@@ -104,6 +104,7 @@ val packageOwners: Map<String, Set<String>> = buildMap {
     put("io.furryr.addon.daemon", setOf(":addons:daemon"))
     put("io.furryr.addon.local", setOf(":addons:local"))
     put("io.furryr.addon.archive", setOf(":addons:archive"))
+    put("io.furryr.addon.image", setOf(":addons:image"))
     put("io.furryr.addon.container", setOf(":addons:container"))
     put("io.furryr.addon.ftp", setOf(":addons:ftp-server"))
     put("io.furryr.addon.remote", setOf(":addons:remote"))

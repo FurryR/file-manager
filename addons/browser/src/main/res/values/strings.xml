@@ -44,6 +44,10 @@
     <string name="editor_save">Save</string>
     <string name="editor_unsaved_message">Save your changes before closing?</string>
     <string name="editor_unsaved">Unsaved changes</string>
+    <string name="web_dialog_alert_title">Message from %1$s</string>
+    <string name="web_dialog_confirm_title">Confirm from %1$s</string>
+    <string name="web_dialog_prompt_title">%1$s asks for input</string>
+    <string name="web_dialog_block_site">Don\'t show popups from %1$s again this session</string>
     <string name="userscripts_add">Add</string>
     <string name="userscripts_connects">Network access</string>
     <string name="userscripts_delete_confirm">Delete “%1$s”?</string>

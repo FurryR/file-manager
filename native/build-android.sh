@@ -173,7 +173,7 @@ for abi in "${ABIS[@]}"; do
   # Android only extracts lib*.so from lib/<abi>/, so each utility ships under a
   # lib name. DaemonManager.binDir creates the original-name symlinks at startup.
   if want utility; then
-    for utility in run0 here agent; do
+    for utility in run0 here agent termux-clipboard-get termux-clipboard-set termux-open termux-open-url; do
       cp "$NATIVE_DIR/target/$target/release/$utility" "$UTILITY_DIR/lib$utility.so"
     done
   fi

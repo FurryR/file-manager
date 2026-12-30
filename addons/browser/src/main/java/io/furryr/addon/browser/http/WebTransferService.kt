@@ -26,7 +26,7 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 
 /**
- * Foreground anchor for remote HTTP(S) block reads, owned by the browser addon.
+ * Foreground anchor for remote transfers, owned by the browser addon.
  *
  * The addon provider may be read long after the activity is gone; this service
  * keeps the process alive and mirrors [WebTransfers.progress] as one ongoing

@@ -3,6 +3,7 @@ package io.furryr.addon.remote
 import io.furryr.addon.remote.api.*
 
 import com.jcraft.jsch.ChannelExec
+import io.furryr.file.addon.api.RemoteTransfers
 import io.furryr.file.core.SystemAccount
 import io.furryr.file.core.model.FileEntry
 import io.furryr.file.core.SystemAccounts
@@ -61,11 +62,11 @@ internal class SshExecBackend(private val location: SshLocation) {
      * a live `tail` pipe beats per-chunk commands. It holds its own lease so a
      * slow consumer cannot stall the shared read workers.
      */
-    private fun openStream(path: String, size: Long, start: Long): SshSeekableStream {
+    private fun openStream(path: String, size: Long, start: Long, transfer: Long): SshSeekableStream {
         val marker = "FMRAW-${UUID.randomUUID()}\n"
         val lease = SshConnections.open(location)
         return try {
-            SshSeekableStream(lease, path, size, marker, start)
+            SshSeekableStream(lease, path, size, marker, start, transfer)
         } catch (failure: Throwable) {
             lease.close()
             throw failure
@@ -95,15 +96,26 @@ internal class SshExecBackend(private val location: SshLocation) {
         private var position = 0L
         private var sequential = 0L
         private var closed = false
+        private val transfer = RemoteTransfers.open(
+            url = location.entryUri + path.trimStart('/').replace("!", "!!"),
+            totalBytes = size,
+            name = path.substringAfterLast('/').ifEmpty { path.ifBlank { "/" } },
+            onDemand = true,
+        )
+
+        init {
+            RemoteTransfers.onCancel(transfer, ::close)
+        }
 
         @Synchronized
         override fun readAt(offset: Long, len: Int): ByteArray {
             check(!closed) { "SSH file stream is closed" }
+            RemoteTransfers.checkActive(transfer)
             require(offset >= 0 && len >= 0)
             if (len == 0 || offset >= size) return ByteArray(0)
             stream?.let { return it.readAt(offset, len) }
             if (sequential >= UPGRADE_BYTES && offset == position) {
-                val live = openStream(path, size, offset)
+                val live = openStream(path, size, offset, transfer)
                 stream = live
                 releaseWorker()
                 buffer = ByteArray(0)
@@ -118,8 +130,14 @@ internal class SshExecBackend(private val location: SshLocation) {
                 val contiguous = offset == previous && sequential > 0
                 val wanted = minOf((if (contiguous) maxOf(CHUNK, len) else len).toLong(), size - offset)
                 val current = worker ?: SshWorkers.acquire(location).also { worker = it }
-                val chunk = current.read(path, offset, wanted.toInt(), size)
+                RemoteTransfers.readStarted(transfer)
+                val chunk = try {
+                    current.read(path, offset, wanted.toInt(), size)
+                } finally {
+                    RemoteTransfers.readFinished(transfer)
+                }
                 if (chunk.size != wanted.toInt()) throw SshException(SshError.FILE_CHANGED)
+                RemoteTransfers.advance(transfer, chunk.size)
                 buffer = chunk
                 bufferStart = offset
                 from = 0
@@ -158,6 +176,7 @@ internal class SshExecBackend(private val location: SshLocation) {
             stream = null
             releaseWorker()
             buffer = ByteArray(0)
+            RemoteTransfers.close(transfer)
         }
 
         private fun releaseWorker() {
@@ -498,6 +517,7 @@ internal class SshExecBackend(private val location: SshLocation) {
         override val size: Long,
         private val markerText: String,
         start: Long = 0L,
+        private val transfer: Long,
     ) : FileSource() {
         override val readable: Boolean get() = true
         override val writable: Boolean get() = false
@@ -519,6 +539,7 @@ internal class SshExecBackend(private val location: SshLocation) {
         @Synchronized
         override fun readAt(offset: Long, len: Int): ByteArray {
             check(!closed) { "SSH file stream is closed" }
+            RemoteTransfers.checkActive(transfer)
             require(offset >= 0 && len >= 0)
             if (len == 0 || offset >= size) return ByteArray(0)
             if (offset != position || stdout == null) openAt(offset)
@@ -531,11 +552,17 @@ internal class SshExecBackend(private val location: SshLocation) {
             val wanted = minOf(len.toLong(), size - position).toInt()
             val buffer = ByteArray(wanted)
             var read = 0
-            while (read < wanted) {
-                interrupted()
-                val count = input.read(buffer, read, wanted - read)
-                if (count < 0) throw SshException(SshError.TRANSFER)
-                read += count
+            RemoteTransfers.readStarted(transfer)
+            try {
+                while (read < wanted) {
+                    interrupted()
+                    val count = input.read(buffer, read, wanted - read)
+                    if (count < 0) throw SshException(SshError.TRANSFER)
+                    read += count
+                    RemoteTransfers.advance(transfer, count)
+                }
+            } finally {
+                RemoteTransfers.readFinished(transfer)
             }
             position += read
             if (position >= size) finish()

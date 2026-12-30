@@ -254,4 +254,5 @@
     <string name="addon_reload_external">文件已共享给其他应用。请重启以安全应用附加组件更改。</string>
     <string name="addon_reload_not_started">请先打开文件管理器再重新加载附加组件，或重启以应用此更改。</string>
     <string name="addon_reload_migration">附加组件数据需要迁移。请重启以安全应用这些更改。</string>
+    <string name="addon_restart_required">需要重启以应用附加组件更改</string>
 </resources>

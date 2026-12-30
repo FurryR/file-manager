@@ -14,4 +14,6 @@
     <string name="cancel">取消</string>
     <string name="permission_change_close_terminals">套用此變更會關閉所有終端機，並停止其中執行的命令。是否繼續？</string>
     <string name="daemon_runtime_summary">%1$d 個容器</string>
+    <string name="unlimit_memory">解除記憶體限制</string>
+    <string name="unlimit_memory_desc">有 root 權限時將應用程式與 daemon 的 oom score 設為 -1000，避免被系統終止</string>
 </resources>

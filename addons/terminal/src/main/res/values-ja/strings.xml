@@ -14,4 +14,22 @@
     <string name="share_text">共有</string>
     <string name="web_search_text">ウェブ検索</string>
     <string name="terminal_runtime_summary">%1$d 個のターミナル</string>
+    <string name="terminal_scheme_title">ターミナルの配色</string>
+    <string name="terminal_scheme_add">カスタム配色を追加</string>
+    <string name="terminal_scheme_edit">編集</string>
+    <string name="terminal_scheme_delete">削除</string>
+    <string name="terminal_scheme_delete_confirm">「%1$s」を削除しますか？</string>
+    <string name="terminal_scheme_builtin">組み込み</string>
+    <string name="terminal_scheme_custom">カスタム</string>
+    <string name="terminal_scheme_no_custom">カスタム配色はまだありません。</string>
+    <string name="terminal_scheme_name">名前</string>
+    <string name="terminal_scheme_name_required">名前を入力してください。</string>
+    <string name="terminal_scheme_background">背景 (#RRGGBB)</string>
+    <string name="terminal_scheme_foreground">前景 (#RRGGBB)</string>
+    <string name="terminal_scheme_cursor">カーソル (#RRGGBB)</string>
+    <string name="terminal_scheme_ansi">ANSI %1$d (#RRGGBB)</string>
+    <string name="terminal_scheme_invalid_color">#RRGGBB 形式の色を使用してください。</string>
+    <string name="terminal_scheme_save">保存</string>
+    <string name="cancel">キャンセル</string>
+    <string name="delete">削除</string>
 </resources>

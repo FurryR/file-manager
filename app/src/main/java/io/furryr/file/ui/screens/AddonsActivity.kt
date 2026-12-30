@@ -113,6 +113,8 @@ private fun AddonsPage(onBack: () -> Unit) {
     var pendingRefusal by remember { mutableStateOf<String?>(null) }
     var changing by remember { mutableStateOf(false) }
     var restartRequested by remember { mutableStateOf(false) }
+    var appliedEnabled by remember { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
+    var baselineReady by remember { mutableStateOf(false) }
     var startupFailures by remember { mutableStateOf<List<AddonUnavailable>>(emptyList()) }
     var startupFailure by remember { mutableStateOf<Throwable?>(null) }
 
@@ -140,6 +142,10 @@ private fun AddonsPage(onBack: () -> Unit) {
         val (loadedRows, loadedBuiltins) = catalog.getOrNull() ?: return@LaunchedEffect
         builtinIds = loadedBuiltins
         rows = loadedRows.sortedWith(compareBy<AddonRow> { it.id !in loadedBuiltins }.thenBy { it.id })
+        if (!baselineReady) {
+            appliedEnabled = loadedRows.associate { it.id to it.enabled }
+            baselineReady = true
+        }
         startupFailures = runtime?.startupFailures.orEmpty()
         startupFailure = AddonHost.startupFailure ?: startupFailure
     }
@@ -155,6 +161,21 @@ private fun AddonsPage(onBack: () -> Unit) {
         }
     }
 
+    fun updateApplied(change: AddonEnablementChange) {
+        val next = appliedEnabled.toMutableMap()
+        change.changedIds.forEach { next[it] = change.enabled }
+        change.removedId?.let { next.remove(it) }
+        appliedEnabled = next
+    }
+
+    suspend fun stageRestart(change: AddonEnablementChange) {
+        val target = runtime ?: return
+        runCatching {
+            withContext(Dispatchers.IO) { target.applyEnabledChange(change) }
+        }.onFailure { report(R.string.addon_update_failed, it) }
+            .onSuccess { revision++ }
+    }
+
     suspend fun applyChange(change: AddonEnablementChange, forceRestart: Boolean = false) {
         val target = runtime ?: return
         runCatching {
@@ -163,6 +184,7 @@ private fun AddonsPage(onBack: () -> Unit) {
                 AddonHost.restart(context)
             } else {
                 AddonHost.applyChange(change)
+                updateApplied(change)
                 toast(context.getString(
                     if (change.activeReload) R.string.addon_changes_applied else R.string.addon_changes_saved,
                 ))
@@ -184,7 +206,10 @@ private fun AddonsPage(onBack: () -> Unit) {
         revision++
     }
 
-    suspend fun prepareChange(plan: () -> AddonEnablementChange) {
+    suspend fun prepareChange(
+        allowRestartBar: Boolean = false,
+        plan: () -> AddonEnablementChange,
+    ) {
         val result = withContext(Dispatchers.IO) {
             runCatching(plan)
         }
@@ -192,6 +217,12 @@ private fun AddonsPage(onBack: () -> Unit) {
             if (change.hotAddIds.isNotEmpty() || change.hotRemoveIds.isNotEmpty()) {
                 // In-place start/stop touches no other running addon.
                 applyChange(change)
+            } else if (allowRestartBar && change.removedId == null &&
+                change.restartRequired.isNotEmpty()
+            ) {
+                // Persist the toggle immediately and let the bottom bar collect
+                // any number of restart-required changes before one restart.
+                stageRestart(change)
             } else if (change.restartRequired.isNotEmpty() || change.activeReload ||
                 change.changedIds.size > 1 || change.removedId != null
             ) {
@@ -208,7 +239,7 @@ private fun AddonsPage(onBack: () -> Unit) {
         changing = true
         scope.launch {
             try {
-                prepareChange { target.planEnabledChange(row.id, enabled) }
+                prepareChange(allowRestartBar = true) { target.planEnabledChange(row.id, enabled) }
             } finally {
                 changing = false
             }
@@ -254,6 +285,10 @@ private fun AddonsPage(onBack: () -> Unit) {
         }
     }
 
+    val restartPending = baselineReady && rows.any { row ->
+        val before = appliedEnabled[row.id]
+        if (before == null) row.enabled else before != row.enabled
+    }
     Scaffold(
         topBar = {
             TopAppBar(
@@ -275,6 +310,42 @@ private fun AddonsPage(onBack: () -> Unit) {
                     }
                 },
             )
+        },
+        bottomBar = {
+            if (restartPending) {
+                Surface(color = MaterialTheme.colorScheme.secondaryContainer) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+                    ) {
+                        SelectionContainer {
+                            Text(
+                                text = stringResource(R.string.addon_restart_required),
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        TextButton(
+                            enabled = !changing && !restartRequested,
+                            onClick = {
+                                changing = true
+                                scope.launch {
+                                    try {
+                                        runCatching { AddonHost.restart(context) }
+                                            .onFailure { report(R.string.addon_update_failed, it) }
+                                    } finally {
+                                        changing = false
+                                    }
+                                }
+                            },
+                        ) {
+                            Text(stringResource(R.string.addon_recovery_restart))
+                        }
+                    }
+                }
+            }
         },
     ) { padding ->
         SelectionContainer {

@@ -66,7 +66,7 @@
     <string name="web_download_on_demand_title">正在按需下載檔案</string>
     <string name="web_download_title">正在下載檔案</string>
     <string name="downloads_title">下載管理員</string>
-    <string name="downloads_desc">管理 HTTP(S) 下載</string>
+    <string name="downloads_desc">管理遠端下載</string>
     <string name="downloads_empty">沒有進行中的下載。</string>
     <string name="downloads_pause">暫停</string>
     <string name="downloads_resume">繼續</string>

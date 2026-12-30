@@ -95,6 +95,7 @@ tasks.named("preBuild").configure {
 dependencies {
     compileOnly(project(":addon-api"))
     compileOnly(project(":core"))
+    implementation(project(":addons:browser-api"))
     compileOnly(platform("androidx.compose:compose-bom:2025.10.00"))
     compileOnly("androidx.activity:activity-compose:1.9.3")
     compileOnly("androidx.compose.foundation:foundation")

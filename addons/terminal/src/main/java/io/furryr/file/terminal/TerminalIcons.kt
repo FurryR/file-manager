@@ -8,6 +8,23 @@ import androidx.compose.ui.unit.dp
 
 /** The terminal chrome icons, inlined so the addon needs no extra artifact. */
 object TerminalIcons {
+    val ArrowBack: ImageVector by lazy {
+        icon("ArrowBack", autoMirror = true) {
+            path {
+                moveTo(20f, 11f)
+                horizontalLineTo(7.83f)
+                lineToRelative(5.59f, -5.59f)
+                lineTo(12f, 4f)
+                lineToRelative(-8f, 8f)
+                lineToRelative(8f, 8f)
+                lineToRelative(1.41f, -1.41f)
+                lineTo(7.83f, 13f)
+                horizontalLineTo(20f)
+                verticalLineToRelative(-2f)
+                close()
+            }
+        }
+    }
     val Add: ImageVector by lazy {
                 icon("Add", autoMirror = false) {
                     path {

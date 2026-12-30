@@ -14,4 +14,22 @@
     <string name="share_text">分享</string>
     <string name="web_search_text">网页搜索</string>
     <string name="terminal_runtime_summary">%1$d 个终端</string>
+    <string name="terminal_scheme_title">终端配色方案</string>
+    <string name="terminal_scheme_add">添加自定义方案</string>
+    <string name="terminal_scheme_edit">编辑</string>
+    <string name="terminal_scheme_delete">删除</string>
+    <string name="terminal_scheme_delete_confirm">删除“%1$s”？</string>
+    <string name="terminal_scheme_builtin">内置方案</string>
+    <string name="terminal_scheme_custom">自定义方案</string>
+    <string name="terminal_scheme_no_custom">还没有自定义方案。</string>
+    <string name="terminal_scheme_name">名称</string>
+    <string name="terminal_scheme_name_required">请输入名称。</string>
+    <string name="terminal_scheme_background">背景（#RRGGBB）</string>
+    <string name="terminal_scheme_foreground">前景（#RRGGBB）</string>
+    <string name="terminal_scheme_cursor">光标（#RRGGBB）</string>
+    <string name="terminal_scheme_ansi">ANSI %1$d（#RRGGBB）</string>
+    <string name="terminal_scheme_invalid_color">请使用 #RRGGBB 格式的颜色。</string>
+    <string name="terminal_scheme_save">保存</string>
+    <string name="cancel">取消</string>
+    <string name="delete">删除</string>
 </resources>

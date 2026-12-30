@@ -105,6 +105,7 @@ fn main() -> io::Result<()> {
     let chroot_rootfs = parse_value_arg("--chroot");
     let proot_mode = has_flag("--proot");
     let container_mode = chroot_rootfs.is_some() || proot_mode;
+    apply_memory_policy();
     // One group per daemon. `--group` stays an override for diagnostics, but
     // the id derived at launch is enough: host and chroot/proot daemons all
     // own a cgroup without the caller spelling it out.
@@ -512,6 +513,29 @@ async fn handle_connection(
     source_read_broker.lock().await.clear();
     drop(authenticated_client);
     result
+}
+
+/// Raise the daemon and host app above Android's LMK when started with root.
+///
+/// `--unlimit-memory` is set by the app only when the memory-limit toggle is on
+/// and the host daemon is launched through root; the daemon then makes itself
+/// and the app process unkillable by the low-memory killer (`oom_score_adj =
+/// -1000`). Non-root launches silently skip the write.
+fn apply_memory_policy() {
+    if !has_flag("--unlimit-memory") {
+        return;
+    }
+    if unsafe { libc::geteuid() } != 0 {
+        return;
+    }
+    let write = |path: String| match std::fs::write(&path, b"-1000\n") {
+        Ok(()) => eprintln!("[file-daemon] oom_score_adj raised for {path}"),
+        Err(error) => eprintln!("[file-daemon] cannot raise oom_score_adj for {path}: {error}"),
+    };
+    write("/proc/self/oom_score_adj".to_string());
+    if let Some(pid) = parse_value_arg("--app-pid").and_then(|value| value.parse::<u32>().ok()) {
+        write(format!("/proc/{pid}/oom_score_adj"));
+    }
 }
 
 fn parse_identity_args() -> io::Result<(Vec<u8>, String)> {

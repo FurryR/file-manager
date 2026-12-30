@@ -254,4 +254,5 @@
     <string name="addon_reload_external">檔案已分享給其他應用程式。請重新啟動以安全套用附加元件變更。</string>
     <string name="addon_reload_not_started">請先開啟檔案管理員再重新載入附加元件，或重新啟動以套用此變更。</string>
     <string name="addon_reload_migration">附加元件資料需要遷移。請重新啟動以安全套用這些變更。</string>
+    <string name="addon_restart_required">需要重新啟動以套用附加元件變更</string>
 </resources>

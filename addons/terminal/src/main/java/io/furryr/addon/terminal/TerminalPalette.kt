@@ -30,6 +30,14 @@ class TerminalPalette(
     }
 }
 
+/** One selectable scheme, built in or stored as a user custom entry. */
+data class TerminalColorScheme(
+    val id: String,
+    val displayName: String,
+    val palette: TerminalPalette,
+    val custom: Boolean = false,
+)
+
 // Well-known terminal themes: the xterm.js default plus the schemes published
 // by Solarized, Dracula, Nord, One Dark, Gruvbox, Tokyo Night, Monokai,
 // Catppuccin and GitHub, so users recognise them from other terminals.

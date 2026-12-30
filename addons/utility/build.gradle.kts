@@ -34,6 +34,10 @@ val stageUtilityNative = tasks.register<Sync>("stageUtilityNative") {
             include("$it/librun0.so")
             include("$it/libhere.so")
             include("$it/libagent.so")
+            include("$it/libtermux-clipboard-get.so")
+            include("$it/libtermux-clipboard-set.so")
+            include("$it/libtermux-open.so")
+            include("$it/libtermux-open-url.so")
         }
     }
     into(layout.buildDirectory.dir("generated/utilityAssets/lib"))
@@ -48,4 +52,6 @@ tasks.named("preBuild").configure { dependsOn(stageUtilityNative) }
 dependencies {
     compileOnly(project(":addon-api"))
     implementation(project(":addons:utility-api"))
+    compileOnly(project(":addons:folder-api"))
+    compileOnly(project(":addons:browser-api"))
 }

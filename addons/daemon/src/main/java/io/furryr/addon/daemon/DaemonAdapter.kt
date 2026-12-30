@@ -81,14 +81,20 @@ internal class DaemonAdapter(
 
     override suspend fun utilityDir(): String = DaemonManager.utilityDir()
 
-    override fun configure(rootEnabled: Boolean, shellEnabled: Boolean, suPath: String) =
-        DaemonManager.configure(rootEnabled, shellEnabled, suPath)
+    override fun configure(
+        rootEnabled: Boolean,
+        shellEnabled: Boolean,
+        suPath: String,
+        unlimitMemory: Boolean,
+    ) = DaemonManager.configure(rootEnabled, shellEnabled, suPath, unlimitMemory)
 
     override fun setRootEnabled(enabled: Boolean) = DaemonManager.setRootEnabled(enabled)
 
     override fun setShellEnabled(enabled: Boolean) = DaemonManager.setShellEnabled(enabled)
 
     override fun setSuPath(path: String) = DaemonManager.setSuPath(path)
+
+    override fun setUnlimitMemory(enabled: Boolean) = DaemonManager.setUnlimitMemory(enabled)
 
     override fun hasShizukuPermission(): Boolean = DaemonManager.hasShizukuPermission()
 

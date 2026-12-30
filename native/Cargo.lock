@@ -2093,6 +2093,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "termux-utils"
+version = "0.1.0"
+dependencies = [
+ "hub-client",
+ "tokio",
+]
+
+[[package]]
 name = "termwiz"
 version = "0.23.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"

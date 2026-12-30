@@ -49,11 +49,19 @@ interface DaemonApi {
     suspend fun utilityDir(): String
 
     /** Configuration the settings screen owns; the addon forwards it to the daemon. */
-    fun configure(rootEnabled: Boolean, shellEnabled: Boolean, suPath: String)
+    fun configure(
+        rootEnabled: Boolean,
+        shellEnabled: Boolean,
+        suPath: String,
+        unlimitMemory: Boolean = true,
+    )
 
     fun setRootEnabled(enabled: Boolean)
     fun setShellEnabled(enabled: Boolean)
     fun setSuPath(path: String)
+
+    /** Whether root daemons raise the app/daemon memory priority (oom_score_adj). */
+    fun setUnlimitMemory(enabled: Boolean)
     fun hasShizukuPermission(): Boolean
 
     /** Connection generation; bumps after a reset or a fresh connection. */

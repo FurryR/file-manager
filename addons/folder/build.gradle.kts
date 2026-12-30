@@ -28,6 +28,7 @@ dependencies {
     compileOnly(project(":addon-api"))
     compileOnly(project(":core"))
     compileOnly(project(":addons:remote-api"))
+    implementation(project(":addons:folder-api"))
     compileOnly(platform("androidx.compose:compose-bom:2025.10.00"))
     compileOnly("androidx.compose.foundation:foundation")
     compileOnly("androidx.compose.material3:material3")

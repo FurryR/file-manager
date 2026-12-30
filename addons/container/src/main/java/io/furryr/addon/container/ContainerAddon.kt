@@ -72,6 +72,7 @@ class ContainerAddon : Addon {
                 io.furryr.addon.daemon.api.HubActions.containerIds = null
                 io.furryr.addon.daemon.api.HubActions.onTerminalTarget = null
                 io.furryr.addon.daemon.api.HubActions.onHere = null
+                io.furryr.addon.daemon.api.HubActions.resolveOpenPath = null
             },
         )
         io.furryr.file.container.ProotInstaller.binaryDir = app.nativeDir()
@@ -153,6 +154,9 @@ class ContainerAddon : Addon {
         io.furryr.addon.daemon.api.HubActions.onTerminalTarget = { sessionId, target ->
             io.furryr.file.addon.api.TerminalAccess.api?.trackTerminalTarget(sessionId, target)
                 ?: java.io.Closeable {}
+        }
+        io.furryr.addon.daemon.api.HubActions.resolveOpenPath = { path, root ->
+            io.furryr.file.container.ContainerPaths.revealPath(context, path, root)
         }
         io.furryr.addon.daemon.api.HubActions.onHere = { path, root ->
             val selected = io.furryr.file.container.ContainerPaths.revealPath(context, path, root)

@@ -14,4 +14,22 @@
     <string name="share_text">分享</string>
     <string name="web_search_text">網頁搜尋</string>
     <string name="terminal_runtime_summary">%1$d 個終端機</string>
+    <string name="terminal_scheme_title">終端機配色方案</string>
+    <string name="terminal_scheme_add">新增自訂方案</string>
+    <string name="terminal_scheme_edit">編輯</string>
+    <string name="terminal_scheme_delete">刪除</string>
+    <string name="terminal_scheme_delete_confirm">刪除「%1$s」？</string>
+    <string name="terminal_scheme_builtin">內建方案</string>
+    <string name="terminal_scheme_custom">自訂方案</string>
+    <string name="terminal_scheme_no_custom">還沒有自訂方案。</string>
+    <string name="terminal_scheme_name">名稱</string>
+    <string name="terminal_scheme_name_required">請輸入名稱。</string>
+    <string name="terminal_scheme_background">背景（#RRGGBB）</string>
+    <string name="terminal_scheme_foreground">前景（#RRGGBB）</string>
+    <string name="terminal_scheme_cursor">游標（#RRGGBB）</string>
+    <string name="terminal_scheme_ansi">ANSI %1$d（#RRGGBB）</string>
+    <string name="terminal_scheme_invalid_color">請使用 #RRGGBB 格式的顏色。</string>
+    <string name="terminal_scheme_save">儲存</string>
+    <string name="cancel">取消</string>
+    <string name="delete">刪除</string>
 </resources>

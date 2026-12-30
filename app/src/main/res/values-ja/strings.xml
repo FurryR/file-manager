@@ -254,4 +254,5 @@
     <string name="addon_reload_external">ファイルが他のアプリと共有されています。アドオンの変更を安全に適用するには再起動してください。</string>
     <string name="addon_reload_not_started">アドオンを再読み込みする前にファイルマネージャーを開くか、再起動してこの変更を適用してください。</string>
     <string name="addon_reload_migration">アドオンのデータ移行が必要です。変更を安全に適用するには再起動してください。</string>
+    <string name="addon_restart_required">アドオンの変更を適用するには再起動が必要です</string>
 </resources>

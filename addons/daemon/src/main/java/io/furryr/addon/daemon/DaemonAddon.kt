@@ -12,6 +12,7 @@ import io.furryr.addon.daemon.api.DaemonApi
 import io.furryr.addon.utility.api.UtilityApi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class DaemonAddon : Addon {
     override fun register(app: App) {
@@ -42,6 +43,7 @@ class DaemonAddon : Addon {
                     rootEnabled = prefs.getBoolean("root_enabled", false),
                     shellEnabled = prefs.getBoolean("shell_enabled", false),
                     suPath = prefs.getString("su_path", "") ?: "",
+                    unlimitMemory = prefs.getBoolean("unlimit_memory", true),
                 )
             },
             stop = { daemon.close() },
@@ -68,6 +70,23 @@ class DaemonAddon : Addon {
      */
     private fun registerStartupSettings(app: App, daemon: DaemonApi, prefs: SharedPreferences) {
         app.category("startup", { app.text("startup") }, priority = 500)
+        app.config(
+            "startup",
+            ConfigField(
+                "unlimit_memory",
+                ConfigType.TOGGLE,
+                { app.text("unlimit_memory") },
+                { app.text("unlimit_memory_desc") },
+                prefs.getBoolean("unlimit_memory", true).toString(),
+                priority = 400,
+            ),
+            onChange = { owner, value ->
+                val enabled = value == "true"
+                prefs.edit().putBoolean("unlimit_memory", enabled).apply()
+                withContext(Dispatchers.IO) { daemon.setUnlimitMemory(enabled) }
+                if (enabled) warmUp(owner, daemon)
+            },
+        )
         app.config(
             "startup",
             ConfigField(

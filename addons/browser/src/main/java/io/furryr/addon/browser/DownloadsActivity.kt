@@ -34,7 +34,7 @@ import io.furryr.addon.browser.http.WebTransfers
 import io.furryr.file.addon.AddonActivity
 
 /**
- * HTTP(S) downloads owned by the browser addon.
+ * Remote downloads owned by the browser addon.
  *
  * The list is the live [WebTransfers] surface: a range-backed handle reports
  * the bytes it fetched, a stream-only body reports a determinate total, and a

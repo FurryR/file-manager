@@ -10,10 +10,12 @@ import io.furryr.addon.daemon.api.DaemonApi
 import io.furryr.addon.daemon.api.HubActions
 import io.furryr.file.addon.api.execution.CommandSpec
 import io.furryr.file.proto.hub.AiConfigResponse
+import io.furryr.file.proto.hub.ClipboardGetResponse
 import io.furryr.file.proto.hub.CallerRoot
 import io.furryr.file.proto.hub.ExecResponse
 import io.furryr.file.proto.hub.HubRequest
 import io.furryr.file.proto.hub.HubResponse
+import io.furryr.file.addon.api.TerminalUtilityHost
 import io.furryr.file.uds.Transport
 
 /** Handshake, exec/PTY and AI-selection requests. Returns null for another category. */
@@ -140,6 +142,45 @@ internal suspend fun HubServer.dispatchExecOps(
             require(path.startsWith('/')) { "here requires an absolute path" }
             val reveal = HubActions.onHere ?: error("file navigation is unavailable")
             reveal(path, requireNotNull(state.root) { "hello is required" })
+            Reply(ok(id))
+        }
+
+        HubRequest.OpCase.CLIPBOARD_GET -> {
+            val getter = TerminalUtilityHost.clipboardGet ?: error("clipboard utilities are unavailable")
+            val text = getter().orEmpty()
+            Reply(
+                HubResponse.newBuilder().setId(id).setOk(true)
+                    .setClipboardGet(ClipboardGetResponse.newBuilder().setText(text))
+                    .build(),
+            )
+        }
+
+        HubRequest.OpCase.CLIPBOARD_SET -> {
+            val setter = TerminalUtilityHost.clipboardSet ?: error("clipboard utilities are unavailable")
+            setter(request.clipboardSet.text)
+            Reply(ok(id))
+        }
+
+        HubRequest.OpCase.OPEN_TARGET -> {
+            val open = request.openTarget
+            val target = open.target
+            if (target.startsWith("http://", ignoreCase = true) ||
+                target.startsWith("https://", ignoreCase = true)
+            ) {
+                val opener = TerminalUtilityHost.openUrl ?: error("browser navigation is unavailable")
+                opener(target, true).getOrThrow()
+            } else {
+                require(target.startsWith('/')) { "open requires an absolute path" }
+                val root = requireNotNull(state.root) { "hello is required" }
+                val address = if (root.containerName == null) {
+                    target
+                } else {
+                    requireNotNull(HubActions.resolveOpenPath) { "path resolution is unavailable" }
+                        .invoke(target, root)
+                }
+                val opener = TerminalUtilityHost.openPath ?: error("file navigation is unavailable")
+                opener(address, open.directory).getOrThrow()
+            }
             Reply(ok(id))
         }
 

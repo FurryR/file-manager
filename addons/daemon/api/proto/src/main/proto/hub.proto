@@ -48,6 +48,9 @@ message HubRequest {
     fileagent.AgentCompactRequest agent_compact = 39;
     fileagent.AgentSteerRequest agent_steer = 41;
     fileagent.AgentTaskControl agent_task = 42;
+    ClipboardGetRequest clipboard_get = 43;
+    ClipboardSetRequest clipboard_set = 44;
+    OpenRequest open_target = 45;
   }
   // Former hub-side YOLO toggle. Auto-approval never leaves the terminal.
   reserved 40;
@@ -72,6 +75,7 @@ message HubResponse {
     SessionTitle session_title = 21;
     fileagent.AgentAttachResponse agent_attach = 22;
     fileagent.AgentEvent agent_event = 23;
+    ClipboardGetResponse clipboard_get = 24;
   }
 }
 
@@ -420,6 +424,24 @@ message CloseRequest {
 // itself (including a dangling link) is retained.
 message HereRequest {
   string path = 1;
+}
+
+// ── Terminal utility commands ──────────────────────────────────────
+
+message ClipboardGetRequest {}
+
+message ClipboardGetResponse {
+  string text = 1;
+}
+
+message ClipboardSetRequest {
+  string text = 1;
+}
+
+// Open an http(s) URL in a browser tab or a caller path in the file manager.
+message OpenRequest {
+  string target = 1;
+  bool directory = 2;
 }
 
 message GetAiConfigRequest {}

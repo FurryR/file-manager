@@ -35,6 +35,8 @@ val moduleDependencies: Map<String, Set<String>> = mapOf(
     ":addons:ftp-api" to setOf(":core"),
     ":addons:hub-api" to setOf(":core"),
     ":addons:utility-api" to setOf(":addon-api"),
+    ":addons:folder-api" to setOf(":addon-api"),
+    ":addons:browser-api" to setOf(":addon-api"),
     ":addons:pulse-api" to setOf(":addon-api"),
     ":addons:wayland-api" to setOf(":addon-api"),
     ":addons:container-api" to setOf(":addon-api", ":addons:daemon-api"),
@@ -48,12 +50,12 @@ val moduleDependencies: Map<String, Set<String>> = mapOf(
     ":addons:hub" to setOf(":core", ":addon-api", ":addons:hub-api", ":addons:daemon-api", ":addons:agent-api", ":proto", ":uds"),
     ":addons:pulse" to setOf(":core", ":addon-api", ":addons:pulse-api", ":uds"),
     ":addons:saf" to setOf(":core", ":addon-api"),
-    ":addons:utility" to setOf(":core", ":addon-api", ":addons:utility-api"),
+    ":addons:utility" to setOf(":core", ":addon-api", ":addons:utility-api", ":addons:folder-api", ":addons:browser-api"),
     ":addons:wayland" to setOf(":core", ":addon-api", ":addons:wayland-api"),
     ":addons:agent-api" to setOf(":core", ":addon-api", ":proto", ":addons:daemon-api"),
     ":addons:apk-api" to setOf(":addon-api"),
-    ":addons:folder" to setOf(":core", ":addon-api", ":addons:remote-api"),
-    ":addons:browser" to setOf(":core", ":addon-api"),
+    ":addons:folder" to setOf(":core", ":addon-api", ":addons:remote-api", ":addons:folder-api"),
+    ":addons:browser" to setOf(":core", ":addon-api", ":addons:browser-api"),
     ":addons:apk" to setOf(":apk-format", ":core", ":addon-api", ":addons:apk-api"),
     ":addons:editor" to setOf(":core", ":addon-api", ":addons:daemon-api"),
     ":addons:terminal" to setOf(":core", ":addon-api", ":addons:container-api"),
@@ -91,6 +93,8 @@ val packageOwners: Map<String, Set<String>> = buildMap {
     put("io.furryr.addon.ftp.api", setOf(":addons:ftp-api"))
     put("io.furryr.addon.hub.api", setOf(":addons:hub-api"))
     put("io.furryr.addon.utility.api", setOf(":addons:utility-api"))
+    put("io.furryr.addon.folder.api", setOf(":addons:folder", ":addons:folder-api"))
+    put("io.furryr.addon.browser.api", setOf(":addons:browser-api", ":addons:browser"))
     put("io.furryr.addon.pulse.api", setOf(":addons:pulse-api"))
     put("io.furryr.addon.wayland.api", setOf(":addons:wayland-api"))
     put("io.furryr.addon.container.api", setOf(":addons:container-api"))
@@ -129,7 +133,6 @@ val packageOwners: Map<String, Set<String>> = buildMap {
     put("io.furryr.file.adblock", setOf(":addons:browser"))
     put("io.furryr.file.userscript", setOf(":addons:browser"))
     put("io.furryr.file.render", setOf(":app", ":addons:browser", ":addons:editor"))
-    put("io.furryr.addon.folder.api", setOf(":addons:folder"))
     put("io.furryr.addon.folder", setOf(":addons:folder"))
     put("io.furryr.file.home", setOf(":app", ":addon-api"))
     listOf(

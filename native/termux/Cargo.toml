@@ -1,0 +1,8 @@
+[package]
+name = "termux-utils"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+hub-client = { path = "../hub-client" }
+tokio = { version = "1.41", features = ["io-util", "macros", "net", "rt", "sync"] }

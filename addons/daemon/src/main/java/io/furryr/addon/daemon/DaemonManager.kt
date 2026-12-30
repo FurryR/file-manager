@@ -37,6 +37,10 @@ object DaemonManager {
         "run0" to "librun0.so",
         "here" to "libhere.so",
         "agent" to "libagent.so",
+        "termux-clipboard-get" to "libtermux-clipboard-get.so",
+        "termux-clipboard-set" to "libtermux-clipboard-set.so",
+        "termux-open" to "libtermux-open.so",
+        "termux-open-url" to "libtermux-open-url.so",
     )
 
     /** Adb shell can only search `/data/local/tmp`, not app-private storage. */
@@ -99,6 +103,7 @@ object DaemonManager {
     private var rootEnabled = false
     private var shellEnabled = false
     private var suPath = ""
+    private var unlimitMemory = true
 
     /** Set once a root daemon has actually connected. */
     @Volatile private var rootActive = false
@@ -219,10 +224,16 @@ object DaemonManager {
         }
     }
 
-    fun configure(rootEnabled: Boolean, shellEnabled: Boolean, suPath: String) {
+    fun configure(
+        rootEnabled: Boolean,
+        shellEnabled: Boolean,
+        suPath: String,
+        unlimitMemory: Boolean = true,
+    ) {
         this.rootEnabled = rootEnabled
         this.shellEnabled = shellEnabled
         this.suPath = suPath.ifBlank { detectSuPath() }
+        this.unlimitMemory = unlimitMemory
         reset()
     }
 
@@ -241,6 +252,33 @@ object DaemonManager {
         // "missing" merely because no custom su path was saved.
         suPath = path.ifBlank { detectSuPath() }
         reset()
+    }
+
+    /**
+     * Toggle the root memory-priority policy. This process and every running
+     * app daemon are adjusted in place so the change takes effect without
+     * restarting terminals; new launches carry the flag as well.
+     */
+    fun setUnlimitMemory(enabled: Boolean) {
+        unlimitMemory = enabled
+        if (!::appContext.isInitialized || !rootActive) return
+        synchronized(lock) { primary?.takeIf { it.isAlive() } } ?: return
+        val self = android.os.Process.myPid()
+        val value = if (enabled) -1000 else 0
+        val script = buildString {
+            append("echo ").append(value).append(" > /proc/").append(self).append("/oom_score_adj")
+            val exe = executableFile?.absolutePath
+            if (exe != null) {
+                val needle = shellQuote("$exe --key")
+                append("; for f in /proc/[0-9]*/cmdline; do ")
+                append("if tr '\\0' ' ' < \"\$f\" 2>/dev/null | grep -qF -- ").append(needle)
+                append("; then p=\${f#/proc/}; p=\${p%/cmdline}; ")
+                append("echo ").append(value).append(" > \"/proc/\$p/oom_score_adj\" 2>/dev/null; fi; done")
+            }
+        }
+        runCatching {
+            ProcessBuilder(suPath, "-c", script).redirectErrorStream(true).start().waitFor()
+        }.onFailure { Log.w(TAG, "Cannot update oom_score_adj", it) }
     }
 
     /** Install the launch strategy used for [io.furryr.addon.daemon.api.DaemonTarget.Named] daemons. */
@@ -616,7 +654,8 @@ object DaemonManager {
         val identity = DaemonIdentity(HostId)
         val executable = getExecutable()
         primaryShellUid = false
-        val cmd = "export PATH=${shellQuote(daemonPath())}; exec ${shellQuote(executable.absolutePath)} --key ${shellQuote(identity.publicKeyHex())} --id ${shellQuote(identity.id)}"
+        val memory = if (unlimitMemory) " --unlimit-memory --app-pid ${android.os.Process.myPid()}" else ""
+        val cmd = "export PATH=${shellQuote(daemonPath())}; exec ${shellQuote(executable.absolutePath)} --key ${shellQuote(identity.publicKeyHex())} --id ${shellQuote(identity.id)}$memory"
         Log.i(TAG, "Starting root daemon: $suPath -c $cmd")
         val process = ProcessBuilder(suPath, "-c", cmd)
             .directory(appContext.filesDir).redirectErrorStream(true).start()

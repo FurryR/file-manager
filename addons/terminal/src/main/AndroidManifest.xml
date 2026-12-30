@@ -12,5 +12,10 @@
         <meta-data android:name="io.furryr.file.addon.entry" android:value="io.furryr.addon.terminal.TerminalAddon" />
         <meta-data android:name="io.furryr.file.addon.hotReload" android:value="false" />
         <meta-data android:name="io.furryr.file.addon.api" android:value="io.furryr.addon.container.api.ContainerApi" />
+        <activity
+            android:name="io.furryr.addon.terminal.TerminalColorSchemeActivity"
+            android:enableOnBackInvokedCallback="true"
+            android:exported="false"
+            android:theme="@android:style/Theme.Material.NoActionBar" />
     </application>
 </manifest>

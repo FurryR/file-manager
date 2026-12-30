@@ -72,22 +72,19 @@ class TerminalAddon : Addon {
                 priority = 300,
             ),
         )
-        app.config(
+        app.settingsAction(
             "terminal",
-            ConfigField(
-                "terminal_color_scheme",
-                ConfigType.CHOICE,
-                { app.text("terminal_settings_color_scheme") },
-                null,
-                TerminalSchemeStore.current(app.context).id,
-                options = TerminalScheme.entries.map { scheme -> ConfigOption(scheme.id, { scheme.displayName }) },
-                priority = 100,
-            ),
-            onChange = { owner, value ->
-                val scheme = TerminalScheme.entries.firstOrNull { it.id == value }
-                    ?: TerminalSchemeStore.current(owner.context)
-                TerminalSchemeStore.select(owner.context, scheme)
+            object : io.furryr.file.addon.Action, io.furryr.file.addon.DescribedAction {
+                override val id: String = "terminal.colorScheme"
+                override val label: String get() = app.text("terminal_settings_color_scheme")
+                override val description: String
+                    get() = TerminalSchemeStore.current(app.context).displayName
+                override fun state(context: io.furryr.file.addon.ActionContext) =
+                    io.furryr.file.addon.ActionState()
+                override suspend fun invoke(context: io.furryr.file.addon.ActionContext): Result<Unit> =
+                    app.startActivity(context.context, TerminalColorSchemeActivity::class.java)
             },
+            priority = 100,
         )
     }
 

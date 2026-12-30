@@ -17,6 +17,9 @@ object HubActions {
     /** Reveal [path], expressed in the caller's namespace. */
     var onHere: ((String, HubCallerRoot) -> Unit)? by AddonSlot(null)
 
+    /** Resolve a caller-relative path to the app's canonical VFS address for opening. */
+    var resolveOpenPath: ((String, HubCallerRoot) -> String)? by AddonSlot(null)
+
     /**
      * Every container id known to the app (`container-<name>`), including
      * stopped ones. The hub merges this with live daemons for ListTargets.

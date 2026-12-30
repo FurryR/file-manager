@@ -229,6 +229,10 @@ class ContainerAddonProvider(
             val env = ContainerServices.integrations.environment(appContext) + mapOf(
                 "PATH" to ContainerDaemonLauncher.DEFAULT_PATH,
                 "HUB_PATH" to ContainerServices.daemon.binDir,
+                // The login shell starts in root's home; the shared
+                // /etc/profile.d/hub.sh moves it to the folder the terminal
+                // was opened from once login has finished.
+                "CONTAINER_START_PATH" to daemonPath(segments),
             ) + ContainerServices.daemon.hubEnvironment(io.furryr.addon.daemon.api.DaemonTarget.Named(name), terminalId)
             val channel = exec(name).spawn(
                 CommandSpec(

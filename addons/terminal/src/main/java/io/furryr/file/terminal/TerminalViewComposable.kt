@@ -110,7 +110,7 @@ fun TerminalViewComposable(
 @Composable
 fun TerminalPlaceholder(modifier: Modifier = Modifier) {
     val context = LocalContext.current
-    val terminalPalette = TerminalSchemeStore.current(context).palette()
+    val terminalPalette = TerminalSchemeStore.current(context).palette
     Box(
         modifier = modifier.background(Color(terminalPalette.background)),
         contentAlignment = Alignment.Center,
@@ -132,7 +132,7 @@ private fun TerminalSurfaceContent(
 ) {
     val context = LocalContext.current
     // The terminal owns its colours; the app theme never recolours it.
-    val terminalPalette = TerminalSchemeStore.current(context).palette()
+    val terminalPalette = TerminalSchemeStore.current(context).palette
     val backgroundColor = terminalPalette.background
     val density = LocalDensity.current
 

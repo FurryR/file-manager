@@ -2,7 +2,7 @@
 cargo-features = ["panic-immediate-abort"]
 
 [workspace]
-members = ["run0", "here", "agent", "hub-client", "wayland", "adblock"]
+members = ["run0", "here", "agent", "termux", "hub-client", "wayland", "adblock"]
 resolver = "2"
 
 # The APK ships these binaries; their symbols are ~5 MB uncompressed and

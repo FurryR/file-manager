@@ -77,7 +77,7 @@
     <string name="web_download_on_demand_title">Downloading file on demand</string>
     <string name="web_download_title">Downloading file</string>
     <string name="downloads_title">Download manager</string>
-    <string name="downloads_desc">Manage HTTP(S) downloads</string>
+    <string name="downloads_desc">Manage remote downloads</string>
     <string name="downloads_empty">No active downloads.</string>
     <string name="downloads_pause">Pause</string>
     <string name="downloads_resume">Resume</string>

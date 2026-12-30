@@ -9,6 +9,8 @@ import io.furryr.file.addon.DescribedAction
 import io.furryr.file.addon.ConfigField
 import io.furryr.file.addon.ConfigType
 import io.furryr.file.addon.api.BookmarkAccess
+import io.furryr.file.addon.api.HostPages
+import io.furryr.addon.browser.api.BrowserApi
 import io.furryr.file.addon.api.FactoryBinding
 import io.furryr.file.addon.api.FileIconBinding
 import io.furryr.file.addon.api.FileIconTint
@@ -38,6 +40,17 @@ import android.webkit.WebView
 class BrowserAddon : Addon {
     override fun register(app: App) {
         val context = app.context
+        app.export(BrowserApi::class.java, object : BrowserApi {
+            override fun openUrl(
+                context: android.content.Context,
+                url: String,
+                newTab: Boolean,
+            ): Result<Unit> = runCatching {
+                val scheme = android.net.Uri.parse(url).scheme?.lowercase()
+                require(scheme == "http" || scheme == "https") { "Unsupported URL: $url" }
+                HostPages.open(context, url, newTab = newTab)
+            }
+        })
         app.search(BrowserSearchProvider(context))
         BrowserStrings.resources = app.resources
         BrowserStrings.packageName = app.addonId

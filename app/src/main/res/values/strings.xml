@@ -255,4 +255,5 @@
     <string name="addon_reload_external">Files have been shared with another app. Restart to safely apply addon changes.</string>
     <string name="addon_reload_not_started">Open the file manager before reloading addons, or restart to apply this change.</string>
     <string name="addon_reload_migration">Addon data needs migration. Restart to apply these changes safely.</string>
+    <string name="addon_restart_required">Restart required to apply addon changes</string>
 </resources>

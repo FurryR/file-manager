@@ -14,4 +14,22 @@
     <string name="share_text">Share</string>
     <string name="web_search_text">Web search</string>
     <string name="terminal_runtime_summary">%1$d terminal(s)</string>
+    <string name="terminal_scheme_title">Terminal color schemes</string>
+    <string name="terminal_scheme_add">Add custom scheme</string>
+    <string name="terminal_scheme_edit">Edit</string>
+    <string name="terminal_scheme_delete">Delete</string>
+    <string name="terminal_scheme_delete_confirm">Delete “%1$s”?</string>
+    <string name="terminal_scheme_builtin">Built-in</string>
+    <string name="terminal_scheme_custom">Custom</string>
+    <string name="terminal_scheme_no_custom">No custom schemes yet.</string>
+    <string name="terminal_scheme_name">Name</string>
+    <string name="terminal_scheme_name_required">Enter a name.</string>
+    <string name="terminal_scheme_background">Background (#RRGGBB)</string>
+    <string name="terminal_scheme_foreground">Foreground (#RRGGBB)</string>
+    <string name="terminal_scheme_cursor">Cursor (#RRGGBB)</string>
+    <string name="terminal_scheme_ansi">ANSI %1$d (#RRGGBB)</string>
+    <string name="terminal_scheme_invalid_color">Use #RRGGBB colors.</string>
+    <string name="terminal_scheme_save">Save</string>
+    <string name="cancel">Cancel</string>
+    <string name="delete">Delete</string>
 </resources>

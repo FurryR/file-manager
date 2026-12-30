@@ -77,7 +77,7 @@
     <string name="web_download_on_demand_title">正在按需下载文件</string>
     <string name="web_download_title">正在下载文件</string>
     <string name="downloads_title">下载管理器</string>
-    <string name="downloads_desc">管理 HTTP(S) 下载</string>
+    <string name="downloads_desc">管理远程下载</string>
     <string name="downloads_empty">没有正在进行的下载。</string>
     <string name="downloads_pause">暂停</string>
     <string name="downloads_resume">继续</string>

@@ -52,7 +52,7 @@ impl App {
         self.bump();
     }
 
-    fn drop_unsent_queue(&mut self) {
+    pub(super) fn drop_unsent_queue(&mut self) {
         if !self.queued.is_empty() {
             let count = self.queued.len();
             self.queued.clear();

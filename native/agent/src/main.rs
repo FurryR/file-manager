@@ -185,6 +185,20 @@ async fn run() -> io::Result<()> {
                         pending = None;
                         events = None;
                     }
+                    Action::CancelAndSubmit(text) => {
+                        // Esc stopped the run and a prompt typed during it now
+                        // starts the next turn, so cancel first and keep going.
+                        if let Err(error) = agent_hub.agent_cancel().await {
+                            app.push_error(&format!("cancel could not be sent: {error}"));
+                        }
+                        // Replacing the slot drops the old handles, leaving
+                        // the detached stream to unwind like Action::Cancel.
+                        let (handle, receiver) =
+                            spawn_agent(&app, &agent_hub, Some(text));
+                        pending = Some(handle);
+                        events = Some(receiver);
+                        pending_kind = TaskKind::Chat;
+                    }
                     Action::CancelAndPersist(messages) => {
                         if let Err(error) = agent_hub.agent_cancel().await {
                             app.push_error(&format!("cancel could not be sent: {error}"));

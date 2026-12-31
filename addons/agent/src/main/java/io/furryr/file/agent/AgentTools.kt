@@ -1,5 +1,6 @@
 package io.furryr.file.agent
 
+import android.util.Base64
 import io.furryr.file.core.FileWorld
 import io.furryr.file.core.Path
 import io.furryr.file.core.VFile
@@ -42,8 +43,10 @@ private const val MAX_WRITE_PREVIEW = 256 * 1024
 private const val MAX_DIFF_LINES = 1_500
 private const val EXEC_TIMEOUT_MS = 600_000L
 private const val OUTPUT_DRAIN_MS = 2_000L
+private const val MAX_IMAGE_BYTES = 4L * 1024 * 1024
 
-internal data class ToolResult(val ok: Boolean, val content: String)
+/** Image input attached by a tool call, as data URIs the request builders expand. */
+internal data class ToolResult(val ok: Boolean, val content: String, val images: List<String> = emptyList())
 
 internal data class ToolInfo(
     val detail: String,
@@ -63,6 +66,10 @@ internal data class ToolContext(
     /** Track a live exec so cancellation can kill it before waiting for the run. */
     val onExecStart: (PipeChannel) -> Unit = {},
     val onExecEnd: (PipeChannel) -> Unit = {},
+    /** The current model accepts image input; `read` attaches pictures. */
+    val vision: Boolean = false,
+    /** Collects the data URIs of images attached by this tool call. */
+    val attachImage: (String) -> Unit = {},
 )
 
 internal object AgentTools {
@@ -176,12 +183,35 @@ internal object AgentTools {
             )
         }.getOrNull()
         if (directory != null) return renderDirectory(path, directory)
-        val response = readFile(
-            ReadFileRequest.newBuilder()
-                .setPath(path).setOffset(offset).setLength(length.toInt()).build(),
-            context.target,
-            context.world,
-        )
+        // An image is one picture, not a byte range: fetch the whole file so
+        // the provider can decode it, and hand it over as image input.
+        val whole = imageMimeByName(path) != null && offset == 0L && length == 0L
+        val response = if (whole) {
+            readBinaryFile(path, context.target, context.world, MAX_IMAGE_BYTES)
+        } else {
+            readFile(
+                ReadFileRequest.newBuilder()
+                    .setPath(path).setOffset(offset).setLength(length.toInt()).build(),
+                context.target,
+                context.world,
+            )
+        }
+        if (offset == 0L) {
+            imageMime(response.data.substring(0, minOf(response.data.size(), 12)).toByteArray())
+                ?.let { mime ->
+                    val size = response.size
+                    if (size > MAX_IMAGE_BYTES) return imageTooLarge(path, mime, size)
+                    if (!context.vision) {
+                        return "$path is an image ($mime, $size bytes). Image input is disabled for this model."
+                    }
+                    val full = if (response.eof) response
+                    else readBinaryFile(path, context.target, context.world, MAX_IMAGE_BYTES)
+                    if (!full.eof) return imageTooLarge(path, mime, size)
+                    val encoded = Base64.encodeToString(full.data.toByteArray(), Base64.NO_WRAP)
+                    context.attachImage("data:$mime;base64,$encoded")
+                    return "Image $path ($mime, $size bytes) attached to this conversation as image input."
+                }
+        }
         if (response.data.isEmpty()) {
             return "(empty at offset $offset; file size ${response.size} bytes)"
         }
@@ -191,6 +221,33 @@ internal object AgentTools {
         }
         return text
     }
+
+    private fun imageTooLarge(path: String, mime: String, size: Long): String =
+        "$path is an image ($mime, $size bytes), larger than the ${MAX_IMAGE_BYTES / (1024 * 1024)} MiB image limit."
+
+    /** Provider-accepted image types, recognized from the file header. */
+    private fun imageMime(header: ByteArray): String? {
+        fun at(index: Int) = if (index < header.size) header[index].toInt() and 0xff else -1
+        fun text(offset: Int, length: Int) =
+            if (offset + length <= header.size) String(header, offset, length, Charsets.US_ASCII) else ""
+        return when {
+            header.size >= 8 && at(0) == 0x89 && at(1) == 0x50 && at(2) == 0x4e && at(3) == 0x47 -> "image/png"
+            header.size >= 3 && at(0) == 0xff && at(1) == 0xd8 && at(2) == 0xff -> "image/jpeg"
+            header.size >= 6 && text(0, 6).let { it == "GIF87a" || it == "GIF89a" } -> "image/gif"
+            header.size >= 12 && text(0, 4) == "RIFF" && text(8, 4) == "WEBP" -> "image/webp"
+            else -> null
+        }
+    }
+
+    /** Extension hint so an image is fetched whole on the first read. */
+    private fun imageMimeByName(path: String): String? =
+        when (path.substringAfterLast('/').substringAfterLast('.', "").lowercase()) {
+            "png" -> "image/png"
+            "jpg", "jpeg" -> "image/jpeg"
+            "gif" -> "image/gif"
+            "webp" -> "image/webp"
+            else -> null
+        }
 
     private fun renderDirectory(
         path: String,
@@ -580,7 +637,8 @@ internal object AgentTools {
 
     private fun readDefinition() = function(
         "read",
-        "Read a file. The path resolves inside the current target, or may be a canonical VFS URI for another location.",
+        "Read a file. The path resolves inside the current target, or may be a canonical VFS URI for another location. " +
+            "Image files (PNG, JPEG, GIF, WebP) are attached as image input when the current model accepts images.",
         JSONObject()
             .put("path", stringProp("Absolute path in the current target, or a VFS URI such as container://name/path or saf://id/path."))
             .put("offset", intProp("Byte offset to start reading from. Defaults to 0."))

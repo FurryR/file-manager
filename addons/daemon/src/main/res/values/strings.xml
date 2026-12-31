@@ -15,5 +15,5 @@
     <string name="permission_change_close_terminals">Applying this change will close all terminals and stop their running commands. Continue?</string>
     <string name="daemon_runtime_summary">%1$d container(s)</string>
     <string name="unlimit_memory">Unlimit memory</string>
-    <string name="unlimit_memory_desc">Set the app and daemon oom score to -1000 when root is available so they are not killed</string>
+    <string name="unlimit_memory_desc">Keep the app and daemon alive when root is available</string>
 </resources>

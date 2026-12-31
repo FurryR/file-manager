@@ -15,5 +15,5 @@
     <string name="permission_change_close_terminals">この変更を適用するとすべてのターミナルが閉じられ、実行中のコマンドが停止します。続行しますか?</string>
     <string name="daemon_runtime_summary">%1$d 個のコンテナ</string>
     <string name="unlimit_memory">メモリ制限を解除</string>
-    <string name="unlimit_memory_desc">root 権限がある場合、アプリとデーモンの oom score を -1000 にして終了されないようにします</string>
+    <string name="unlimit_memory_desc">root 権限がある場合、アプリとデーモンが終了されないようにします</string>
 </resources>

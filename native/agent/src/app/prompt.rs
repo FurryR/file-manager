@@ -87,9 +87,18 @@ impl App {
     }
 
     pub(crate) fn cancel(&mut self) {
+        if self.end_run() {
+            self.queued.clear();
+            self.bump();
+        }
+    }
+
+    /// Drop the foreground run from local state and close its live blocks.
+    /// The hub cancels its side; true when there was a run to close.
+    fn end_run(&mut self) -> bool {
         self.resume_ready = false;
         if self.pending.take().is_none() {
-            return;
+            return false;
         }
         self.finish_reasoning();
         self.finish_tool(Some("cancelled"));
@@ -99,10 +108,34 @@ impl App {
         if self.approval.as_ref().is_some_and(|a| a.task_id.is_empty()) {
             self.approval = None;
         }
-        self.queued.clear();
         self.esc_armed = false;
         self.follow = true;
         self.bump();
+        true
+    }
+
+    /// Armed Esc while a request runs: stop it at once, then hand the first
+    /// prompt typed during the run to a fresh turn instead of dropping it.
+    pub(super) fn stop_and_continue(&mut self) -> Action {
+        if !self.end_run() {
+            return Action::Cancel;
+        }
+        let Some(prompt) = (!self.queued.is_empty()).then(|| self.queued.remove(0)) else {
+            return Action::Cancel;
+        };
+        if !self.queued.is_empty() {
+            self.drop_unsent_queue();
+            self.bump();
+        }
+        self.input.set(prompt.clone());
+        self.detach_prompt_browse();
+        if self.model.is_empty() {
+            return Action::Cancel;
+        }
+        match self.begin_turn(prompt.clone(), prompt, false) {
+            Action::Submit(text) => Action::CancelAndSubmit(text),
+            other => other,
+        }
     }
 
     /// Surface a control-plane failure (cancel, steering) in the transcript
@@ -304,14 +337,23 @@ impl App {
             return Action::None;
         }
         let submitted = self.input.take();
+        self.begin_turn(submitted, text, true)
+    }
+
+    /// Move `submitted` into the conversation and open its foreground run.
+    /// A prompt typed during the previous run was remembered when it was
+    /// queued, so replaying it skips the prompt-history entry.
+    fn begin_turn(&mut self, submitted: String, text: String, remember: bool) -> Action {
         self.push_undo(UndoState {
             history: self.history.clone(),
             transcript: self.transcript.clone(),
             input: submitted.clone(),
         });
         self.redo.clear();
-        self.remember_prompt(&submitted);
-        self.transcript.push(Entry::user(submitted.clone()));
+        if remember {
+            self.remember_prompt(&submitted);
+        }
+        self.transcript.push(Entry::user(submitted));
         self.reasoning_active = None;
         self.active_tool = None;
         self.calling_tool = None;

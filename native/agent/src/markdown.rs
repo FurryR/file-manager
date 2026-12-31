@@ -579,6 +579,8 @@ pub fn queued(messages: &[String], width: usize) -> Vec<Line<'static>> {
         let start = output.len();
         render_entry(&mut output, message, block_width(width), theme::muted());
         output.insert(start, Line::default());
+        // Same bottom padding row as a sent user message.
+        output.push(Line::default());
         for line in &mut output[start..] {
             let used: usize = line
                 .spans

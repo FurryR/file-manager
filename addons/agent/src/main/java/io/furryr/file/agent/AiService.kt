@@ -37,12 +37,25 @@ object AiService {
     private const val OPENCODE_HOST = "opencode.ai"
     private const val USER_AGENT = "file-manager-agent/1.0"
 
+    // Follows a tool result whose `images` carry pictures: providers only
+    // accept image parts on user content, never inside a tool message.
+    private const val IMAGE_FOLLOW_UP = "Images returned by the tool call above:"
+
+    // New API's /api/pricing has no limit or capability fields; its `tags`
+    // carry the official basellm/llm-metadata labels (buildModelTags and
+    // i18n/api/{en,zh,ja}.json) plus the context window as "<number>K|M".
+    // Only those official labels are read; any other tag text is ignored.
+    private val CONTEXT_TAG = Regex("""^(\d+(?:\.\d+)?)([KM])$""")
+    private val TAG_REASONING = arrayOf("Reasoning", "推理", "推論")
+    private val TAG_TOOLS = arrayOf("Tools", "工具", "ツール")
+    private val TAG_VISION = arrayOf("Vision", "多模态", "ビジョン")
+
     @Volatile
     private var modelsDevCache: Pair<Long, JSONObject>? = null
 
     private data class CatalogKey(val name: String, val base: String, val group: String, val newApi: Boolean)
     private fun AgentAiProvider.key() = CatalogKey(name, baseUrl, pricingGroup, newApi)
-    private data class Metadata(val rates: AgentRates, val responsesOnly: Boolean)
+    private data class Metadata(val rates: AgentRates, val responsesOnly: Boolean, val gateway: Boolean)
     private val metadata = java.util.concurrent.ConcurrentHashMap<CatalogKey, Map<String, Metadata>>()
 
     private class Resolved(
@@ -54,6 +67,8 @@ object AiService {
         val rates get() = config?.takeIf { it.manualPricing }?.rates ?: live?.rates ?: config?.rates ?: AgentRates()
         val responses get() = provider.kind == AGENT_PROVIDER_RESPONSES ||
             provider.baseUrl.trimEnd('/').endsWith("/responses") || live?.responsesOnly == true
+        // A gateway prices requests itself; an upstream's reported cost is not its charge.
+        val trustCost get() = !(live?.gateway ?: provider.newApi)
         fun url(responses: Boolean) = apiBase(provider) + if (responses) "/responses" else "/chat/completions"
     }
 
@@ -136,7 +151,7 @@ object AiService {
         val (result, usage) = try {
             post(resolved, responses, body, session, stream = true, onRetry = {
                 emit(ChatEvent.newBuilder().setRetry(it).build())
-            }) { input -> readCompletion(input, responses, resolved.rates, emit) }
+            }) { input -> readCompletion(input, responses, resolved, emit) }
         } catch (error: ProviderFailure) {
             emitError(emit, error.message.orEmpty())
             return null
@@ -203,11 +218,11 @@ object AiService {
     private suspend fun readCompletion(
         input: BufferedReader,
         responses: Boolean,
-        rates: AgentRates,
+        resolved: Resolved,
         emit: suspend (ChatEvent) -> Unit,
     ): Pair<ChatResult, TokenUsage> {
         val calls = ArrayList<CallBuilder>()
-        val usage = RequestUsage(rates)
+        val usage = RequestUsage(resolved.rates, resolved.trustCost)
         val content = StringBuilder()
         val reasoning = StringBuilder()
         val emitEvent: suspend (ChatEvent) -> Unit = { event ->
@@ -287,7 +302,7 @@ object AiService {
                     if (!it.isNull("error")) throw AgentNetwork.failure(it, "Title request failed")
                 }
             }
-            val usage = RequestUsage(resolved.rates)
+            val usage = RequestUsage(resolved.rates, resolved.trustCost)
             root.optJSONObject("usage")?.let(usage::observe)
             account(usage.finish())
             val content = if (responses) {
@@ -352,11 +367,21 @@ object AiService {
         // The public price list can be wider than the models allowed by a token.
         // Never send the token to a guessed path outside its API base.
         val gateway = provider.newApi || live.any { it.has("supported_endpoint_types") }
-        val pricing = if (base != null && gateway) {
-            getJson(base.removeSuffix("/v1") + "/api/pricing", "")?.takeIf { it.optBoolean("success", true) }
+        val root = base?.removeSuffix("/v1")
+        val pricing = if (root != null && gateway) {
+            getJson("$root/api/pricing", "")?.takeIf { it.optBoolean("success", true) }
         } else null
-        return catalog.applyProvider(provider, live, reference, pricing)
+        // New API settles ratio prices in quota units; /api/status publishes the
+        // deployment's QuotaPerUnit, which turns a model ratio into dollars.
+        val quotaPerUnit = if (root != null && pricing != null) {
+            getJson("$root/api/status", "")?.let(::newApiQuotaPerUnit) ?: NEW_API_QUOTA_PER_UNIT
+        } else NEW_API_QUOTA_PER_UNIT
+        return catalog.applyProvider(provider, live, reference, pricing, quotaPerUnit, gateway)
     }
+
+    /** `/api/status` from New API and One API: `data.quota_per_unit`. */
+    private fun newApiQuotaPerUnit(json: JSONObject): Double? =
+        (json.optJSONObject("data") ?: json).rate("quota_per_unit")?.takeIf { it > 0.0 }
 
     /** Model objects from either `{"data":[...]}` or a bare array. */
     private fun modelEntries(json: JSONObject): List<JSONObject> {
@@ -371,15 +396,39 @@ object AiService {
         if (system.isNotBlank()) {
             array.put(JSONObject().put("role", "system").put("content", system))
         }
+        val images = ArrayList<String>()
+        // Images a tool returned ride in one user message right after that
+        // assistant call's tool results, which must stay adjacent.
+        fun flushImages() {
+            if (images.isEmpty()) return
+            val parts = JSONArray()
+            parts.put(JSONObject().put("type", "text").put("text", IMAGE_FOLLOW_UP))
+            for (url in images) {
+                parts.put(
+                    JSONObject().put("type", "image_url")
+                        .put("image_url", JSONObject().put("url", url)),
+                )
+            }
+            array.put(JSONObject().put("role", "user").put("content", parts))
+            images.clear()
+        }
         for (index in 0 until history.length()) {
             val message = history.optJSONObject(index) ?: continue
-            // `compaction_summary` is transcript metadata, not wire format.
+            val role = message.text("role")
+            if (role != "tool") flushImages()
+            // `compaction_summary` and `images` are transcript metadata, not wire format.
             val clean = JSONObject()
             message.keys().forEach { key ->
-                if (key != "compaction_summary") clean.put(key, message.opt(key))
+                if (key != "compaction_summary" && key != "images") clean.put(key, message.opt(key))
             }
             array.put(clean)
+            if (role == "tool") message.optJSONArray("images")?.let { list ->
+                for (position in 0 until list.length()) {
+                    list.optString(position).takeIf { it.isNotBlank() }?.let(images::add)
+                }
+            }
         }
+        flushImages()
         return array
     }
 
@@ -396,9 +445,24 @@ object AiService {
         put("store", false)
         if (system.isNotBlank()) put("instructions", system)
         val input = JSONArray()
+        val images = ArrayList<String>()
+        // Tool output is text-only on the wire; images it returned follow as a
+        // user item with input_image parts after the function_call_outputs.
+        fun flushImages() {
+            if (images.isEmpty()) return
+            val content = JSONArray()
+            content.put(JSONObject().put("type", "input_text").put("text", IMAGE_FOLLOW_UP))
+            for (url in images) {
+                content.put(JSONObject().put("type", "input_image").put("image_url", url))
+            }
+            input.put(JSONObject().put("role", "user").put("content", content))
+            images.clear()
+        }
         for (index in 0 until history.length()) {
             val message = history.optJSONObject(index) ?: continue
-            when (message.optString("role")) {
+            val role = message.optString("role")
+            if (role != "tool") flushImages()
+            when (role) {
                 "assistant" -> {
                     val content = message.text("content")
                     if (content.isNotBlank()) {
@@ -419,12 +483,19 @@ object AiService {
                         }
                     }
                 }
-                "tool" -> input.put(
-                    JSONObject()
-                        .put("type", "function_call_output")
-                        .put("call_id", message.optString("tool_call_id"))
-                        .put("output", message.optString("content")),
-                )
+                "tool" -> {
+                    input.put(
+                        JSONObject()
+                            .put("type", "function_call_output")
+                            .put("call_id", message.optString("tool_call_id"))
+                            .put("output", message.optString("content")),
+                    )
+                    message.optJSONArray("images")?.let { list ->
+                        for (position in 0 until list.length()) {
+                            list.optString(position).takeIf { it.isNotBlank() }?.let(images::add)
+                        }
+                    }
+                }
                 else -> input.put(
                     JSONObject()
                         .put("role", message.optString("role").ifBlank { "user" })
@@ -432,6 +503,7 @@ object AiService {
                 )
             }
         }
+        flushImages()
         put("input", input)
         if (effort.isNotBlank() && effort != "auto") {
             put("reasoning", JSONObject().put("effort", effort))
@@ -856,6 +928,8 @@ object AiService {
             live: List<JSONObject>,
             reference: JSONObject?,
             pricing: JSONObject?,
+            quotaPerUnit: Double,
+            gateway: Boolean,
         ): Map<String, Metadata> {
             val configured = provider.models.associateBy { it.id }
             val referenceModels = reference?.optJSONObject("models")
@@ -869,19 +943,18 @@ object AiService {
                 val entry = available[id]
                 val price = prices[id]
                 val config = configured[id]
-                add(provider, id, config, entry, referenceModels?.optJSONObject(id))
+                add(provider, id, config, entry, referenceModels?.optJSONObject(id), price)
                 val row = info.getValue("${provider.name}/$id")
-                if (!row.has("context_window") && price != null) contextOf(price)?.let { row.put("context_window", it) }
                 val rates = when {
                     config?.manualPricing == true -> config.rates
-                    price != null -> newApiRates(price, groups, provider.pricingGroup)
+                    price != null -> newApiRates(price, groups, provider.pricingGroup, quotaPerUnit)
                     row.rates() != AgentRates() -> row.rates()
                     else -> config?.rates ?: AgentRates()
                 }
                 row.putRates(rates)
                 val endpoints = entry?.optJSONArray("supported_endpoint_types") ?: price?.optJSONArray("supported_endpoint_types")
                 val types = endpoints?.let { array -> (0 until array.length()).map { array.optString(it) } }.orEmpty()
-                Metadata(rates, types.any { it in setOf("openai-response", "openai-responses", "responses") } && "openai" !in types)
+                Metadata(rates, types.any { it in setOf("openai-response", "openai-responses", "responses") } && "openai" !in types, gateway)
             }
         }
 
@@ -891,19 +964,24 @@ object AiService {
             configured: AgentModelConfig?,
             live: JSONObject?,
             reference: JSONObject?,
+            price: JSONObject?,
         ) {
             val qualified = "${provider.name}/$id"
             if (qualified !in models) models.add(qualified)
             val info = info.getOrPut(qualified) { baseInfo(provider.name) }
             val limit = reference?.optJSONObject("limit")
+            val tags = if (price == null || price.isNull("tags")) "" else price.optString("tags")
             val context = configured?.contextWindow?.takeIf { it > 0 }
                 ?: live?.let(::contextOf)
+                ?: price?.let(::contextOf)
                 ?: positiveLong(limit?.opt("context"))
+                ?: tagContext(tags)
             if (context != null && !info.has("context_window")) {
                 info.put("context_window", context)
             }
             val maxOutput = configured?.maxOutput?.takeIf { it > 0 }
                 ?: live?.let(::maxOutputOf)
+                ?: price?.let(::maxOutputOf)
                 ?: positiveLong(limit?.opt("output"))
             if (maxOutput != null && !info.has("max_output")) info.put("max_output", maxOutput)
             // OpenRouter-style per-token pricing and modalities.
@@ -919,14 +997,20 @@ object AiService {
             // own metadata. Never infer them from a model-name table.
             val thinking = configured?.thinking
                 ?: live?.let { capability(it, "thinking", "reasoning") }
+                ?: price?.let { capability(it, "thinking", "reasoning") }
+                ?: tagFlag(tags, *TAG_REASONING)
                 ?: flagOf(reference, "reasoning")
                 ?: false
             val vision = configured?.vision
                 ?: live?.let { capability(it, "vision") }
+                ?: price?.let { capability(it, "vision") }
+                ?: tagFlag(tags, *TAG_VISION)
                 ?: reference?.let(::referenceVision)
                 ?: false
             val toolCall = configured?.toolCall
                 ?: live?.let { capability(it, "tool_call", "tools", "function_calling") }
+                ?: price?.let { capability(it, "tool_call", "tools", "function_calling") }
+                ?: tagFlag(tags, *TAG_TOOLS)
                 ?: flagOf(reference, "tool_call")
                 ?: true
             info.put("thinking", thinking)
@@ -1041,6 +1125,24 @@ object AiService {
             return null
         }
 
+        /** Context window from New API's official `<number>K|M` model tag. */
+        private fun tagContext(tags: String): Long? {
+            for (tag in tags.split(',')) {
+                val match = CONTEXT_TAG.find(tag.trim()) ?: continue
+                val number = match.groupValues[1].toDoubleOrNull() ?: continue
+                val scale = if (match.groupValues[2] == "M") 1_000_000.0 else 1_000.0
+                return (number * scale).toLong().takeIf { it > 0 }
+            }
+            return null
+        }
+
+        /** True when one of the model's tags is an official capability label. */
+        private fun tagFlag(tags: String, vararg labels: String): Boolean? {
+            if (tags.isBlank()) return null
+            val values = tags.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+            return if (values.any { value -> labels.any { value.equals(it, ignoreCase = true) } }) true else null
+        }
+
         private fun positiveLong(value: Any?): Long? {
             val number = when (value) {
                 is Number -> value.toDouble()
@@ -1102,6 +1204,26 @@ object AiService {
                         ?: nested.optBoolean(name)
                 }
             }
+        }
+        // New API reserves array-valued catalog fields (capabilities and
+        // input_modalities) for its model square.
+        entry.optJSONArray("capabilities")?.let { values ->
+            for (index in 0 until values.length()) {
+                val value = values.optString(index)
+                if (names.any { value.equals(it, ignoreCase = true) }) return true
+            }
+            return false
+        }
+        entry.optJSONArray("input_modalities")?.let { values ->
+            for (index in 0 until values.length()) {
+                val value = values.optString(index)
+                if (names.any { value.equals(it, ignoreCase = true) } ||
+                    (names.any { it == "vision" } && value.equals("image", ignoreCase = true))
+                ) {
+                    return true
+                }
+            }
+            if (names.any { it == "vision" }) return false
         }
         // OpenRouter and OpenCode describe modalities as input lists.
         var modalitiesDeclared = false

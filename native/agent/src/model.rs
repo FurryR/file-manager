@@ -22,6 +22,10 @@ pub struct Message {
     pub compaction_summary: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub task: Option<TaskBlock>,
+    /// Image data URIs returned by a tool call (the `read` tool on an image).
+    /// The provider adapters turn them into image input; undo/redo keeps them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub images: Option<Vec<String>>,
 }
 
 impl Message {
@@ -34,6 +38,7 @@ impl Message {
             tool_calls: None,
             tool_call_id: None,
             compaction_summary: None,
+            images: None,
         }
     }
 }

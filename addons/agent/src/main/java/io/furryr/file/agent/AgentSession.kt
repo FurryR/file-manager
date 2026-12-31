@@ -521,6 +521,9 @@ class AgentSession(
                             else -> executeTool(id, name, arguments, null)
                         }
                         emit(AgentEvent.newBuilder().setToolResultOk(resultTool.ok).build())
+                        if (resultTool.images.isNotEmpty()) {
+                            output.put("images", JSONArray(resultTool.images))
+                        }
                         append(output.put("content", resultTool.content))
                         persist()
                     }
@@ -581,7 +584,8 @@ class AgentSession(
 
     private suspend fun invokeTool(name: String, arguments: String, task: BackgroundTasks.Task): ToolResult {
         if (AgentTools.isBuiltin(name)) {
-            return AgentTools.execute(
+            val images = ArrayList<String>()
+            val result = AgentTools.execute(
                 name,
                 arguments,
                 ToolContext(
@@ -597,8 +601,11 @@ class AgentSession(
                         if (task.job.isCancelled) task.stop()
                     },
                     onExecEnd = { channel -> task.channel.compareAndSet(channel, null) },
+                    vision = AgentEnvironment.modelVision?.invoke(model) == true,
+                    attachImage = images::add,
                 ),
             )
+            return if (images.isEmpty()) result else result.copy(images = images)
         }
         val result = callMcp(name, arguments)
         return result.copy(content = AgentTools.bound(result.content))

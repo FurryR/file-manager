@@ -20,10 +20,10 @@ use popup::{PopupAction, PopupKind};
 
 pub const HELP: &str = "agent - terminal AI chat configured in the file manager
 
-Enter: send   Shift+Enter / Ctrl+J: newline   Esc twice: stop foreground   Ctrl+C: cancel / exit   Ctrl+Q: exit and stop all
+Enter: send   Shift+Enter / Ctrl+J: newline   Esc twice: stop foreground (a queued message is sent next)   Ctrl+C: cancel / exit   Ctrl+Q: exit and stop all
 Enter while a request runs: hand it to the running turn, inserted after the current tool call
-Left/Right/Home/End: move   Up/Down: previous/next line; at first/last line: prompt history   Ctrl+U: clear input   Ctrl+W: delete word
-PageUp/PageDown, Ctrl/Shift+Up/Down, mouse wheel: scroll   click a Thought header: toggle thinking
+Left/Right/Home/End: move   Up/Down: previous/next wrapped line; at first/last line: prompt history   Ctrl+U: clear input   Ctrl+W: delete word
+PageUp/PageDown, Ctrl/Shift+Up/Down, mouse wheel: scroll   click a Thought header: toggle thinking   click the scroll-to-end button: back to the newest line
 Ctrl+P: commands   /models: switch model (type to search)   /effort: reasoning effort
 /compact: summarize   /summary: toggle latest summary   /clear: clear   /undo: interrupt and revert
 /bg <command>: start a background shell job   /agent <prompt>: start a read-only investigation
@@ -70,6 +70,8 @@ pub enum Action {
     Cancel,
     /// Cancel the current run, then persist the restored history.
     CancelAndPersist(Vec<Message>),
+    /// Esc stopped the run and a prompt typed during it starts the next one.
+    CancelAndSubmit(String),
     Submit(String),
     Task(hub_client::fileagent::agent_task_control::Action),
     /// A prompt typed while a run is working. It goes to the agent loop right
@@ -180,6 +182,10 @@ pub struct App {
     esc_armed: bool,
     command_selection: usize,
     command_done: bool,
+    /// Terminal columns the input is wrapped at, from the last draw.
+    input_width: usize,
+    /// Screen rect of the "scroll to end" button while it is drawn.
+    scroll_end: Option<(u16, u16, u16, u16)>,
 }
 
 fn tool_line(name: &str, detail: &str) -> String {
@@ -438,6 +444,8 @@ impl App {
             esc_armed: false,
             command_selection: 0,
             command_done: false,
+            input_width: 80,
+            scroll_end: None,
         }
     }
 
@@ -558,13 +566,7 @@ impl App {
             return None;
         }
         let cost = self.usage.cost_usd;
-        let mut text = if cost > 0.0 && cost < 0.000001 {
-            "<$0.000001".to_owned()
-        } else if cost > 0.0 && cost < 0.1 {
-            format!("${cost:.6}").trim_end_matches('0').to_owned()
-        } else {
-            format!("${cost:.2}")
-        };
+        let mut text = format!("${cost:.2}");
         if self.usage.priced_requests < self.usage.requests {
             text.push('+');
         }
@@ -608,6 +610,18 @@ impl App {
         }
         if self.popup.is_some() || self.command_active() {
             return Action::None;
+        }
+        if mouse.kind == MouseEventKind::Down(MouseButton::Left) {
+            if let Some((x, y, width, height)) = self.scroll_end {
+                if mouse.column >= x
+                    && mouse.column < x.saturating_add(width)
+                    && mouse.row >= y
+                    && mouse.row < y.saturating_add(height)
+                {
+                    self.scroll_to_end();
+                    return Action::None;
+                }
+            }
         }
         match mouse.kind {
             MouseEventKind::ScrollUp => {
@@ -768,13 +782,13 @@ impl App {
                 Action::None
             }
             KeyCode::Up => {
-                if !self.input.up() {
+                if !self.input.up(self.input_width) {
                     self.previous_prompt();
                 }
                 Action::None
             }
             KeyCode::Down => {
-                if !self.input.down() {
+                if !self.input.down(self.input_width) {
                     self.next_prompt();
                 }
                 Action::None
@@ -790,8 +804,7 @@ impl App {
             KeyCode::Esc => {
                 if self.pending.is_some() {
                     if self.esc_armed {
-                        self.cancel();
-                        Action::Cancel
+                        self.stop_and_continue()
                     } else {
                         // Two-step interrupt: the first Esc only arms it, so a
                         // stray keypress cannot kill a running build.
@@ -1232,6 +1245,26 @@ impl App {
 
     pub fn scroll(&self) -> usize {
         self.scroll
+    }
+
+    /// True while the transcript follows the newest line.
+    pub fn follow(&self) -> bool {
+        self.follow
+    }
+
+    pub fn set_input_width(&mut self, width: usize) {
+        self.input_width = width;
+    }
+
+    pub(crate) fn set_scroll_end(&mut self, rect: Option<(u16, u16, u16, u16)>) {
+        self.scroll_end = rect;
+    }
+
+    /// Jump to the newest line and resume following the stream.
+    pub(super) fn scroll_to_end(&mut self) {
+        self.follow = true;
+        self.scroll = self.content_height.saturating_sub(self.viewport_height);
+        self.bump();
     }
 
     pub fn is_pending(&self) -> bool {

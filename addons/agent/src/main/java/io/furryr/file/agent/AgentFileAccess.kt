@@ -37,16 +37,39 @@ public suspend fun readFile(
     request: ReadFileRequest,
     target: DaemonTarget,
     world: FileWorld,
+): ReadFileResponse = readFile(request, target, world, MAX_READ_SIZE)
+
+/**
+ * Read a whole image. The text read cap does not apply, so the provider gets a
+ * decodable picture rather than a truncated byte slice.
+ */
+internal suspend fun readBinaryFile(
+    path: String,
+    target: DaemonTarget,
+    world: FileWorld,
+    maxBytes: Long,
+): ReadFileResponse = readFile(
+    ReadFileRequest.newBuilder().setPath(path).setLength(maxBytes.toInt()).build(),
+    target,
+    world,
+    maxBytes,
+)
+
+private suspend fun readFile(
+    request: ReadFileRequest,
+    target: DaemonTarget,
+    world: FileWorld,
+    maxBytes: Long,
 ): ReadFileResponse =
     withContext(Dispatchers.IO) {
         require(request.path.isNotBlank()) { "read requires a path" }
-        if (isVfsPath(request.path)) return@withContext readVfsFile(request, world)
+        if (isVfsPath(request.path)) return@withContext readVfsFile(request, world, maxBytes)
         val file = AgentServices.daemon.filesFor(target).open(request.path, OpenMode.READ).getOrThrow()
         try {
             val size = file.size
             val offset = request.offset.coerceAtMost(size)
             val limit = if (request.length <= 0) DEFAULT_READ_SIZE
-            else request.length.toLong().coerceAtMost(MAX_READ_SIZE)
+            else request.length.toLong().coerceAtMost(maxBytes)
             val output = ByteArrayOutputStream()
             var position = offset
             var eof = position >= size
@@ -72,13 +95,20 @@ public suspend fun readFile(
     }
 
 public suspend fun readVfsFile(request: ReadFileRequest, world: FileWorld): ReadFileResponse =
+    readVfsFile(request, world, MAX_READ_SIZE)
+
+private suspend fun readVfsFile(
+    request: ReadFileRequest,
+    world: FileWorld,
+    maxBytes: Long,
+): ReadFileResponse =
     withContext(Dispatchers.IO) {
         val source = world.vfs.file(request.path).getOrThrow().open(OpenMode.READ).getOrThrow()
     source.use {
         val size = source.size
         val offset = request.offset.coerceAtMost(size)
         val limit = if (request.length <= 0) DEFAULT_READ_SIZE
-        else request.length.toLong().coerceAtMost(MAX_READ_SIZE)
+        else request.length.toLong().coerceAtMost(maxBytes)
         val output = ByteArrayOutputStream()
         var position = offset
         var eof = position >= size

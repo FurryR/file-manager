@@ -96,57 +96,75 @@ impl Input {
             .unwrap_or(self.text.len());
     }
 
-    pub fn up(&mut self) -> bool {
-        let start = self.line_start();
-        if start == 0 {
-            return false;
-        }
-        let column = self.text[start..self.cursor].graphemes(true).count();
-        let previous_end = start - 1;
-        let previous_start = self.text[..previous_end]
-            .rfind('\n')
-            .map(|index| index + 1)
+    /// Move the caret one wrapped row up. False at the top row, where the
+    /// caller switches to prompt history.
+    pub fn up(&mut self, width: usize) -> bool {
+        self.vertical(width, true)
+    }
+
+    /// Move the caret one wrapped row down. False at the bottom row.
+    pub fn down(&mut self, width: usize) -> bool {
+        self.vertical(width, false)
+    }
+
+    fn vertical(&mut self, width: usize, up: bool) -> bool {
+        let rows = self.rows(width);
+        // A soft wrap makes row i end where row i+1 starts: the caret at that
+        // byte draws at the start of row i+1, so the last row starting at or
+        // before the caret is the one the view shows.
+        let row = rows
+            .iter()
+            .rposition(|(start, _)| *start <= self.cursor)
             .unwrap_or(0);
-        let mut position = previous_start;
-        for _ in 0..column {
-            if position >= previous_end {
+        let target = if up {
+            match row.checked_sub(1) {
+                Some(index) => index,
+                None => return false,
+            }
+        } else if row + 1 < rows.len() {
+            row + 1
+        } else {
+            return false;
+        };
+        let column = UnicodeWidthStr::width(&self.text[rows[row].0..self.cursor]);
+        let (start, end) = rows[target];
+        let mut position = start;
+        let mut used = 0usize;
+        for (offset, grapheme) in self.text[start..end].grapheme_indices(true) {
+            let cell = UnicodeWidthStr::width(grapheme);
+            if used + cell > column {
                 break;
             }
-            let grapheme = self.text[position..previous_end]
-                .graphemes(true)
-                .next()
-                .unwrap();
-            position += grapheme.len();
+            used += cell;
+            position = start + offset + grapheme.len();
         }
         self.cursor = position;
         true
     }
 
-    pub fn down(&mut self) -> bool {
-        let end = self.line_end();
-        if end >= self.text.len() {
-            return false;
-        }
-        let start = self.line_start();
-        let column = self.text[start..self.cursor].graphemes(true).count();
-        let next_start = end + 1;
-        let next_end = self.text[next_start..]
-            .find('\n')
-            .map(|index| next_start + index)
-            .unwrap_or(self.text.len());
-        let mut position = next_start;
-        for _ in 0..column {
-            if position >= next_end {
-                break;
+    /// Wrapped rows of the input as byte ranges inside the text.
+    fn rows(&self, width: usize) -> Vec<(usize, usize)> {
+        let text_width = crate::markdown::block_width(width);
+        let mut rows = Vec::new();
+        let mut start = 0usize;
+        let mut column = 0usize;
+        for (index, grapheme) in self.text.grapheme_indices(true) {
+            if grapheme == "\n" {
+                rows.push((start, index));
+                start = index + 1;
+                column = 0;
+                continue;
             }
-            let grapheme = self.text[position..next_end]
-                .graphemes(true)
-                .next()
-                .unwrap();
-            position += grapheme.len();
+            let cell = UnicodeWidthStr::width(grapheme);
+            if column + cell > text_width && column > 0 {
+                rows.push((start, index));
+                start = index;
+                column = 0;
+            }
+            column += cell;
         }
-        self.cursor = position;
-        true
+        rows.push((start, self.text.len()));
+        rows
     }
 
     pub fn delete_word(&mut self) {
@@ -258,19 +276,5 @@ impl Input {
         ));
 
         InputView { lines, cursor }
-    }
-
-    fn line_start(&self) -> usize {
-        self.text[..self.cursor]
-            .rfind('\n')
-            .map(|index| index + 1)
-            .unwrap_or(0)
-    }
-
-    fn line_end(&self) -> usize {
-        self.text[self.cursor..]
-            .find('\n')
-            .map(|index| self.cursor + index)
-            .unwrap_or(self.text.len())
     }
 }

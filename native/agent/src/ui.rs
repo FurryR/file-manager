@@ -40,6 +40,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, state: &mut UiState) {
         if let Some(approval) = app.approval.as_mut() {
             approval.visible = false;
         }
+        app.set_scroll_end(None);
         frame.render_widget(
             Paragraph::new("Terminal too small; resize to continue.")
                 .style(theme::muted())
@@ -50,6 +51,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, state: &mut UiState) {
     }
 
     let input_width = area.width as usize;
+    app.set_input_width(input_width);
     let active = !app.is_pending();
     let max_text_rows = area
         .height
@@ -63,7 +65,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, state: &mut UiState) {
         text_rows + INPUT_TOP_PADDING
     };
 
-    let [header, body, _gap, input_area, meta_area, border_area, status_area] = Layout::vertical([
+    let [header, body, gap, input_area, meta_area, border_area, status_area] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Fill(1),
         Constraint::Length(1),
@@ -84,6 +86,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, state: &mut UiState) {
         draw_command_overlay(frame, app, input_area, area);
     }
     draw_meta(frame, app, meta_area, active);
+    draw_scroll_end(frame, app, gap);
     draw_status(frame, app, status_area);
     draw_border(frame, border_area, active);
     if let Some(popup) = app.popup() {
@@ -354,10 +357,6 @@ fn draw_meta(frame: &mut Frame, app: &App, area: Rect, active: bool) {
     }
     spans.push(Span::styled(" · ", theme::muted()));
     spans.push(Span::styled(app.effort().to_owned(), theme::accent()));
-    if app.yolo() {
-        spans.push(Span::styled(" · ", theme::muted()));
-        spans.push(Span::styled("YOLO", theme::warn()));
-    }
     frame.render_widget(
         Paragraph::new(Line::from(spans)).style(theme::input_bg()),
         area,
@@ -450,7 +449,11 @@ fn draw_status(frame: &mut Frame, app: &App, area: Rect) {
         .as_ref()
         .map(|(spinner, hint)| UnicodeWidthStr::width(spinner.as_str()) + hint.len())
         .unwrap_or(0);
-    let path = if left_width > reserved {
+    // While a request runs the interrupt hint owns the left side: the path
+    // would only crowd it out (and change width as the spinner animates).
+    let path = if interrupt.is_some() {
+        String::new()
+    } else if left_width > reserved {
         markdown::fit(app.cwd(), left_width - reserved)
     } else {
         String::new()
@@ -482,6 +485,30 @@ fn draw_status(frame: &mut Frame, app: &App, area: Rect) {
         Paragraph::new(Line::from(spans)).style(Style::new().bg(Color::Reset)),
         area,
     );
+}
+
+/// While the transcript is scrolled up, a "scroll to end" button sits at the
+/// right edge of the row above the input block; clicking it resumes following.
+fn draw_scroll_end(frame: &mut Frame, app: &mut App, area: Rect) {
+    let label = " ↓ scroll to end ";
+    let width = UnicodeWidthStr::width(label).min(area.width as usize) as u16;
+    let blocked = app.approval().is_some() || app.command_active() || app.popup().is_some();
+    if app.follow() || blocked || area.height == 0 || width == 0 || area.width < 18 {
+        app.set_scroll_end(None);
+        return;
+    }
+    let rect = Rect {
+        x: area.x + area.width.saturating_sub(width),
+        y: area.y,
+        width,
+        height: 1,
+    };
+    let style = Style::new()
+        .fg(theme::ACCENT)
+        .bg(theme::POPUP_BG)
+        .add_modifier(Modifier::BOLD);
+    frame.render_widget(Paragraph::new(Span::styled(label, style)), rect);
+    app.set_scroll_end(Some((rect.x, rect.y, rect.width, rect.height)));
 }
 
 fn draw_command_overlay(frame: &mut Frame, app: &App, input_area: Rect, area: Rect) {

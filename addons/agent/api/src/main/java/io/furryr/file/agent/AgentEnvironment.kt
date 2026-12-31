@@ -61,6 +61,13 @@ object AgentEnvironment {
     var modelContextWindow: ((String) -> Long?)? by AddonSlot(null)
 
     /**
+     * Whether the model accepts image input, from the app's per-model
+     * settings or provider metadata. Null when the model is unknown; the
+     * `read` tool then reports image files as text instead of attaching them.
+     */
+    var modelVision: ((String) -> Boolean?)? by AddonSlot(null)
+
+    /**
      * VFS root that addresses a named daemon target (`container://<name>`).
      * The container layer installs it, so the agent names a container scope
      * without spelling the scheme itself.

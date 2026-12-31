@@ -96,6 +96,11 @@ pub fn stat_path(path: &str) -> io::Result<Stat> {
     };
     let exists = metadata.is_some();
     let is_directory = metadata.as_ref().is_some_and(|metadata| metadata.is_dir());
+    let size = metadata
+        .as_ref()
+        .filter(|metadata| !metadata.is_dir())
+        .map(|metadata| metadata.len() as i64)
+        .unwrap_or(0);
     let modified_at_ms = metadata
         .and_then(|metadata| metadata.modified().ok())
         .and_then(|modified| modified.duration_since(std::time::UNIX_EPOCH).ok())
@@ -110,6 +115,7 @@ pub fn stat_path(path: &str) -> io::Result<Stat> {
         is_directory,
         can_create_children: can_list,
         modified_at_ms,
+        size,
     })
 }
 

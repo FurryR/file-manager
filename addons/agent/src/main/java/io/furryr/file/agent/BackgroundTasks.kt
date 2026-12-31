@@ -352,7 +352,9 @@ internal class BackgroundTasks(
                 task.progress("$name · ${AgentTools.info(name, arguments).detail}")
                 val result = execute(callId, name, arguments, task)
                 val text = limit(result.content)
-                history.put(JSONObject().put("role", "tool").put("tool_call_id", callId).put("content", text))
+                val message = JSONObject().put("role", "tool").put("tool_call_id", callId).put("content", text)
+                if (result.images.isNotEmpty()) message.put("images", JSONArray(result.images))
+                history.put(message)
             }
         }
         return ToolResult(false, "Task round limit reached")

@@ -64,6 +64,7 @@ fun DaemonConnection.stat(path: String): Result<ProviderStat> = runCatching {
         usableBytes = resp.stat.usableBytes, totalBytes = resp.stat.totalBytes,
         exists = resp.stat.exists, isDirectory = resp.stat.isDirectory,
         canCreateChildren = resp.stat.canCreateChildren,
+        size = resp.stat.size,
         modifiedAt = resp.stat.modifiedAtMs
     )
 }

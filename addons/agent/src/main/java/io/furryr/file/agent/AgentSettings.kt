@@ -134,6 +134,9 @@ object AgentSettings {
         AgentEnvironment.modelContextWindow = { model ->
             modelContextWindow(appContext, model)
         }
+        AgentEnvironment.modelVision = { model ->
+            modelVision(appContext, model)
+        }
         AgentEnvironment.sessionDelete = { sessionId -> deleteSession(appContext, sessionId) }
         AgentEnvironment.sessionRename = { sessionId, title ->
             renameSession(appContext, sessionId, title)
@@ -594,6 +597,21 @@ object AgentSettings {
             if (id == model && provider.id != activeProvider(context)?.id) continue
             provider.models.firstOrNull { it.id == id }?.contextWindow
                 ?.takeIf { it > 0 }?.let { return it }
+        }
+        return null
+    }
+
+    /**
+     * Whether the model accepts image input (`Provider/model`, or the active
+     * provider's model when unqualified). Null when the model has no entry.
+     */
+    fun modelVision(context: Context, model: String): Boolean? {
+        if (model.isBlank()) return null
+        for (provider in providers(context)) {
+            val prefix = "${provider.name}/"
+            val id = model.removePrefix(prefix)
+            if (id == model && provider.id != activeProvider(context)?.id) continue
+            provider.models.firstOrNull { it.id == id }?.let { return it.vision }
         }
         return null
     }

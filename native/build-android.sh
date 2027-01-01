@@ -124,12 +124,13 @@ for abi in "${ABIS[@]}"; do
   JNI_DIR="$ROOT_DIR/app/src/main/jniLibs/$abi"
   OWNER_ROOT="$ROOT_DIR/native/build/owners"
   DAEMON_DIR="$OWNER_ROOT/daemon/$abi"
+  AGENT_DIR="$OWNER_ROOT/agent/$abi"
   UTILITY_DIR="$OWNER_ROOT/utility/$abi"
   WAYLAND_DIR="$OWNER_ROOT/wayland/$abi"
   BROWSER_DIR="$OWNER_ROOT/browser/$abi"
   # The compositor's build.rs stages libeglshim.so into the Wayland owner
   # directory only when it already exists, so create them before cargo runs.
-  mkdir -p "$JNI_DIR" "$DAEMON_DIR" "$UTILITY_DIR" "$WAYLAND_DIR" "$BROWSER_DIR"
+  mkdir -p "$JNI_DIR" "$DAEMON_DIR" "$AGENT_DIR" "$UTILITY_DIR" "$WAYLAND_DIR" "$BROWSER_DIR"
 
   # Install only the target this invocation actually builds. This keeps a
   # debug build (arm64 by default) from downloading every release target;
@@ -170,10 +171,13 @@ for abi in "${ABIS[@]}"; do
     cp "$NATIVE_DIR/target/$target/release/libadblock.so" "$BROWSER_DIR/libadblock.so"
   fi
 
-  # Android only extracts lib*.so from lib/<abi>/, so each utility ships under a
+  # Android only extracts lib*.so from lib/<abi>/, so each CLI ships under a
   # lib name. DaemonManager.binDir creates the original-name symlinks at startup.
+  if want agent; then
+    cp "$NATIVE_DIR/target/$target/release/agent" "$AGENT_DIR/libagent.so"
+  fi
   if want utility; then
-    for utility in run0 here agent termux-clipboard-get termux-clipboard-set termux-open termux-open-url; do
+    for utility in run0 here termux-clipboard-get termux-clipboard-set termux-open termux-open-url; do
       cp "$NATIVE_DIR/target/$target/release/$utility" "$UTILITY_DIR/lib$utility.so"
     done
   fi

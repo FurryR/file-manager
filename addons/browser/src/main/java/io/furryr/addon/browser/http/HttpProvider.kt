@@ -75,6 +75,7 @@ internal class HttpProvider(
         override val provider = "web"
         override val title: String get() = WebLabels.get(R.string.web_wizard_title)
         override val description: String get() = WebLabels.get(R.string.web_wizard_desc)
+        override val addressPrefix = "https://"
 
         override fun fromAddress(address: String): Map<String, String?>? {
             val value = address.trim()

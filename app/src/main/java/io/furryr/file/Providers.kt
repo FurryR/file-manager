@@ -11,6 +11,7 @@ import io.furryr.file.forward.ShareToken
 import io.furryr.file.home.HomeStore
 import io.furryr.file.addon.runtime.AddonRuntime
 import io.furryr.file.addon.runtime.forAddon
+import io.furryr.file.addon.runtime.isBuiltinAddonRef
 import io.furryr.file.migrations.MigrationRequiredException
 import io.furryr.file.addon.api.AddonTheme
 import io.furryr.file.addon.api.AppWorld
@@ -56,7 +57,9 @@ object AddonHost {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private lateinit var appContext: Context
     private var attempted = false
+    private var loaded = false
     private var started = false
+    private var safeMode = false
     private var externalResources = false
     private var changing = false
     private var worldBuilds = 0
@@ -66,6 +69,8 @@ object AddonHost {
     lateinit var runtime: AddonRuntime
         private set
     val isInstalled: Boolean get() = ::runtime.isInitialized
+    val isLoaded: Boolean get() = isInstalled && loaded
+    val isSafeMode: Boolean get() = safeMode
     var startupFailure: Throwable? by mutableStateOf(null)
         private set
     var frozen by mutableStateOf(false)
@@ -81,10 +86,57 @@ object AddonHost {
     internal var registryRevision by mutableIntStateOf(0)
         private set
 
+    internal data class RegistrySnapshot(
+        val revision: Int,
+        val drawerSections: List<io.furryr.file.addon.DrawerSectionContribution>,
+        val toolActions: List<io.furryr.file.addon.Action>,
+    )
+
+    /** One consistent view of the revision and the drawer data it describes. */
+    internal fun registrySnapshot(): RegistrySnapshot {
+        val revision = registryRevision
+        if (!isInstalled) return RegistrySnapshot(revision, emptyList(), emptyList())
+        val registry = runtime.registry
+        return RegistrySnapshot(
+            revision = revision,
+            drawerSections = registry.drawerSections(),
+            toolActions = registry.actions("drawer.tools"),
+        )
+    }
+
     /** Management can initialize the catalog without constructing a plugin world. */
     @Synchronized
     fun install(context: Context) {
-        if (attempted) return
+        if (!ensureRuntime(context)) return
+        if (loaded) return
+        try {
+            loadAddons()
+            loaded = true
+        } catch (failure: Exception) {
+            startupFailure = failure
+            Log.e("AddonHost", "Addon catalog unavailable", failure)
+        }
+    }
+
+    /**
+     * Opens the addon manager without loading any addon code. Used by the
+     * launcher shortcut so a broken imported addon can be managed before it
+     * ever gets a chance to run.
+     */
+    @Synchronized
+    fun installCatalog(context: Context) {
+        if (!ensureRuntime(context)) return
+        if (loaded) return
+        try {
+            runtime.importBuiltins()
+        } catch (failure: Exception) {
+            startupFailure = failure
+            Log.e("AddonHost", "Addon catalog unavailable", failure)
+        }
+    }
+
+    private fun ensureRuntime(context: Context): Boolean {
+        if (attempted) return ::runtime.isInitialized
         attempted = true
         appContext = context.applicationContext
         AddonTheme.host = { darkTheme, content -> FileManagerTheme(darkTheme, content) }
@@ -95,11 +147,24 @@ object AddonHost {
                 app.export(io.furryr.file.addon.api.location.LocationStore::class.java, LocationDatabase)
                 app.export(io.furryr.file.addon.api.BookmarkAccess::class.java, io.furryr.file.home.Bookmarks)
             }
-            loadAddons()
+            return true
         } catch (failure: Exception) {
             startupFailure = failure
             Log.e("AddonHost", "Addon catalog unavailable", failure)
+            return false
         }
+    }
+
+    /**
+     * Arms safe mode for this process. Returns true when imported addons are
+     * already live and the caller must restart into safe mode.
+     */
+    @Synchronized
+    fun prepareSafeMode(): Boolean {
+        val importedRunning = isLoaded && runtime.generation().active.any { !isBuiltinAddonRef(it.packageRef) }
+        if (importedRunning) return true
+        safeMode = true
+        return false
     }
 
     internal fun failStartup(failure: Throwable) {
@@ -125,9 +190,7 @@ object AddonHost {
         if (externalResources) throw AddonHostReloadRefused(appContext.getString(R.string.addon_reload_external))
         if (TerminalAccess.api?.hasSessions() == true ||
             runtime.registry.runtimeWork().any { it.count > 0 } ||
-            FileWorlds.snapshot().any { it.terminals.tabs.isNotEmpty() } ||
-            FileTabs.pending?.isNotEmpty() == true ||
-            FileTabs.tabs?.any { tab -> tab.pages.any { !isHomePath(it.path) } } == true
+            FileWorlds.snapshot().any { it.terminals.tabs.isNotEmpty() }
         ) throw AddonHostReloadRefused(appContext.getString(R.string.addon_reload_busy))
         shells.values.toList().forEach { it.first() }
     }
@@ -230,10 +293,6 @@ object AddonHost {
     private suspend fun deactivateInPlace(change: AddonEnablementChange): AddonGeneration {
         guardInPlace()
         try {
-            // A live page may still hold the addon's proxy, provider or renderer.
-            // Ask for the same quiescence a full reload needs, but keep the
-            // process running.
-            checkReload()
             val installed = runtime.hotRemove(change, FileWorlds.snapshot())
             RuntimeForegroundService.install(appContext, runtime.registry.runtimeWork())
             registryRevision++
@@ -254,7 +313,8 @@ object AddonHost {
     }
 
     /** Quiesce plugin processes, schedule a fresh task, then terminate this process. */
-    suspend fun restart(context: Context) = withContext(NonCancellable + Dispatchers.Main.immediate) {
+    suspend fun restart(context: Context, relaunchAction: String? = null) =
+        withContext(NonCancellable + Dispatchers.Main.immediate) {
         synchronized(this@AddonHost) {
             if (changing || worldBuilds != 0) {
                 throw AddonHostReloadRefused(appContext.getString(R.string.addon_reload_busy))
@@ -269,7 +329,9 @@ object AddonHost {
             if (isInstalled) runtime.stopForRestart()
             val launch = Intent.makeRestartActivityTask(
                 android.content.ComponentName(context, MainActivity::class.java),
-            )
+            ).apply {
+                if (relaunchAction != null) action = relaunchAction
+            }
             val pending = PendingIntent.getActivity(
                 context, 0, launch, PendingIntent.FLAG_CANCEL_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
@@ -339,7 +401,7 @@ object AddonHost {
         } catch (failure: Exception) {
             runtime.recordFailure("host", "index", failure)
         }
-        runtime.activate(1L)
+        runtime.activate(1L, safeMode = safeMode)
     }
 }
 
@@ -403,20 +465,22 @@ private fun createAppWorld(
     val manager = selection == null
     val picker = !manager
     val files = FileWorld()
-    val opener = Opener(files, registry, addonFactories = manager)
+    val opener = Opener(files, registry, addonFactories = true)
     val world = AppWorld(id, files, opener, selection)
     if (registry != null) AddonHost.runtime.registerWorlds(world, registry)
 
+    // Structural views are world-local: the registered `application/zip`
+    // proxy resolves `a.zip!/x` inside this world.
+    opener.registerChooserOnly(
+        ArchiveOpener(files, registry) {
+            AppLocale.wrap(appContext).getString(R.string.open_with_archive)
+        },
+    )
     if (picker) {
-        // A picker has no renderer views. Every regular file goes to the one
-        // select action, so a click means "choose this file".
+        // A picker's regular file tap still selects; addon methods stay on the
+        // chooser so long-press → Open with can browse a page or an archive.
         opener.registerFallback(PickerSelectFactory(requireNotNull(selection)))
     } else {
-        // Structural views are world-local: the registered `application/zip`
-        // proxy resolves `a.zip!/x` inside this world.
-        opener.registerChooserOnly(
-            ArchiveOpener(files, registry, appContext.getString(R.string.open_with_archive)),
-        )
         opener.registerFallback(GenericFactory { opener.options })
     }
 

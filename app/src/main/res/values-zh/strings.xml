@@ -12,6 +12,7 @@
     <string name="nav_root">根目录 /</string>
     <string name="home_title">首页</string>
     <string name="home_empty">暂无内容</string>
+    <string name="home_empty_hint">开始浏览后，这里会显示历史记录。</string>
     <string name="home_no_matches">没有匹配的项目</string>
     <string name="home_recent">最近</string>
     <string name="home_recent_locations">最近位置</string>
@@ -25,8 +26,6 @@
     <string name="bookmark_remove">移除书签</string>
     <string name="settings">设置</string>
     <string name="settings_other">其他</string>
-    <string name="settings_debug">调试</string>
-    <string name="settings_debug_desc">触发一个测试异常</string>
     <string name="language">语言</string>
     <string name="language_system">跟随系统</string>
     <string name="language_english">English</string>
@@ -206,6 +205,7 @@
     <string name="picker_name_exists">同名文件已存在</string>
     <string name="warning">警告</string>
     <string name="addons">附加组件</string>
+    <string name="safe_mode">安全模式</string>
     <string name="addons_desc">安装和管理扩展功能</string>
     <string name="addons_intro">启用内置附加组件，或导入 APK。</string>
     <string name="addon_import">导入</string>
@@ -238,7 +238,6 @@
     <string name="addon_delete_data_done">已删除 %1$s 的数据。</string>
     <string name="addon_delete_data_failed">无法删除扩展数据：%1$s</string>
     <string name="addon_back">返回</string>
-    <string name="addon_changes_applied">已重新加载附加组件。</string>
     <string name="addon_changes_saved">已保存，正在运行的附加组件未改变。</string>
     <string name="addon_remove_confirm">移除此附加组件？</string>
     <string name="addon_restart_confirm">重启以应用附加组件更改？</string>

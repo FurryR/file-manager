@@ -12,6 +12,7 @@
     <string name="nav_root">ルート /</string>
     <string name="home_title">ホーム</string>
     <string name="home_empty">まだ何もありません</string>
+    <string name="home_empty_hint">閲覧を始めると、ここに履歴が表示されます。</string>
     <string name="home_no_matches">一致する項目はありません</string>
     <string name="home_recent">最近</string>
     <string name="home_recent_locations">最近の場所</string>
@@ -25,8 +26,6 @@
     <string name="bookmark_remove">ブックマークを削除</string>
     <string name="settings">設定</string>
     <string name="settings_other">その他</string>
-    <string name="settings_debug">デバッグ</string>
-    <string name="settings_debug_desc">テスト用の例外を発生させる</string>
     <string name="language">言語</string>
     <string name="language_system">デフォルト</string>
     <string name="language_english">English</string>
@@ -206,6 +205,7 @@
     <string name="picker_name_exists">同じ名前のファイルが既に存在します</string>
     <string name="warning">警告</string>
     <string name="addons">アドオン</string>
+    <string name="safe_mode">セーフモード</string>
     <string name="addons_desc">追加機能のインストールと管理</string>
     <string name="addons_intro">組み込みアドオンを有効化、または APK をインポート。</string>
     <string name="addon_import">インポート</string>
@@ -238,7 +238,6 @@
     <string name="addon_delete_data_done">%1$s のデータを削除しました。</string>
     <string name="addon_delete_data_failed">アドオンのデータを削除できません: %1$s</string>
     <string name="addon_back">戻る</string>
-    <string name="addon_changes_applied">アドオンを再読み込みしました。</string>
     <string name="addon_changes_saved">保存しました。実行中のアドオンは変更していません。</string>
     <string name="addon_remove_confirm">このアドオンを削除しますか？</string>
     <string name="addon_restart_confirm">アドオンの変更を適用するために再起動しますか？</string>

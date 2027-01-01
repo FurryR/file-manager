@@ -269,6 +269,7 @@ class FolderRenderer(
 
     private var hereMenuJob: Job? = null
     private var entered = false
+    private var refreshOnEnter = false
     private var filterText by mutableStateOf("")
     private var filterOpen by mutableStateOf(false)
 
@@ -296,15 +297,24 @@ class FolderRenderer(
             localFolderTitle(context, state.path)?.let { state.title = it }
         }
         host.submitTitle(title)
-        if (!entered) {
-            listing.finishAnimation()
-            entered = true
-        }
         // Loading belongs to the session lifecycle, not to composition.
+        val refresh = refreshOnEnter
+        refreshOnEnter = false
         val path = state.path.toString()
         val loadedPath = listing.loadedPath
         val needsLoad = loadedPath != path || listing.loadedOverride !== state.folder || listing.error != null
+        if (!entered) {
+            if (!refresh || needsLoad || listing.entries.isEmpty()) listing.finishAnimation()
+            entered = true
+        }
         if (!needsLoad) {
+            if (refresh) {
+                listing.refresh(
+                    animate = true,
+                    highlightPath = host.listingHighlightPath,
+                    highlightDirectory = host.listingHighlightDirectory,
+                )
+            }
             host.commit { h, dark, modifier ->
                 FolderSessionView(this).Content(h, dark, modifier)
             }
@@ -414,6 +424,7 @@ class FolderRenderer(
 
     internal val terminalPath: String?
         get() = listing.loadedPath?.takeIf {
+            if (TerminalAccess.api == null) return@takeIf false
             val folder = listing.loadedFolder ?: return@takeIf false
             val exec = folder.provider as? ExecProvider ?: return@takeIf false
             runCatching { exec.terminalPath(folder, folder) }.getOrNull() != null
@@ -503,6 +514,9 @@ class FolderRenderer(
             val folder = listing.loadedFolder
             val up = folder?.parent?.let { parent -> { openParent(parent) } }
             val terminal = folder?.let { current ->
+                // The terminal addon owns the tab implementation; without it
+                // there is nowhere to open a terminal from this folder.
+                if (TerminalAccess.api == null) return@let null
                 val exec = current.provider as? ExecProvider ?: return@let null
                 if (runCatching { exec.terminalPath(current, current) }.getOrNull() == null) {
                     return@let null
@@ -749,6 +763,13 @@ class FolderRenderer(
         listing.clearDisplayedSelection()
     }
 
+    override fun leave() {
+        if (listing.loadedPath != null) {
+            refreshOnEnter = true
+            listing.prepareRefreshAnimation()
+        }
+    }
+
     override fun dispose() = folderSession.dispose()
 
     override fun reset() {
@@ -807,7 +828,7 @@ internal class FolderSessionView(
                     }
                 },
                 onLongPress = { entry ->
-                    if (selectionMode == null) {
+                    if (selectionMode == null || selectionMode.longPressMenu) {
                         renderer.openEntryMenu(entry)
                     } else if (selectionMode.multiple && !entry.isDirectory) {
                         host.openEntry(entry, listing.nodeFor(entry))

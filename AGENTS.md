@@ -37,7 +37,7 @@ file-manager/
 │   ├── agent-api/       # agent contract: environment, events, session handle
 │   ├── remote/          # FTP/SFTP/SSH/AList providers + location models
 │   ├── saf/             # SAF provider
-│   ├── utility/         # run0/here/agent payload + UtilityApi
+│   ├── utility/         # run0/here/Termux payload + UtilityApi
 │   ├── terminal/        # Termux surface, PTY sessions, sheet + ASM bridge
 │   ├── apk/             # APK opener/renderer/manifest reader
 │   ├── browser/         # WebView renderer, ad-block engine, userscript store + settings

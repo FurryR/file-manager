@@ -1,6 +1,12 @@
 package io.furryr.file
 
 import android.content.Intent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -61,7 +67,17 @@ internal fun AddonShell(worldId: String?, content: @Composable (AppWorld) -> Uni
         if (!failed) dismissedRecoveryKey = null
     }
     Column(Modifier.fillMaxSize()) {
-        if (failed && dismissedRecoveryKey != recoveryKey) {
+        AnimatedVisibility(
+            visible = failed && dismissedRecoveryKey != recoveryKey,
+            enter = expandVertically(
+                animationSpec = tween(220),
+                expandFrom = Alignment.Top,
+            ) + fadeIn(tween(220)),
+            exit = shrinkVertically(
+                animationSpec = tween(220),
+                shrinkTowards = Alignment.Top,
+            ) + fadeOut(tween(180)),
+        ) {
             AddonRecovery(addonErrorCount, onDismiss = { dismissedRecoveryKey = recoveryKey })
         }
         if (world != null && !AddonHost.frozen && AddonHost.isInstalled && AddonHost.startupFailure == null) {

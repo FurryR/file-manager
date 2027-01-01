@@ -64,10 +64,11 @@ internal object AddonPackages {
     private val decodeGate = Semaphore(decodePermits(), true)
 
     fun resolve(context: Context, ref: String): AddonPackage {
-        packages[ref]?.let { return it }
+        packages[ref]?.takeIf { it.apk.isFile }?.let { return it }
         val lock = locks.computeIfAbsent(ref) { Any() }
         synchronized(lock) {
-            packages[ref]?.let { return it }
+            packages[ref]?.takeIf { it.apk.isFile }?.let { return it }
+            packages.remove(ref)
             val created = if (isBuiltinAddonRef(ref)) {
                 builtin(context, ref, ref.removePrefix(BUILTIN_REF_PREFIX))
             } else {

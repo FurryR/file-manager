@@ -13,7 +13,6 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.runInterruptible
-import java.io.EOFException
 import java.io.IOException
 
 private const val CHUNK = 256 * 1024
@@ -55,27 +54,15 @@ internal inline fun replaceWithBackup(
     remove(backup)
 }
 
-/** Check the connection and the server's file metadata again before removing a move source. */
+/** Resolve the move source once; its removal runs after the transfer completes. */
 internal suspend fun <T> FileProvider.remoteRemoval(
     path: String,
-    directory: Boolean,
     resolve: (String) -> Pair<T, String>,
     remove: (T, String) -> Unit,
 ): suspend () -> Unit {
     val source = resolve(path)
-    val before = if (directory) null else stat(path).getOrThrow().also {
-        check(it.exists && !it.isDirectory) { "Move source is no longer a file" }
-    }
     return {
-        check(resolve(path) == source) { "Connection changed during transfer" }
-        if (before != null) {
-            val after = stat(path).getOrThrow()
-            check(after.exists && !after.isDirectory && after.size == before.size && after.modifiedAt == before.modifiedAt) {
-                "Source changed during transfer"
-            }
-        }
         runInterruptible(Dispatchers.IO) {
-            check(resolve(path) == source) { "Connection changed during transfer" }
             remove(source.first, source.second)
         }
     }
@@ -112,7 +99,6 @@ internal fun <T> FileProvider.copyRemote(
 
 /** Read to EOF even for a sequential source with unknown size (including FTP's final reply). */
 internal inline fun FileSource.copyBytes(target: FileSource, progress: (Long) -> Unit): Long {
-    val expected = size
     var offset = 0L
     while (true) {
         interrupted()
@@ -122,7 +108,6 @@ internal inline fun FileSource.copyBytes(target: FileSource, progress: (Long) ->
         offset += chunk.size
         progress(offset)
     }
-    if (expected > 0 && offset != expected) throw EOFException("Expected $expected bytes, received $offset")
     return offset
 }
 

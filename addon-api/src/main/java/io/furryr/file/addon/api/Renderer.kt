@@ -59,6 +59,8 @@ typealias RendererContent = @Composable (RendererContext, Boolean, Modifier) -> 
 data class EntrySelectionMode(
     val multiple: Boolean,
     val filter: (FileEntry) -> Boolean,
+    /** A single tap still selects; long-press keeps the normal file menu. */
+    val longPressMenu: Boolean = false,
 )
 
 /** Optional entry-choosing capability; normal renderer hosts keep their existing contract. */
@@ -169,6 +171,9 @@ interface RendererContext {
     /** Optional when a shell does not offer persistent bookmarks (a picker). */
     val bookmarks: BookmarkAccess? get() = null
 
+    /** Non-null in a picker world, where a file action selects a node instead of copying it. */
+    val pickerSelection: PickerSelection? get() = null
+
     /**
      * Append and activate a page for an already-created renderer. The renderer
      * is created cheaply; its [RendererBase.enter] does the loading behind the
@@ -272,6 +277,13 @@ interface RendererSession {
 
     /** The page stopped being current; the session decides what to keep. */
     fun blur() {}
+
+    /**
+     * The page was navigated away from in its own tab. Unlike [blur], a tab
+     * switch does not call this; the session may mark content for refresh on
+     * its next enter.
+     */
+    fun leave() {}
     /**
      * Drop views, host references and view-bound jobs; keep model state.
      * The next render rebuilds the view. Idempotent.

@@ -465,6 +465,11 @@ fun FileManagerApp(
         pageOf(pageId)?.renderer?.blur()
     }
 
+    fun leavePage(pageId: String?) {
+        pageId ?: return
+        pageOf(pageId)?.renderer?.leave()
+    }
+
     /** Force-release every page a tab (or its pending location) owns. */
     fun releaseStops(vararg states: FileTab?) {
         states.filterNotNull()
@@ -748,6 +753,7 @@ fun FileManagerApp(
         pendingNavigations.remove(tabId)
         cancelModals(tabId, oldPage.id)
         oldPage.renderer?.blur()
+        oldPage.renderer?.leave()
         if (nextPage.id == oldPage.id) {
             // A page rebuilt in place keeps its identity but gets a new renderer.
             oldPage.close()
@@ -1115,6 +1121,7 @@ fun FileManagerApp(
             page.renderer = HomeRenderer(homeTitle = context.getString(R.string.home_title))
             val next = tab.appended(page)
             blurPage(tab.currentPage.id)
+            leavePage(tab.currentPage.id)
             replaceTab(next)
             return
         }
@@ -1193,6 +1200,7 @@ fun FileManagerApp(
                 val index = tab.pages.indexOfFirst { it.id == pageId }
                 if (index < 0 || tab.pageIndex == index) return
                 blurPage(tab.currentPage.id)
+                leavePage(tab.currentPage.id)
                 replaceTab(tab.movedTo(index))
             }
 
@@ -1464,12 +1472,14 @@ fun FileManagerApp(
             }
 
             override fun onFileDragStart() {
+                if (rendererOf(id)?.capabilities?.terminal == null) return
                 terminalDragGeneration++
                 terminalDropAccepted = false
                 showTerminalSheet = true
             }
 
             override fun onFileDragEnd() {
+                if (rendererOf(id)?.capabilities?.terminal == null) return
                 val generation = terminalDragGeneration
                 scope.launch {
                     // Give the platform drop (ACTION_DROP) a chance to arrive
@@ -1839,6 +1849,7 @@ fun FileManagerApp(
         }
         clearModals(tab.id)
         blurPage(current.id)
+        leavePage(current.id)
         val moved = tab.movedTo(index)
         replaceTab(moved)
         if (!target.location) {
@@ -2006,6 +2017,7 @@ fun FileManagerApp(
             val index = live.pages.indexOfFirst { it.id == page.id }
             if (index < 0 || live.pageIndex == index) return
             blurPage(live.currentPage.id)
+            leavePage(live.currentPage.id)
             replaceTab(live.movedTo(index))
         }
     }
@@ -2032,8 +2044,7 @@ fun FileManagerApp(
         val detach = AddonHost.attachShell(
             check = {
                 if (locations.isLoading || operationJob?.isActive == true || nodeOpenJob?.isActive == true ||
-                    pendingNavigations.isNotEmpty() || modalStack.isNotEmpty() ||
-                    allPages().any { !isHomePath(it.path) }
+                    modalStack.isNotEmpty()
                 ) throw AddonHostReloadRefused(context.getString(R.string.addon_reload_busy))
             },
             stop = {

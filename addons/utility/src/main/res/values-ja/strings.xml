@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="addon_name">シェルツール</string>
-    <string name="addon_description">シェル、ファイル表示、ブラウザタブ、AI チャット用の run0、here、agent と Termux 風のクリップボード/オープンコマンドを提供します。</string>
+    <string name="addon_description">シェル、ファイル表示、ブラウザタブ用の run0、here と Termux 風のクリップボード/オープンコマンドを提供します。</string>
 </resources>

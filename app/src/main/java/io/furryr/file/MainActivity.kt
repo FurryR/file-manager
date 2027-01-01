@@ -34,6 +34,8 @@ import io.furryr.file.ui.util.OperationNotification
 class MainActivity : ComponentActivity() {
     companion object {
         const val ACTION_OPEN_TERMINAL = "io.furryr.file.action.OPEN_TERMINAL"
+        const val ACTION_OPEN_ADDONS = "io.furryr.file.action.OPEN_ADDONS"
+        const val ACTION_SAFE_MODE = "io.furryr.file.action.SAFE_MODE"
         var pendingReopenOperation = false
     }
 
@@ -71,6 +73,28 @@ class MainActivity : ComponentActivity() {
             startActivity(CrashActivity.intent(this, report))
             finish()
             return
+        }
+        when (intent?.action) {
+            ACTION_OPEN_ADDONS -> {
+                // Launcher shortcut: manage addons without loading any plugin code.
+                startActivity(
+                    android.content.Intent(this, io.furryr.file.ui.screens.AddonsActivity::class.java)
+                        .putExtra(io.furryr.file.ui.screens.AddonsActivity.EXTRA_CATALOG_ONLY, true),
+                )
+                intent?.action = null
+                finish()
+                return
+            }
+            ACTION_SAFE_MODE -> {
+                if (AddonHost.prepareSafeMode()) {
+                    lifecycleScope.launch {
+                        runCatching { AddonHost.restart(this@MainActivity, ACTION_SAFE_MODE) }
+                            .onFailure { AddonHost.failStartup(it) }
+                    }
+                    return
+                }
+                intent?.action = null
+            }
         }
         OperationNotification.createChannel(this)
         handleIntent(intent)
@@ -124,6 +148,26 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        when (intent.action) {
+            ACTION_OPEN_ADDONS -> {
+                startActivity(
+                    android.content.Intent(this, io.furryr.file.ui.screens.AddonsActivity::class.java)
+                        .putExtra(io.furryr.file.ui.screens.AddonsActivity.EXTRA_CATALOG_ONLY, true),
+                )
+                intent.action = null
+                return
+            }
+            ACTION_SAFE_MODE -> {
+                if (AddonHost.prepareSafeMode()) {
+                    lifecycleScope.launch {
+                        runCatching { AddonHost.restart(this@MainActivity, ACTION_SAFE_MODE) }
+                            .onFailure { AddonHost.failStartup(it) }
+                    }
+                    return
+                }
+                intent.action = null
+            }
+        }
         handleIntent(intent)
         if (intent.getBooleanExtra("show_operation", false)) {
             pendingReopenOperation = true

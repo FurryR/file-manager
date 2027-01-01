@@ -28,13 +28,12 @@ Build and stage the Android ARM64 executables:
 bash native/build-android-aarch64.sh
 ```
 
-The script stages the daemon as
-`app/src/main/jniLibs/arm64-v8a/libfiledaemon.so` for APK packaging and extraction
-into `nativeLibraryDir`. The utilities ship as `librun0.so`, `libhere.so` and
-`libagent.so` in the same directory, because Android only extracts `lib*.so`.
-The browser's ad-blocking engine ships as `libadblock.so`.
-`DaemonManager.binDir` recreates the original names (`run0`, `here`, `agent`) as
-symlinks under `filesDir/bin`, and that directory is what shells get on `PATH`.
+The script stages every owner payload under `native/build/owners/<owner>/<abi>/`.
+Each addon packages its own assets: the daemon addon carries `libfiledaemon.so`,
+the utility addon carries `run0`, `here` and the Termux-style commands, and the
+agent addon carries the `agent` TUI. The browser addon carries `libadblock.so`.
+`DaemonManager.binDir` links the executable names (`run0`, `here`, `agent`, …)
+under `filesDir/bin`, and that directory is what shells get on `PATH`.
 All workspace build artifacts and the shared dependency lockfile live under
 `native/`.
 

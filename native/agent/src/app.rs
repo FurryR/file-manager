@@ -105,7 +105,6 @@ pub struct ApprovalState {
     pub confirm_always: bool,
     pub page: usize,
     pub pages: usize,
-    pub opened: Instant,
     pub visible: bool,
 }
 
@@ -1095,7 +1094,6 @@ impl App {
             confirm_always: false,
             page: 0,
             pages: 1,
-            opened: Instant::now(),
             visible: false,
         });
         self.bump();

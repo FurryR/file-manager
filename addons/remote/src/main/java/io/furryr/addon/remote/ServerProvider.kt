@@ -55,7 +55,7 @@ internal abstract class ServerProvider(
     override val locationSection get() = "network"
     override val locationIcon get() = PageIcon.Vector(FolderIcons.Cloud)
     override suspend fun prepareMoveSource(path: String, directory: Boolean) =
-        remoteRemoval(path, directory, ::resolve) { server, remote ->
+        remoteRemoval(path, ::resolve) { server, remote ->
             remove(server, mutablePath(remote), directory)
         }
 

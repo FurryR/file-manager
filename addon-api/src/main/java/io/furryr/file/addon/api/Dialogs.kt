@@ -183,6 +183,7 @@ fun ContextMenu(
     canModify: Boolean = true,
     extensions: List<FileMenuItem>,
     onExtension: (Action) -> Unit,
+    openWithOnly: Boolean = false,
 ) {
     Dialog(
         onDismissRequest = onDismiss,
@@ -200,40 +201,52 @@ fun ContextMenu(
                 modifier = Modifier.padding(8.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(3.dp),
             ) {
-                Row(Modifier.fillMaxWidth()) {
-                    ActionRow(folderText("copy"), FolderIcons.ContentCopy, onCopy, Modifier.weight(1f), enabled = canCopy)
-                    ActionRow(folderText("move_"), FolderIcons.ContentCut, onMove, Modifier.weight(1f), enabled = canMove)
-                }
-                Row(Modifier.fillMaxWidth()) {
-                    ActionRow(folderText("rename"), FolderIcons.DriveFileRenameOutline, onRename, Modifier.weight(1f), enabled = canModify)
-                    ActionRow(folderText("delete"), FolderIcons.Delete, onDelete, Modifier.weight(1f), enabled = canModify)
-                }
-                Row(Modifier.fillMaxWidth()) {
-                    ActionRow(folderText("properties"), FolderIcons.Info, onProperties, Modifier.weight(1f))
-                    ActionRow(folderText("share"), FolderIcons.Share, onClick = onShare, modifier = Modifier.weight(1f), enabled = canShare)
-                }
-                Row(Modifier.fillMaxWidth()) {
-                    ActionRow(
-                        folderText("open_with_title"),
-                        FolderIcons.OpenInNew,
-                        onOpenWith,
-                        Modifier.weight(1f),
-                        enabled = !entry.isDirectory,
-                    )
-                    ActionRow(
-                        folderText(if (bookmarked) "bookmark_remove" else "bookmark_add"),
-                        if (bookmarked) FolderIcons.Star else FolderIcons.StarBorder,
-                        onBookmark,
-                        Modifier.weight(1f),
-                    )
-                }
-                for (pair in extensions.chunked(2)) {
+                if (openWithOnly) {
                     Row(Modifier.fillMaxWidth()) {
-                        for ((action, enabled) in pair) {
-                            ActionRow(action.label, action.menuIcon ?: FolderIcons.Info,
-                                { onExtension(action) }, Modifier.weight(1f), enabled)
+                        ActionRow(
+                            folderText("open_with_title"),
+                            FolderIcons.OpenInNew,
+                            onOpenWith,
+                            Modifier.weight(1f),
+                            enabled = !entry.isDirectory,
+                        )
+                    }
+                } else {
+                    Row(Modifier.fillMaxWidth()) {
+                        ActionRow(folderText("copy"), FolderIcons.ContentCopy, onCopy, Modifier.weight(1f), enabled = canCopy)
+                        ActionRow(folderText("move_"), FolderIcons.ContentCut, onMove, Modifier.weight(1f), enabled = canMove)
+                    }
+                    Row(Modifier.fillMaxWidth()) {
+                        ActionRow(folderText("rename"), FolderIcons.DriveFileRenameOutline, onRename, Modifier.weight(1f), enabled = canModify)
+                        ActionRow(folderText("delete"), FolderIcons.Delete, onDelete, Modifier.weight(1f), enabled = canModify)
+                    }
+                    Row(Modifier.fillMaxWidth()) {
+                        ActionRow(folderText("properties"), FolderIcons.Info, onProperties, Modifier.weight(1f))
+                        ActionRow(folderText("share"), FolderIcons.Share, onClick = onShare, modifier = Modifier.weight(1f), enabled = canShare)
+                    }
+                    Row(Modifier.fillMaxWidth()) {
+                        ActionRow(
+                            folderText("open_with_title"),
+                            FolderIcons.OpenInNew,
+                            onOpenWith,
+                            Modifier.weight(1f),
+                            enabled = !entry.isDirectory,
+                        )
+                        ActionRow(
+                            folderText(if (bookmarked) "bookmark_remove" else "bookmark_add"),
+                            if (bookmarked) FolderIcons.Star else FolderIcons.StarBorder,
+                            onBookmark,
+                            Modifier.weight(1f),
+                        )
+                    }
+                    for (pair in extensions.chunked(2)) {
+                        Row(Modifier.fillMaxWidth()) {
+                            for ((action, enabled) in pair) {
+                                ActionRow(action.label, action.menuIcon ?: FolderIcons.Info,
+                                    { onExtension(action) }, Modifier.weight(1f), enabled)
+                            }
+                            if (pair.size == 1) Spacer(Modifier.weight(1f))
                         }
-                        if (pair.size == 1) Spacer(Modifier.weight(1f))
                     }
                 }
             }

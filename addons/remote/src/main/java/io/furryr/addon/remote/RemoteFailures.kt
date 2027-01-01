@@ -37,7 +37,6 @@ internal enum class SshError(val stringKey: String) {
     COMMAND("ssh_error_command"),
     TRANSFER("ssh_error_transfer"),
     RESPONSE("ssh_error_response"),
-    FILE_CHANGED("ssh_error_file_changed"),
     UNAVAILABLE("ssh_error_unavailable"),
     CANCELLED("ssh_error_cancelled"),
 }

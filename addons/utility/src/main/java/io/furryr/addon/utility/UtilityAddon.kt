@@ -12,8 +12,8 @@ import io.furryr.addon.utility.api.UtilityApi
 import java.io.File
 
 /**
- * The `run0`/`here`/`agent` and Termux-style shell clients, shipped as this
- * addon's payload.
+ * The `run0`/`here` and Termux-style shell clients, shipped as this addon's
+ * payload.
  *
  * The runtime extracts `assets/lib/<abi>/` once per version; this addon marks
  * the files executable and publishes the directory, and the daemon links the
@@ -38,6 +38,7 @@ class UtilityAddon : Addon {
             }
         }
         app.export(UtilityApi::class.java, api)
+        app.onClose { cleanupBinaries(app.context) }
 
         val context = app.context
         TerminalUtilityHost.clipboardGet = {
@@ -64,9 +65,17 @@ class UtilityAddon : Addon {
         }
     }
 
+    private fun cleanupBinaries(context: Context) {
+        val dir = File(context.filesDir, "bin")
+        (NAMES + "xdg-open").forEach { File(dir, it).delete() }
+        runCatching {
+            if (dir.isDirectory && dir.listFiles()?.isEmpty() == true) dir.delete()
+        }
+    }
+
     private companion object {
         val NAMES = listOf(
-            "run0", "here", "agent",
+            "run0", "here",
             "termux-clipboard-get", "termux-clipboard-set",
             "termux-open", "termux-open-url",
         )

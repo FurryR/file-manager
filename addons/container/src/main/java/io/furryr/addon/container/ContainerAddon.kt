@@ -268,7 +268,8 @@ internal class ContainerIntegrations(private val app: App) {
     }
 
     fun environment(context: Context): Map<String, String> =
-        optionalIntegration { app.api(PulseApi::class.java)?.environment() }.orEmpty() +
+        mapOf("BROWSER" to "termux-open") +
+            optionalIntegration { app.api(PulseApi::class.java)?.environment() }.orEmpty() +
             optionalIntegration { app.api(WaylandApi::class.java)?.environment(context) }.orEmpty()
 
     fun pulseSocketDir(context: Context): java.io.File? = optionalIntegration {

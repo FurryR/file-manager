@@ -247,11 +247,12 @@ class AddonRuntime(
     }
 
     /**
-     * Any native payload blocks in-place reload, whether it is a JNI library or
-     * an executable: several binaries keep the `.so` suffix for packaging
-     * (`libfiledaemon.so`, `libproot.so`, `librun0.so`).
+     * Loaded libraries and `lib/<abi>` payloads block in-place removal. Plain
+     * executables staged under `assets/lib/` (for example the `run0`, `here`
+     * and `agent` clients) can be unlinked while the process stays alive.
      */
-    private fun hasNativePayload(descriptor: AddonDescriptor): Boolean = descriptor.nativeEntries.isNotEmpty()
+    private fun hasNativePayload(descriptor: AddonDescriptor): Boolean =
+        descriptor.nativeEntries.any { it.startsWith("lib/") || it.endsWith(".so") }
 
     /** Configuration-only commit. The caller must obtain restart confirmation first. */
     fun applyEnabledChange(change: AddonEnablementChange) {
@@ -437,11 +438,13 @@ class AddonRuntime(
     }
 
     /** Registration is staged per addon; even an empty successful generation is published. */
-    fun activate(generationNumber: Long): AddonGeneration {
+    fun activate(generationNumber: Long, safeMode: Boolean = false): AddonGeneration {
         try {
-            val rows = catalogDb.selected()
+            val catalog = catalogDb.selected()
             // An uninstall removed the row, so the package and its cache copy go too.
-            packageStore.prune(rows.mapTo(mutableSetOf()) { it.id })
+            // In safe mode imported packages stay on disk; only their code is skipped.
+            packageStore.prune(catalog.mapTo(mutableSetOf()) { it.id })
+            val rows = if (safeMode) catalog.filter { isBuiltinAddonRef(it.packageRef) } else catalog
             val built = runBlocking { buildGeneration(rows, maxOf(++sequence, generationNumber), strict = false) }
             publish(built)
             return built.generation
@@ -805,7 +808,7 @@ class AddonRuntime(
     private fun applyWorlds(module: Module, worlds: List<AppWorld>) {
         module.registry.ownedWorlds().forEach { (owner, create) -> worlds.forEach { applyWorld(it, owner, create) } }
         module.registry.factories().forEach { (owner, binding) ->
-            worlds.filter { it.pickerSelection == null }.forEach { world ->
+            worlds.forEach { world ->
                 world.files.contribute(owner) {
                     world.opener.register(binding.mime, binding.bind(world.files), binding.priority, binding.chooserOnly)
                 }

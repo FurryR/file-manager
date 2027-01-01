@@ -41,6 +41,8 @@ object DaemonManager {
         "termux-clipboard-set" to "libtermux-clipboard-set.so",
         "termux-open" to "libtermux-open.so",
         "termux-open-url" to "libtermux-open-url.so",
+        // Termux convention: xdg-open redirects to termux-open; PATH exposes it.
+        "xdg-open" to "libtermux-open.so",
     )
 
     /** Adb shell can only search `/data/local/tmp`, not app-private storage. */
@@ -72,6 +74,20 @@ object DaemonManager {
     private var executableFile: File? = null
     private val executableDeployer by lazy { DaemonExecutableDeployer() }
     internal var utilityBinaryDir: () -> String? by io.furryr.file.addon.api.AddonSlot({ null })
+    private val binaryProviders = java.util.concurrent.CopyOnWriteArrayList<() -> String?>()
+
+    fun registerBinaryDir(provider: () -> String?): () -> Unit {
+        binaryProviders += provider
+        shellBinReady = false
+        shellBinLinks = emptySet()
+        return {
+            if (binaryProviders.remove(provider)) {
+                shellBinReady = false
+                shellBinLinks = emptySet()
+                if (::appContext.isInitialized) createBinDirectory()
+            }
+        }
+    }
 
     private val lock = Any()
     @Volatile private var primary: DaemonConnection? = null
@@ -108,22 +124,51 @@ object DaemonManager {
     /** Set once a root daemon has actually connected. */
     @Volatile private var rootActive = false
 
-    /** Directory holding the packaged native utilities (`run0`, `here`, `agent`). */
+    /** Host native library directory; addon payloads are resolved from active providers. */
     val nativeLibraryDir: String get() = appContext.applicationInfo.nativeLibraryDir
 
     /**
-     * Directory of original-name symlinks into [nativeLibraryDir]. Android only
-     * extracts `lib*.so`, so `run0`, `here` and `agent` are recreated here on
-     * every process start.
+     * Directory of original-name symlinks into active addon payloads (utility
+     * and agent). Null when no addon provides binaries, so the directory does
+     * not remain on any terminal PATH.
      */
-    val binDir: String get() = createBinDirectory().absolutePath
+    val binDir: String? get() = createBinDirectory()?.absolutePath
 
-    private fun createBinDirectory(): File {
+    private fun availableUtilities(): Map<String, File> {
+        val directories = buildList {
+            utilityBinaryDir()?.let(::add)
+            for (provider in binaryProviders) {
+                runCatching { provider() }.getOrNull()?.let(::add)
+            }
+        }.distinct()
+        return buildMap {
+            for ((name, target) in NativeUtilities) {
+                val shared = target.removePrefix("lib").removeSuffix(".so")
+                val binary = directories.asSequence()
+                    .flatMap { dir -> sequenceOf(File(dir, name), File(dir, shared)) }
+                    .firstOrNull { it.isFile }
+                    ?: File(nativeLibraryDir, target).takeIf { it.isFile }
+                    ?: continue
+                put(name, binary)
+            }
+        }
+    }
+
+    private fun createBinDirectory(): File? {
         val dir = File(appContext.filesDir, "bin")
+        val binaries = availableUtilities()
+        for (name in NativeUtilities.keys) {
+            if (name !in binaries) File(dir, name).delete()
+        }
+        if (binaries.isEmpty()) {
+            runCatching {
+                if (dir.isDirectory && dir.listFiles()?.isEmpty() == true) dir.delete()
+            }
+            return null
+        }
         dir.mkdirs()
-        for ((name, target) in NativeUtilities) {
+        for ((name, binary) in binaries) {
             val link = File(dir, name)
-            val binary = utilityBinary(name, target)
             if (runCatching { Os.readlink(link.absolutePath) }.getOrNull() == binary.absolutePath) continue
             runCatching {
                 link.delete()
@@ -133,42 +178,44 @@ object DaemonManager {
         return dir
     }
 
-    /** The utility addon's extracted payload wins; the packaged library is the fallback. */
-    private fun utilityBinary(name: String, target: String): File {
-        val addonDir = utilityBinaryDir()
-        if (addonDir != null) {
-            val packaged = File(addonDir, name)
-            if (packaged.exists()) return packaged
-        }
-        return File(nativeLibraryDir, target)
-    }
-
     /** Set while the primary host daemon runs as the adb shell UID (Shizuku). */
     @Volatile private var primaryShellUid = false
 
     @Volatile private var shellBinReady = false
 
+    @Volatile private var shellBinLinks: Set<String> = emptySet()
+
 
     /**
      * Directory a spawned host shell can search for `run0`/`here`/`agent`.
-     * The app-private [binDir] is unreachable to the adb shell UID, so a
+     * The app-private bin directory is unreachable to the adb shell UID, so a
      * Shizuku daemon maintains a second original-name link set in
-     * [ShellUtilityDir]; root and app-UID daemons keep using [binDir].
+     * [ShellUtilityDir]; root and app-UID daemons keep using the app directory.
+     * Null when no utility addon is providing binaries.
      */
-    suspend fun utilityDir(): String {
+    suspend fun utilityDir(): String? {
         withContext(Dispatchers.IO) { connection(io.furryr.addon.daemon.api.DaemonTarget.Host) }
+        val binaries = availableUtilities()
+        if (binaries.isEmpty()) {
+            shellBinReady = false
+            shellBinLinks = emptySet()
+            return null
+        }
         if (!primaryShellUid) return binDir
-        return ensureShellBinDir()
+        return ensureShellBinDir(binaries)
     }
 
-    private suspend fun ensureShellBinDir(): String {
-        if (shellBinReady) return ShellUtilityDir
+    private suspend fun ensureShellBinDir(binaries: Map<String, File>): String? {
+        if (shellBinReady && shellBinLinks == binaries.keys) return ShellUtilityDir
         val dir = File(ShellUtilityDir)
         val script = buildString {
             append("mkdir -p ").append(shellQuote(dir.absolutePath))
-            for ((name, target) in NativeUtilities) {
+            for (name in NativeUtilities.keys) {
+                append(" && rm -f ").append(shellQuote(File(dir, name).absolutePath))
+            }
+            for ((name, binary) in binaries) {
                 append(" && ln -sf ")
-                    .append(shellQuote(shellUtilityBinary(name, target).absolutePath))
+                    .append(shellQuote(shellUtilityBinary(binary).absolutePath))
                     .append(' ')
                     .append(shellQuote(File(dir, name).absolutePath))
             }
@@ -186,11 +233,11 @@ object DaemonManager {
             return binDir
         }
         shellBinReady = true
+        shellBinLinks = binaries.keys
         return ShellUtilityDir
     }
 
-    private fun shellUtilityBinary(name: String, target: String): File {
-        val source = utilityBinary(name, target)
+    private fun shellUtilityBinary(source: File): File {
         val directory = runBlocking {
             executableDeployer.deploy(
                 "utility", requireNotNull(source.parentFile),
@@ -434,6 +481,7 @@ object DaemonManager {
             rootActive = false
             primaryShellUid = false
             shellBinReady = false
+            shellBinLinks = emptySet()
             _status.value = io.furryr.addon.daemon.api.DaemonStatus.Idle
             had
         }
@@ -713,11 +761,14 @@ object DaemonManager {
     }
 
     private fun daemonPath(): String =
-        "/system/bin:/system/xbin:/vendor/bin:${binDir}"
+        listOfNotNull("/system/bin:/system/xbin:/vendor/bin", binDir).joinToString(":")
 
-    /** Shizuku children run as the adb shell UID, which cannot read [binDir]. */
+    /** Shizuku children run as the adb shell UID, which cannot read the app bin dir. */
     private fun shellPath(): String =
-        "/system/bin:/system/xbin:/vendor/bin:$ShellUtilityDir"
+        listOfNotNull(
+            "/system/bin:/system/xbin:/vendor/bin",
+            ShellUtilityDir.takeIf { availableUtilities().isNotEmpty() },
+        ).joinToString(":")
 
     private fun getExecutable(): File = executableFile
         ?: throw IllegalStateException("Daemon binary not installed. Call init() first.")

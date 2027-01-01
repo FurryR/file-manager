@@ -150,14 +150,8 @@ internal class AlistProvider(
     }
 
     override suspend fun prepareMoveSource(path: String, directory: Boolean) =
-        remoteRemoval(path, directory, ::resolve) { location, remote ->
-            val client = AlistBackend(location)
-            // AList removal is recursive. Refresh first so newly added children survive a move.
-            if (directory) {
-                check(client.stat(remote)?.isDirectory == true) { "Source directory changed during transfer" }
-                check(client.list(remote).isEmpty()) { "Source directory is no longer empty" }
-            }
-            client.delete(mutablePath(remote))
+        remoteRemoval(path, ::resolve) { location, remote ->
+            AlistBackend(location).delete(mutablePath(remote))
         }
 
     override suspend fun rename(path: String, newName: String): Result<Unit> = io {
@@ -187,7 +181,7 @@ internal class AlistProvider(
                 // prompts for, before any handle is handed out.
                 preload = if (info != null) { cache ->
                     var offset = 0L
-                    client.download(remote, info.size) { bytes, length ->
+                    client.download(remote) { bytes, length ->
                         cache.writeAt(offset, bytes.copyOf(length))
                         offset += length
                     }

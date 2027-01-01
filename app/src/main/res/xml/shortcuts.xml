@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_addons"
+        android:shortcutId="addons"
+        android:shortcutLongLabel="@string/addons"
+        android:shortcutShortLabel="@string/addons">
+        <intent
+            android:action="io.furryr.file.action.OPEN_ADDONS"
+            android:targetClass="io.furryr.file.MainActivity"
+            android:targetPackage="io.furryr.file" />
+    </shortcut>
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_safe_mode"
+        android:shortcutId="safe_mode"
+        android:shortcutLongLabel="@string/safe_mode"
+        android:shortcutShortLabel="@string/safe_mode">
+        <intent
+            android:action="io.furryr.file.action.SAFE_MODE"
+            android:targetClass="io.furryr.file.MainActivity"
+            android:targetPackage="io.furryr.file" />
+    </shortcut>
+</shortcuts>

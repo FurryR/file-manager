@@ -22,7 +22,7 @@ android {
     lint { disable += "ExpiredTargetSdkVersion" }
 }
 
-// Ship the run0/here/agent executables as this plugin's payload, with their
+// Ship the run0/here executables as this plugin's payload, with their
 // original names so the daemon can link them straight into PATH.
 val nativeOwnerDir = rootProject.layout.projectDirectory.dir("native/build/owners/utility")
 val addonAbis = (extra["addonAbis"] as List<*>).map { it.toString() }
@@ -33,7 +33,6 @@ val stageUtilityNative = tasks.register<Sync>("stageUtilityNative") {
         addonAbis.forEach {
             include("$it/librun0.so")
             include("$it/libhere.so")
-            include("$it/libagent.so")
             include("$it/libtermux-clipboard-get.so")
             include("$it/libtermux-clipboard-set.so")
             include("$it/libtermux-open.so")

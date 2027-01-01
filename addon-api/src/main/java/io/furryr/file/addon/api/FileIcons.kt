@@ -16,13 +16,25 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
 import io.furryr.file.core.ContentKind
 import io.furryr.file.core.ContentTypes
 import io.furryr.file.core.MimeType
@@ -95,6 +107,24 @@ data class FilePreviewBinding(
     val provider: FilePreviewProvider,
 )
 
+/** One asynchronous corner-badge request for a file or folder row icon. */
+data class FileIconOverlayRequest(
+    val context: Context,
+    val world: AppWorld?,
+    val entry: FileEntry,
+)
+
+/** Produces an optional corner badge; throwing or returning null keeps the icon unchanged. */
+fun interface FileIconOverlayProvider {
+    suspend fun overlay(request: FileIconOverlayRequest): ImageBitmap?
+}
+
+/** A corner-badge provider hosted by an addon; higher [priority] is tried first. */
+data class FileIconOverlayBinding(
+    val priority: Int = 0,
+    val provider: FileIconOverlayProvider,
+)
+
 /**
  * The one file-visual registry shared by the shell and addons.
  *
@@ -108,9 +138,11 @@ object FileIconRegistry {
     const val DIRECTORY_MIME: String = "inode/directory"
 
     private val previewCache = LruCache<String, ImageBitmap>(128)
+    private val overlayCache = LruCache<String, ImageBitmap>(128)
 
     internal fun clearPreviewCache() {
         previewCache.evictAll()
+        overlayCache.evictAll()
     }
 
     /** Resolve the default/override icon for a file or folder. */
@@ -135,6 +167,42 @@ object FileIconRegistry {
 
     /** True when any loaded addon currently offers a preview for [mime]. */
     fun hasPreview(mime: MimeType?): Boolean = previewEntry(ContentTypes.normalizeMime(mime)) != null
+
+    /** True when any loaded addon currently offers an icon corner badge. */
+    fun hasOverlay(): Boolean = AddonBindings.fileIconOverlays().isNotEmpty()
+
+    /**
+     * Load (or reuse) an addon overlay. Cancellation propagates; provider
+     * errors are treated as "no overlay" so the fallback icon stays visible.
+     */
+    suspend fun loadOverlay(request: FileIconOverlayRequest): ImageBitmap? {
+        val bindings = AddonBindings.fileIconOverlays()
+        if (bindings.isEmpty()) return null
+        val application = request.context.applicationContext ?: request.context
+        val effective = if (application === request.context) request else request.copy(context = application)
+        for ((_, binding) in bindings.sortedByDescending { it.second.priority }) {
+            val cacheKey = buildString {
+                append(System.identityHashCode(binding.provider))
+                append(':').append(request.world?.id)
+                append(':').append(request.entry.path)
+                append(':').append(request.entry.isDirectory)
+            }
+            overlayCache.get(cacheKey)?.let { return it }
+            val result = try {
+                withContext(Dispatchers.IO) { binding.provider.overlay(effective) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                if (error is VirtualMachineError || error is ThreadDeath) throw error
+                null
+            }
+            if (result != null) {
+                overlayCache.put(cacheKey, result)
+                return result
+            }
+        }
+        return null
+    }
 
     /**
      * Load (or reuse) an addon preview. Cancellation propagates; provider
@@ -287,7 +355,51 @@ fun FilePreviewIcon(
             ),
         )
     }
-    Box(modifier.size(24.dp), contentAlignment = Alignment.Center) {
+    val overlay by produceState<ImageBitmap?>(initialValue = null, key1 = previewKey) {
+        if (!entry.isDirectory || !FileIconRegistry.hasOverlay()) return@produceState
+        value = FileIconRegistry.loadOverlay(
+            FileIconOverlayRequest(
+                context = context.applicationContext ?: context,
+                world = world,
+                entry = entry,
+            ),
+        )
+    }
+    val badgeBackground = MaterialTheme.colorScheme.surface
+    Box(
+        modifier = modifier
+            .size(24.dp)
+            .drawWithContent {
+                drawContent()
+                val badge = overlay
+                if (badge != null) {
+                    val outer = 12.dp.toPx()
+                    val inset = 1.dp.toPx()
+                    val left = size.width - outer
+                    val top = size.height - outer
+                    drawRoundRect(
+                        color = badgeBackground,
+                        topLeft = Offset(left, top),
+                        size = Size(outer, outer),
+                        cornerRadius = CornerRadius(3.dp.toPx()),
+                    )
+                    val imageSize = (outer - inset * 2).coerceAtLeast(1f)
+                    val imageRect = Rect(left + inset, top + inset, left + outer - inset, top + outer - inset)
+                    val clip = Path().apply {
+                        addRoundRect(RoundRect(imageRect, CornerRadius(2.dp.toPx())))
+                    }
+                    clipPath(clip) {
+                        drawImage(
+                            image = badge,
+                            dstOffset = IntOffset(imageRect.left.roundToInt(), imageRect.top.roundToInt()),
+                            dstSize = IntSize(imageSize.roundToInt().coerceAtLeast(1), imageSize.roundToInt().coerceAtLeast(1)),
+                            filterQuality = FilterQuality.High,
+                        )
+                    }
+                }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
         val bitmap = preview
         if (bitmap != null) {
             Image(

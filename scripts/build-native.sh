@@ -30,8 +30,8 @@ for abi in "${ABIS[@]}"; do
     esac
 done
 
-# One owner per native payload. The Rust step emits daemon, utility, wayland
-# and app artifacts from a single cargo run, so any of those selects it.
+# One owner per native payload. The Rust step emits daemon, agent, utility,
+# wayland and app artifacts from a single cargo run, so any of those selects it.
 OWNERS="${NATIVE_OWNERS:-all}"
 want() { [[ "$OWNERS" == "all" || ",$OWNERS," == *",$1,"* ]]; }
 export NATIVE_OWNERS="$OWNERS"
@@ -70,7 +70,7 @@ else
     echo "==> [2/7] libxkbcommon + xkeyboard-config skipped (owner not selected)"
 fi
 
-if want daemon || want utility || want wayland || want browser; then
+if want daemon || want agent || want utility || want wayland || want browser; then
     echo "==> [4/7] file daemon, compositor, ad blocker and CLI utilities"
     bash native/build-android.sh "${ABIS[@]}"
 else

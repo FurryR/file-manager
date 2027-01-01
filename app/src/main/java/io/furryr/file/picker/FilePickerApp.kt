@@ -18,7 +18,6 @@ import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -50,9 +49,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import io.furryr.file.AddonHost
 import io.furryr.file.addon.api.AppWorld
 import io.furryr.file.DefaultPath
 import io.furryr.file.R
+import io.furryr.file.core.ContentTypes
 import io.furryr.file.core.DirectoryStats
 import io.furryr.file.core.Path
 import io.furryr.file.core.VFile
@@ -62,6 +63,8 @@ import io.furryr.file.core.exception.NodeNotFoundException
 import io.furryr.file.core.runCatchingCancellable
 import io.furryr.file.core.model.FileEntry
 import io.furryr.file.core.model.ProviderStat
+import io.furryr.file.addon.api.ClipboardEntry
+import io.furryr.file.addon.api.ContextMenu
 import io.furryr.file.addon.api.RendererBase
 import io.furryr.file.addon.api.RendererContext
 import io.furryr.file.addon.api.RendererContent
@@ -74,6 +77,7 @@ import io.furryr.file.ui.components.BottomToolbarAction
 import io.furryr.file.ui.components.VerticalToolbar
 import io.furryr.file.ui.components.FileDrawer
 import io.furryr.file.ui.components.TitleBlock
+import io.furryr.file.ui.shell.GenericLoaderDialog
 import io.furryr.file.ui.shell.PathEditScrim
 import io.furryr.file.ui.shell.windowIsLandscape
 import io.furryr.file.ui.state.rememberLocationCollections
@@ -125,9 +129,12 @@ fun FilePickerApp(
     var createName by rememberSaveable { mutableStateOf(request.suggestedName) }
     var createBusy by remember { mutableStateOf(false) }
     var operationError by remember { mutableStateOf<String?>(null) }
-    // A saved web link is a file, not a folder; selecting it does not go
-    // through the folder listing.
+    // A selection made from a renderer page (browser/archive/link) is a real
+    // node rather than a folder row.
     var directFile by remember { mutableStateOf<VFile?>(null) }
+    var forcedFactoryId by remember { mutableStateOf<String?>(null) }
+    var fileMenu by remember(world) { mutableStateOf<PickerFileMenu?>(null) }
+    var chooserFile by remember(world) { mutableStateOf<VFile?>(null) }
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val locations = rememberLocationCollections(world)
 
@@ -176,12 +183,16 @@ fun FilePickerApp(
         }
     }
 
-    val entryFilter: (FileEntry) -> Boolean = remember(request.mode, request.mimeTypes) {
+    val entryFilter: (FileEntry) -> Boolean = remember(request.mode, request.mimeTypes, world) {
         { entry ->
             when {
                 entry.isDirectory -> true
                 request.mode != PickerMode.OPEN -> false
-                else -> request.accepts(entry.name)
+                else -> {
+                    val mime = ContentTypes.fromName(entry.name)
+                    request.accepts(entry.name) ||
+                        (mime != null && world.proxies.forMime(mime) != null)
+                }
             }
         }
     }
@@ -197,6 +208,7 @@ fun FilePickerApp(
         select?.clearSelection()
         directFile = null
         operationError = null
+        forcedFactoryId = null
     }
 
     fun replacePath(next: String) {
@@ -212,6 +224,19 @@ fun FilePickerApp(
         path = next
         history = history.take(historyIndex + 1) + next
         historyIndex = history.lastIndex
+    }
+
+    fun navigateToFile(file: VFile, factoryId: String? = null) {
+        clearTransient()
+        forcedFactoryId = factoryId
+        val next = file.path.toString()
+        if (next == path) {
+            loadRevision++
+        } else {
+            path = next
+            history = history.take(historyIndex + 1) + next
+            historyIndex = history.lastIndex
+        }
     }
 
     fun goBack() {
@@ -237,23 +262,29 @@ fun FilePickerApp(
         scope.launch { drawerState.close() }
     }
 
-    // The picker's opener only selects; this is the one callback it reaches.
+    // Single-tap selection and browser/link selection share one callback.
     val selection = world.pickerSelection
     DisposableEffect(selection, select) {
         selection?.onSelect = { file ->
             scope.launch {
-                val current = select ?: return@launch
-                directFile = null
-                val entry = current.entries.firstOrNull {
-                    !it.isDirectory && it.name == file.name
-                } ?: return@launch
-                if (request.allowMultiple) {
-                    current.toggleSelection(entry)
+                val current = select
+                val path = file.path.toString()
+                val entry = current?.entries?.firstOrNull {
+                    !it.isDirectory && (it.path == path || it.name == file.name)
+                }
+                if (current != null && entry != null) {
+                    directFile = null
+                    if (request.allowMultiple) {
+                        current.toggleSelection(entry)
+                    } else {
+                        current.setSelection(
+                            setOf(entry.path),
+                            current.entries.indexOf(entry),
+                        )
+                    }
                 } else {
-                    current.setSelection(
-                        setOf(entry.path),
-                        current.entries.indexOf(entry),
-                    )
+                    current?.clearSelection()
+                    directFile = file
                 }
             }
         }
@@ -284,11 +315,20 @@ fun FilePickerApp(
         scope.launch {
             operationError = null
             runCatchingCancellable {
-                val renderer = withContext(Dispatchers.IO) {
-                    val file = node as? VFile ?: world.vfs.file(entry.path).getOrThrow()
-                    world.opener.route(file)
+                val file = withContext(Dispatchers.IO) {
+                    node as? VFile ?: world.vfs.file(entry.path).getOrThrow()
                 }
-                renderer.dispose()
+                val proxied = withContext(Dispatchers.IO) {
+                    val mime = file.stat().getOrNull()?.mime
+                    mime != null && world.proxies.forMime(mime) != null
+                }
+                if (proxied) {
+                    navigate(file.path.enterViewRoot().toString())
+                } else {
+                    // Single tap selects a regular file; open-with stays on the
+                    // long-press menu.
+                    selection?.select(file)
+                }
             }.onFailure { operationError = context.errorText(it) }
         }
     }
@@ -319,12 +359,14 @@ fun FilePickerApp(
             override val vfs = world.vfs
             override val worldId = world.id
             override val opener = world.opener
+            override val pickerSelection = selection
             override val entrySelectionMode = EntrySelectionMode(
                 multiple = request.allowMultiple,
                 filter = entryFilter,
+                longPressMenu = true,
             )
             override fun navigate(node: VNode, rendererId: String?) {
-                if (node is VFolder) navigate(node.path.toString())
+                navigate(node.path.toString())
             }
             override fun openEntry(entry: FileEntry, node: VNode?) = open(entry, node)
             override fun updateTitle(title: String?) = Unit
@@ -351,14 +393,30 @@ fun FilePickerApp(
                 rendererHost = this
                 rendererContent = content
             }
-            override fun openFile(file: VFile, stat: ProviderStat?) = Unit
+            override fun showFileMenu(entries: List<ClipboardEntry>, onDismiss: () -> Unit) {
+                fileMenu = PickerFileMenu(entries, onDismiss)
+            }
+            override fun openFile(file: VFile, stat: ProviderStat?) {
+                navigateToFile(file)
+            }
             override fun copyFile(file: VFile, stat: ProviderStat?) = Unit
             override fun shareFile(file: VFile, stat: ProviderStat?) = Unit
         }
         runCatchingCancellable {
             val renderer = withContext(Dispatchers.IO) {
-                val folder = world.vfs.folder(path).getOrThrow()
-                world.opener.route(folder)
+                val node = world.vfs.node(Path.parse(path)).getOrThrow()
+                val forced = forcedFactoryId?.let { id ->
+                    world.opener.options.firstOrNull { it.option.id == id }
+                }
+                if (forced != null) {
+                    val file = node as? VFile ?: error("not a file: $path")
+                    forced.create(file).getOrThrow()
+                } else {
+                    val mimeHint = (node as? VFile)
+                        ?.takeIf { it.liveAddress != null }
+                        ?.let { "text/html" }
+                    world.opener.route(node, mimeHint)
+                }
             }
             activeRenderer = renderer
             renderer.enter(host)
@@ -409,22 +467,6 @@ fun FilePickerApp(
         }
     }
 
-    /**
-     * A pinned web link is one online file: resolve it through the world and
-     * offer it as the selection instead of trying to list a URL as a folder.
-     */
-    fun selectWebLocation(url: String) {
-        scope.launch {
-            drawerState.close()
-            runCatchingCancellable {
-                val file = withContext(Dispatchers.IO) { world.vfs.file(url).getOrThrow() }
-                select?.clearSelection()
-                directFile = file
-                operationError = null
-            }.onFailure { operationError = context.errorText(it) }
-        }
-    }
-
     BackHandler {
         when {
             historyIndex > 0 -> goBack()
@@ -443,11 +485,42 @@ fun FilePickerApp(
             override fun local(query: String): List<PathSuggestion> =
                 PathSuggestions.local(query, homeBookmarks, homeRecent)
 
-            override suspend fun remote(query: String): List<PathSuggestion> = emptyList()
+            override suspend fun remote(query: String): List<PathSuggestion> =
+                PathSuggestions.remote(query, AddonHost.runtime.registry.searchProviders())
 
             // A picker lands on folders; a typed file is not a browsable stop.
-            override suspend fun listing(query: String): List<PathSuggestion> =
-                PathSuggestions.listing(world.files, query, includeFiles = false)
+            override suspend fun listing(query: String): List<PathSuggestion> {
+                val providers = AddonHost.runtime.registry.searchProviders()
+                return PathSuggestions.listing(world.files, query, includeFiles = false) { candidate ->
+                    providers.any { it.normalize(candidate) != null }
+                }
+            }
+        }
+    }
+
+    fun submitAddress(raw: String) {
+        val input = raw.trim()
+        if (input.isEmpty()) {
+            navigate(DefaultPath)
+            return
+        }
+        scope.launch {
+            val parsed = runCatching { Path.parse(input) }.getOrNull()
+            val node = if (parsed != null) {
+                withContext(Dispatchers.IO) { world.vfs.node(parsed) }.getOrNull()
+            } else {
+                null
+            }
+            if (node != null || input.startsWith("/") ||
+                runCatching { parsed?.scheme }.getOrNull() != null
+            ) {
+                navigate(input)
+                return@launch
+            }
+            val providers = AddonHost.runtime.registry.searchProviders()
+            val target = providers.firstNotNullOfOrNull { it.normalize(input) }
+                ?: providers.firstNotNullOfOrNull { it.resolve(input)?.target }
+            navigate(target ?: input)
         }
     }
 
@@ -521,22 +594,12 @@ fun FilePickerApp(
                 allowEdit = false,
                 showTools = false,
                 localOnly = request.localOnly,
-                // A picker has no browser opener; a live URL is one online
-                // file, so it is selected directly instead of being listed.
                 locationEntries = locations.locationEntries.mapValues { (_, entries) ->
                     entries.filter { !request.localOnly || it.local }
                 },
                 onOpenLocation = { entry ->
-                    val live = request.mode == PickerMode.OPEN && runCatching {
-                        val scheme = io.furryr.file.core.Path.parse(entry.root).scheme
-                        scheme != null && world.vfs.provider(scheme)?.liveFile(entry.root) != null
-                    }.getOrDefault(false)
-                    if (live) {
-                        selectWebLocation(entry.root)
-                    } else {
-                        navigate(entry.root)
-                        closeDrawer()
-                    }
+                    navigate(entry.root)
+                    closeDrawer()
                 },
             )
         },
@@ -547,6 +610,7 @@ fun FilePickerApp(
                 topBar = {
                     Column(
                         modifier = Modifier
+                            .fillMaxWidth()
                             .background(MaterialTheme.colorScheme.surface)
                             .onGloballyPositioned { topBarBounds = it.boundsInWindow() },
                     ) {
@@ -556,25 +620,32 @@ fun FilePickerApp(
                                 scrolledContainerColor = Color.Transparent,
                             ),
                             title = {
-                                TitleBlock(
-                                    path = path,
-                                    info = if (select?.loadedPath == path) {
-                                        select?.directoryInfo ?: DirectoryStats()
-                                    } else {
-                                        DirectoryStats()
-                                    },
-                                    onNavigate = { raw ->
-                                        navigate(raw.trim().ifEmpty { DefaultPath })
-                                    },
-                                    displayPath = path,
-                                    editText = path,
-                                    detail = if (selectedFiles.isNotEmpty()) selectLabel else null,
-                                    suggestionSource = pathSuggestionSource,
-                                    suggestionAnchor = topBarBounds,
-                                    suggestionRightInset = sideBarWidth,
-                                    onSuggestion = ::chooseTitleSuggestion,
-                                    onEditingChange = { titleEditing = it },
-                                )
+                                val titleSlot = activeRenderer?.titleSlot()
+                                if (titleSlot != null) {
+                                    titleSlot(Modifier)
+                                } else {
+                                    val rendererPath = activeRenderer?.pathBar(context)
+                                    val displayPath = rendererPath?.title ?: path
+                                    TitleBlock(
+                                        path = path,
+                                        info = if (select?.loadedPath == path) {
+                                            select?.directoryInfo ?: DirectoryStats()
+                                        } else {
+                                            DirectoryStats()
+                                        },
+                                        onNavigate = ::submitAddress,
+                                        displayPath = displayPath,
+                                        editText = rendererPath?.editText ?: displayPath,
+                                        editable = rendererPath?.editable ?: true,
+                                        detail = rendererPath?.caption
+                                            ?: if (selectedFiles.isNotEmpty()) selectLabel else null,
+                                        suggestionSource = pathSuggestionSource,
+                                        suggestionAnchor = topBarBounds,
+                                        suggestionRightInset = sideBarWidth,
+                                        onSuggestion = ::chooseTitleSuggestion,
+                                        onEditingChange = { titleEditing = it },
+                                    )
+                                }
                             },
                             navigationIcon = {
                                 IconButton(
@@ -611,10 +682,6 @@ fun FilePickerApp(
                                     }
                                 }
                             },
-                        )
-                        HorizontalDivider(
-                            thickness = 0.5.dp,
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
                         )
                     }
                 },
@@ -702,5 +769,79 @@ fun FilePickerApp(
             )
         }
     }
+    fileMenu?.let { menu ->
+        val file = menu.entries.firstOrNull()?.node as? VFile
+        if (file == null) {
+            LaunchedEffect(menu) {
+                menu.dismiss()
+                fileMenu = null
+            }
+        } else {
+            val entry = FileEntry(
+                name = file.name,
+                path = file.path.toString(),
+                isDirectory = false,
+                modifiedAt = 0L,
+            )
+            ContextMenu(
+                entry = entry,
+                onDismiss = {
+                    fileMenu = null
+                    menu.dismiss()
+                },
+                onCopy = {},
+                onMove = {},
+                onRename = {},
+                onDelete = {},
+                onProperties = {},
+                onShare = {},
+                onOpenWith = {
+                    fileMenu = null
+                    menu.dismiss()
+                    chooserFile = file
+                },
+                onBookmark = {},
+                canCopy = false,
+                canMove = false,
+                canShare = false,
+                canModify = false,
+                extensions = emptyList(),
+                onExtension = {},
+                openWithOnly = true,
+            )
+        }
+    }
+    chooserFile?.let { file ->
+        val options = world.opener.options.map { it.option }
+        GenericLoaderDialog(
+            title = stringResource(R.string.open_with_title),
+            options = options,
+            onPick = { metadata ->
+                chooserFile = null
+                if (world.opener.options.any { it.option.id == metadata.id }) {
+                    navigateToFile(file, metadata.id)
+                }
+            },
+            onSystem = {
+                chooserFile = null
+                io.furryr.file.ui.util.openFile(
+                    context,
+                    FileEntry(
+                        name = file.name,
+                        path = file.path.toString(),
+                        isDirectory = false,
+                        modifiedAt = 0L,
+                    ),
+                    file,
+                )
+            },
+            onDismiss = { chooserFile = null },
+        )
+    }
     popupContent?.invoke()
 }
+
+private data class PickerFileMenu(
+    val entries: List<ClipboardEntry>,
+    val dismiss: () -> Unit,
+)

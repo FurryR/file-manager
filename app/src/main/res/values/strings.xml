@@ -12,6 +12,7 @@
     <string name="nav_root">Root /</string>
     <string name="home_title">Home</string>
     <string name="home_empty">Nothing here yet</string>
+    <string name="home_empty_hint">Once you start browsing, your history will show up here.</string>
     <string name="home_no_matches">No matching items</string>
     <string name="home_recent">Recent</string>
     <string name="home_recent_locations">Recent locations</string>
@@ -25,8 +26,6 @@
     <string name="bookmark_remove">Unpin</string>
     <string name="settings">Settings</string>
     <string name="settings_other">Other</string>
-    <string name="settings_debug">Debug</string>
-    <string name="settings_debug_desc">Trigger a test exception</string>
     <string name="language">Language</string>
     <string name="language_system">System default</string>
     <string name="language_english">English</string>
@@ -207,6 +206,7 @@
     <string name="picker_name_exists">A file with this name already exists</string>
     <string name="warning">Warning</string>
     <string name="addons">Addons</string>
+    <string name="safe_mode">Safe mode</string>
     <string name="addons_desc">Install and manage extra features</string>
     <string name="addons_intro">Enable built-in addons or import an APK.</string>
     <string name="addon_import">Import</string>
@@ -239,7 +239,6 @@
     <string name="addon_delete_data_done">Deleted data for %1$s.</string>
     <string name="addon_delete_data_failed">Cannot delete addon data: %1$s</string>
     <string name="addon_back">Back</string>
-    <string name="addon_changes_applied">Addons reloaded.</string>
     <string name="addon_changes_saved">Saved without changing running addons.</string>
     <string name="addon_remove_confirm">Remove this addon?</string>
     <string name="addon_restart_confirm">Restart to apply addon changes?</string>

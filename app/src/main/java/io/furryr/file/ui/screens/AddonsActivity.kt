@@ -11,6 +11,12 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -78,17 +84,22 @@ import kotlinx.coroutines.withContext
 
 /** Manages addon packages and confirms generation changes before applying them. */
 class AddonsActivity : ComponentActivity() {
+    companion object {
+        const val EXTRA_CATALOG_ONLY = "io.furryr.file.extra.CATALOG_ONLY"
+    }
+
     override fun attachBaseContext(newBase: Context) {
         super.attachBaseContext(AppLocale.wrap(newBase))
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val catalogOnly = intent?.getBooleanExtra(EXTRA_CATALOG_ONLY, false) == true
         val prefs = getSharedPreferences("settings", MODE_PRIVATE)
         setContent {
             FileManagerTheme(darkTheme = remember { prefs.getBoolean("dark_theme", true) }) {
                 Surface(modifier = Modifier.fillMaxSize()) {
-                    AddonsPage(onBack = { finish() })
+                    AddonsPage(catalogOnly = catalogOnly, onBack = { finish() })
                 }
             }
         }
@@ -97,11 +108,12 @@ class AddonsActivity : ComponentActivity() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun AddonsPage(onBack: () -> Unit) {
+private fun AddonsPage(catalogOnly: Boolean, onBack: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var revision by remember { mutableIntStateOf(0) }
     var runtime by remember { mutableStateOf<AddonRuntime?>(null) }
+    var detached by remember { mutableStateOf(false) }
     var rows by remember { mutableStateOf<List<AddonRow>>(emptyList()) }
     var builtinIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     val infoCache = remember(context) { mutableStateMapOf<AddonInfoKey, AddonInfo>() }
@@ -110,6 +122,7 @@ private fun AddonsPage(onBack: () -> Unit) {
     var dataConfirm by remember { mutableStateOf<AddonInfoKey?>(null) }
     var clearingData by remember { mutableStateOf(false) }
     var pendingChange by remember { mutableStateOf<AddonEnablementChange?>(null) }
+    var pendingCascade by remember { mutableStateOf(false) }
     var pendingRefusal by remember { mutableStateOf<String?>(null) }
     var changing by remember { mutableStateOf(false) }
     var restartRequested by remember { mutableStateOf(false) }
@@ -124,29 +137,47 @@ private fun AddonsPage(onBack: () -> Unit) {
         toast(context.getString(message, failure.message ?: context.getString(R.string.addon_not_provided)))
     }
 
-    LaunchedEffect(context) {
-        withContext(Dispatchers.IO) { runCatching { ensureProcessServices(context) } }
-            .onFailure {
-                startupFailure = it
-                report(R.string.addon_load_failed, it)
+    LaunchedEffect(context, catalogOnly) {
+        withContext(Dispatchers.IO) {
+            runCatching {
+                if (catalogOnly) AddonHost.installCatalog(context) else ensureProcessServices(context)
             }
+        }.onFailure {
+            startupFailure = it
+            report(R.string.addon_load_failed, it)
+        }
         startupFailure = AddonHost.startupFailure ?: startupFailure
+        detached = catalogOnly && !AddonHost.isLoaded
         runtime = if (AddonHost.isInstalled) AddonHost.runtime else null
     }
 
-    LaunchedEffect(runtime, revision, context) {
+    LaunchedEffect(runtime, revision, context, detached) {
+        val target = runtime ?: return@LaunchedEffect
         val catalog = withContext(Dispatchers.IO) {
-            runCatching { runtime?.catalog().orEmpty() to runtime?.builtinIds().orEmpty() }
+            runCatching { target.catalog() to target.builtinIds() }
         }
         catalog.onFailure { report(R.string.addon_load_failed, it) }
         val (loadedRows, loadedBuiltins) = catalog.getOrNull() ?: return@LaunchedEffect
         builtinIds = loadedBuiltins
         rows = loadedRows.sortedWith(compareBy<AddonRow> { it.id !in loadedBuiltins }.thenBy { it.id })
         if (!baselineReady) {
-            appliedEnabled = loadedRows.associate { it.id to it.enabled }
+            // Compare the persisted catalog with what this process actually
+            // loaded, so a staged restart survives leaving and reopening this
+            // activity while startup failures never look like pending changes.
+            // A catalog-only entrance runs no addons at all, so persisted state
+            // is the baseline and there is nothing to restart.
+            if (detached) {
+                appliedEnabled = loadedRows.associate { row -> row.id to row.enabled }
+            } else {
+                val live = target.generation().active.mapTo(mutableSetOf()) { it.id }
+                val failed = target.startupFailures.mapTo(mutableSetOf()) { it.addonId }
+                appliedEnabled = loadedRows.associate { row ->
+                    row.id to if (row.id in failed) row.enabled else row.id in live
+                }
+            }
             baselineReady = true
         }
-        startupFailures = runtime?.startupFailures.orEmpty()
+        startupFailures = target.startupFailures
         startupFailure = AddonHost.startupFailure ?: startupFailure
     }
 
@@ -161,11 +192,25 @@ private fun AddonsPage(onBack: () -> Unit) {
         }
     }
 
+    fun applyRows(change: AddonEnablementChange) {
+        rows = rows.mapNotNull { row ->
+            when {
+                row.id == change.removedId -> null
+                row.id in change.changedIds -> row.copy(enabled = change.enabled)
+                else -> row
+            }
+        }
+    }
+
     fun updateApplied(change: AddonEnablementChange) {
         val next = appliedEnabled.toMutableMap()
         change.changedIds.forEach { next[it] = change.enabled }
         change.removedId?.let { next.remove(it) }
         appliedEnabled = next
+        // Keep the visible rows in step with the baseline in the same snapshot;
+        // otherwise the delayed catalog reload briefly makes a hot change look
+        // like a restart-required one.
+        applyRows(change)
     }
 
     suspend fun stageRestart(change: AddonEnablementChange) {
@@ -173,11 +218,26 @@ private fun AddonsPage(onBack: () -> Unit) {
         runCatching {
             withContext(Dispatchers.IO) { target.applyEnabledChange(change) }
         }.onFailure { report(R.string.addon_update_failed, it) }
-            .onSuccess { revision++ }
+            .onSuccess {
+                applyRows(change)
+                revision++
+            }
     }
 
     suspend fun applyChange(change: AddonEnablementChange, forceRestart: Boolean = false) {
         val target = runtime ?: return
+        if (detached) {
+            runCatching {
+                withContext(Dispatchers.IO) { target.applyEnabledChange(change) }
+            }.onFailure {
+                report(R.string.addon_update_failed, it)
+            }.onSuccess {
+                updateApplied(change)
+                toast(context.getString(R.string.addon_changes_saved))
+            }
+            revision++
+            return
+        }
         runCatching {
             if (forceRestart || change.restartRequired.isNotEmpty()) {
                 withContext(Dispatchers.IO) { target.applyEnabledChange(change) }
@@ -185,9 +245,9 @@ private fun AddonsPage(onBack: () -> Unit) {
             } else {
                 AddonHost.applyChange(change)
                 updateApplied(change)
-                toast(context.getString(
-                    if (change.activeReload) R.string.addon_changes_applied else R.string.addon_changes_saved,
-                ))
+                if (!change.activeReload) {
+                    toast(context.getString(R.string.addon_changes_saved))
+                }
             }
         }.onFailure { failure ->
             if (!forceRestart && failure is AddonHostReloadRefused) {
@@ -197,6 +257,7 @@ private fun AddonsPage(onBack: () -> Unit) {
                     report(R.string.addon_update_failed, failure)
                 } else {
                     pendingRefusal = failure.message ?: context.getString(R.string.addon_reload_busy)
+                    pendingCascade = false
                     pendingChange = change
                 }
             } else {
@@ -214,7 +275,16 @@ private fun AddonsPage(onBack: () -> Unit) {
             runCatching(plan)
         }
         result.onSuccess { change ->
-            if (change.hotAddIds.isNotEmpty() || change.hotRemoveIds.isNotEmpty()) {
+            if (change.removedId == null && change.changedIds.size > 1) {
+                // Cascading a toggle into other addons always asks first; the
+                // confirmation applies the related toggles without restarting.
+                pendingCascade = true
+                pendingChange = change
+            } else if (detached) {
+                // Catalog-only entrance has no running generation; persist the
+                // change without loading any addon.
+                applyChange(change)
+            } else if (change.hotAddIds.isNotEmpty() || change.hotRemoveIds.isNotEmpty()) {
                 // In-place start/stop touches no other running addon.
                 applyChange(change)
             } else if (allowRestartBar && change.removedId == null &&
@@ -224,8 +294,9 @@ private fun AddonsPage(onBack: () -> Unit) {
                 // any number of restart-required changes before one restart.
                 stageRestart(change)
             } else if (change.restartRequired.isNotEmpty() || change.activeReload ||
-                change.changedIds.size > 1 || change.removedId != null
+                change.removedId != null
             ) {
+                pendingCascade = false
                 pendingChange = change
             } else if (change.changedIds.isNotEmpty()) {
                 applyChange(change)
@@ -312,7 +383,17 @@ private fun AddonsPage(onBack: () -> Unit) {
             )
         },
         bottomBar = {
-            if (restartPending) {
+            AnimatedVisibility(
+                visible = restartPending,
+                enter = expandVertically(
+                    animationSpec = tween(220),
+                    expandFrom = Alignment.Bottom,
+                ) + fadeIn(tween(220)),
+                exit = shrinkVertically(
+                    animationSpec = tween(220),
+                    shrinkTowards = Alignment.Bottom,
+                ) + fadeOut(tween(180)),
+            ) {
                 Surface(color = MaterialTheme.colorScheme.secondaryContainer) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -320,11 +401,10 @@ private fun AddonsPage(onBack: () -> Unit) {
                             .fillMaxWidth()
                             .padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
                     ) {
-                        SelectionContainer {
+                        SelectionContainer(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = stringResource(R.string.addon_restart_required),
                                 style = MaterialTheme.typography.bodyMedium,
-                                modifier = Modifier.weight(1f),
                             )
                         }
                         TextButton(
@@ -445,15 +525,18 @@ private fun AddonsPage(onBack: () -> Unit) {
     }
 
     pendingChange?.let { change ->
-        val requiresRestart = pendingRefusal != null || change.restartRequired.isNotEmpty()
+        val cascade = pendingCascade
+        val requiresRestart = pendingRefusal != null || (!cascade && change.restartRequired.isNotEmpty())
         AlertDialog(
             onDismissRequest = {
                 pendingChange = null
+                pendingCascade = false
                 pendingRefusal = null
             },
             title = {
                 SelectionContainer {
                     Text(stringResource(when {
+                        cascade -> if (change.enabled) R.string.addon_enable_confirm else R.string.addon_disable_confirm
                         requiresRestart -> R.string.addon_restart_confirm
                         change.removedId != null -> R.string.addon_remove_confirm
                         change.enabled -> R.string.addon_enable_confirm
@@ -473,16 +556,42 @@ private fun AddonsPage(onBack: () -> Unit) {
                         }
                         change.changedIds.sorted().forEach { id ->
                             val row = rows.firstOrNull { it.id == id }
-                            val label = row?.let { infoCache[it.infoKey()]?.label } ?: id
-                            Column {
-                                Text(label)
-                                if (label != id) Text(id, style = MaterialTheme.typography.bodySmall)
+                            val info = row?.let { infoCache[it.infoKey()] } ?: AddonInfo(id)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                AddonIcon(info, size = 48)
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = info.label,
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    val meta = listOfNotNull(
+                                        info.versionName,
+                                        id.takeIf { it != info.label },
+                                    ).joinToString(" · ")
+                                    if (meta.isNotEmpty()) {
+                                        Text(
+                                            text = meta,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
                             }
                         }
                         if (requiresRestart) {
                             pendingRefusal?.let { Text(it) }
                             Text(stringResource(R.string.addon_restart_warning))
-                        } else if (change.activeReload && change.hotAddIds.isEmpty() && change.hotRemoveIds.isEmpty()) {
+                        } else if (!cascade && change.activeReload &&
+                            change.hotAddIds.isEmpty() && change.hotRemoveIds.isEmpty()
+                        ) {
                             Text(stringResource(R.string.addon_reload_warning))
                             Text(stringResource(R.string.addon_reload_busy))
                         }
@@ -492,12 +601,17 @@ private fun AddonsPage(onBack: () -> Unit) {
             confirmButton = {
                 TextButton(onClick = {
                     pendingChange = null
+                    val wasCascade = pendingCascade
+                    pendingCascade = false
                     val forceRestart = pendingRefusal != null
                     pendingRefusal = null
                     changing = true
                     scope.launch {
                         try {
-                            applyChange(change, forceRestart)
+                            when {
+                                wasCascade && !detached && change.restartRequired.isNotEmpty() -> stageRestart(change)
+                                else -> applyChange(change, forceRestart)
+                            }
                         } finally {
                             changing = false
                         }
@@ -511,6 +625,7 @@ private fun AddonsPage(onBack: () -> Unit) {
             dismissButton = {
                 TextButton(onClick = {
                     pendingChange = null
+                    pendingCascade = false
                     pendingRefusal = null
                 }) { Text(stringResource(R.string.cancel)) }
             },
@@ -668,12 +783,12 @@ private fun loadAddonInfo(context: Context, row: AddonRow): AddonInfo = runCatch
     .getOrElse { AddonInfo(row.id) }
 
 @Composable
-private fun AddonIcon(info: AddonInfo, modifier: Modifier = Modifier) {
+private fun AddonIcon(info: AddonInfo, modifier: Modifier = Modifier, size: Int = 24) {
     val icon = info.icon
     if (icon != null) {
-        Icon(bitmap = icon, contentDescription = null, modifier = modifier.size(24.dp))
+        Icon(bitmap = icon, contentDescription = null, modifier = modifier.size(size.dp))
     } else {
-        Icon(Icons.Filled.Android, contentDescription = null, modifier = modifier.size(24.dp))
+        Icon(Icons.Filled.Android, contentDescription = null, modifier = modifier.size(size.dp))
     }
 }
 

@@ -105,6 +105,7 @@ class LocalAddonProvider(
         override val provider = "file"
         override val title: String get() = text("local_wizard_title")
         override val description: String get() = text("local_wizard_desc")
+        override val addressPrefix = "file://"
 
         override fun fromAddress(address: String): Map<String, String?>? {
             val value = address.trim()
@@ -383,8 +384,9 @@ class LocalAddonProvider(
         runCatching {
             val path = innerPath(cwd.path)
             val private = isAppPrivate(path)
+            val utilityDir = daemon.utilityDir()
             val env = (if (private) emptyMap() else daemon.hubEnvironment(DaemonTarget.Host, terminalId)) +
-                mapOf("PATH" to "$HOST_SHELL_PATH:${daemon.utilityDir()}")
+                mapOf("PATH" to if (utilityDir == null) HOST_SHELL_PATH else "$HOST_SHELL_PATH:$utilityDir")
             val channel = exec(path).spawn(
                 CommandSpec(
                     command = "/system/bin/sh",

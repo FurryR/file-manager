@@ -55,6 +55,7 @@ abstract class RendererBase<S : PageState>(
     override fun pathBar(context: Context): RendererPath? = session.pathBar(context)
     override suspend fun save(): Result<Unit> = session.save()
     override fun blur() = session.blur()
+    override fun leave() = session.leave()
 
     /** Drop views; the private session keeps its model state. */
     override fun reset() {

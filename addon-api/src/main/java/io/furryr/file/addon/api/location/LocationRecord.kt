@@ -62,6 +62,9 @@ interface LocationWizard {
     /** One line under the protocol title describing what this wizard connects to. */
     val description: String
 
+    /** Protocol header seeded into the address when this wizard is picked. */
+    val addressPrefix: String
+
     /** Fill fields from one typed address (path or URL); null means "not mine". */
     fun fromAddress(address: String): Map<String, String?>? = null
 

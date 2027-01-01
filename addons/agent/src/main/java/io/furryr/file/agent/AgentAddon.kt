@@ -30,7 +30,17 @@ class AgentAddon : Addon {
     }
 
     override fun register(app: App) {
-        AgentServices.daemon = app.require(DaemonApi::class.java)
+        val daemon = app.require(DaemonApi::class.java)
+        AgentServices.daemon = daemon
+        val nativeDir = app.nativeDir()
+        val unregisterBinaryDir = daemon.registerBinaryDir {
+            val dir = nativeDir ?: return@registerBinaryDir null
+            val binary = java.io.File(dir, "agent")
+            if (!binary.isFile) return@registerBinaryDir null
+            binary.setExecutable(true, true)
+            dir.absolutePath
+        }
+        app.onClose { unregisterBinaryDir() }
         app.lifecycle(
             start = {
                 AgentSettings.install(app.context, app.resources)

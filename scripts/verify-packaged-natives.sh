@@ -104,7 +104,8 @@ expect_native daemon assets/lib libfiledaemon.so
 expect_native container assets/lib libproot.so
 expect_native pulse assets/lib libpulsehost.so
 expect_native wayland assets/lib libwayland_compositor.so libeglshim.so
-expect_native utility assets/lib run0 here agent
+expect_native utility assets/lib run0 here
+expect_native agent assets/lib agent
 expect_native browser assets/lib libadblock.so
 expect_native archive assets/lib libsevenzip.so
 # Termux is an AAR-provided jniLib inside the terminal addon, not assets/lib.

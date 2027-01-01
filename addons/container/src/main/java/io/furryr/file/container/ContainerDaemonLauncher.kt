@@ -95,5 +95,5 @@ object ContainerDaemonLauncher {
     }
 
     private fun daemonPath(context: Context): String =
-        "$DEFAULT_PATH:${ContainerServices.daemon.binDir}"
+        listOfNotNull(DEFAULT_PATH, ContainerServices.daemon.binDir).joinToString(":")
 }

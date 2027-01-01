@@ -1,6 +1,7 @@
 package io.furryr.file.container
 
 import io.furryr.addon.container.api.*
+import android.os.Build
 import android.util.Log
 import org.json.JSONObject
 import java.io.File
@@ -25,7 +26,8 @@ internal object DockerRegistryClient {
 
         val token = obtainDockerToken(name)
         val manifestJson = fetchDockerManifest(name, tag, token)
-        val resolvedJson = resolveManifestForArm64(manifestJson, name, token)
+        val platform = targetDockerPlatform()
+        val resolvedJson = resolveManifestForPlatform(manifestJson, name, token, platform)
         val layers = parseDockerManifestLayers(resolvedJson)
 
         if (layers.isEmpty()) {
@@ -103,10 +105,21 @@ internal object DockerRegistryClient {
         return conn.inputStream.bufferedReader().use { it.readText() }.also { conn.disconnect() }
     }
 
-    internal fun resolveManifestForArm64(
+    private data class DockerPlatform(val architecture: String, val variant: String? = null)
+
+    private fun targetDockerPlatform(): DockerPlatform = when (Build.SUPPORTED_ABIS.firstOrNull()) {
+        "arm64-v8a" -> DockerPlatform("arm64", "v8")
+        "armeabi-v7a" -> DockerPlatform("arm", "v7")
+        "x86_64" -> DockerPlatform("amd64")
+        "x86" -> DockerPlatform("386")
+        else -> throw IOException("Unsupported device ABI: ${Build.SUPPORTED_ABIS.firstOrNull()}")
+    }
+
+    private fun resolveManifestForPlatform(
         manifestJson: String,
         name: String,
         token: String,
+        platform: DockerPlatform,
     ): String {
         val obj = JSONObject(manifestJson)
 
@@ -117,22 +130,27 @@ internal object DockerRegistryClient {
         }
 
         val manifests = obj.getJSONArray("manifests")
+        var variantFallback: JSONObject? = null
         for (i in 0 until manifests.length()) {
             val entry = manifests.getJSONObject(i)
-            val platform = entry.optJSONObject("platform")
-            if (platform != null) {
-                val arch = platform.optString("architecture", "")
-                if (arch == "arm64" || arch == "aarch64") {
-                    val digest = entry.getString("digest")
-                    Log.i(TAG, "Resolved arm64 manifest digest: $digest")
-                    return fetchDockerManifestByDigest(name, digest, token)
-                }
+            val entryPlatform = entry.optJSONObject("platform") ?: continue
+            if (entryPlatform.optString("os", "linux") != "linux") continue
+            val arch = entryPlatform.optString("architecture", "")
+            if (arch != platform.architecture) continue
+            val variant = entryPlatform.optString("variant", "")
+            if (platform.variant == null || variant == platform.variant) {
+                val digest = entry.getString("digest")
+                Log.i(TAG, "Resolved ${platform.architecture} manifest digest: $digest")
+                return fetchDockerManifestByDigest(name, digest, token)
             }
+            if (variantFallback == null) variantFallback = entry
         }
 
-        val first = manifests.getJSONObject(0)
-        Log.w(TAG, "No arm64 manifest found, using first entry (${first.optJSONObject("platform")?.optString("architecture")})")
-        return fetchDockerManifestByDigest(name, first.getString("digest"), token)
+        val fallback = variantFallback
+            ?: throw IOException("No ${platform.architecture} manifest found for $name")
+        val digest = fallback.getString("digest")
+        Log.w(TAG, "No ${platform.architecture}/${platform.variant} manifest found, using ${platform.architecture}/${fallback.optJSONObject("platform")?.optString("variant")}")
+        return fetchDockerManifestByDigest(name, digest, token)
     }
 
     private fun fetchDockerManifestByDigest(name: String, digest: String, token: String): String {

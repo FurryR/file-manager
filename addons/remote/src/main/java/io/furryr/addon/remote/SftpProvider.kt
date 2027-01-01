@@ -15,7 +15,6 @@ import io.furryr.file.core.source.FileSource
 import io.furryr.file.provider.model.SftpServer
 import java.io.Closeable
 import java.io.File
-import java.io.IOException
 import java.io.InputStream
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -119,6 +118,7 @@ internal class SftpProvider(store: LocationStore, cacheDir: File) : ServerProvid
         rename(literal(remote), to)
     }
 
+    @Suppress("UNUSED_PARAMETER")
     override fun upload(server: FileServer, path: String, input: InputStream, length: Long) = channel(server).use {
         val ch = it.channel
         val target = literal(path)
@@ -127,7 +127,6 @@ internal class SftpProvider(store: LocationStore, cacheDir: File) : ServerProvid
         val temp = literal(parentPath(path).trimEnd('/') + "/.upload-${UUID.randomUUID()}")
         try {
             ch.put(input, temp)
-            if (ch.stat(temp).size != length) throw IOException("Incomplete SFTP upload")
             if (existing != null) ch.chmod(existing.permissions and 0x1ff, temp)
             interrupted()
             if (existing == null || ch.getExtension("posix-rename@openssh.com") == "1") {
@@ -194,20 +193,23 @@ private class SftpReadSource(
         if (streamOffset != offset) releaseStream()
         val input = stream ?: handle.channel.get(path, null, offset).also { stream = it }
         val buffer = ByteArray(wanted)
+        var read = 0
         try {
-            var read = 0
             while (read < wanted) {
                 val count = input.read(buffer, read, wanted - read)
-                if (count <= 0) throw IOException("Incomplete SFTP file response")
+                if (count <= 0) break
                 read += count
             }
-            streamOffset = offset + read
-            if (streamOffset == size && input.read() != -1) throw IOException("SFTP file grew during download")
-            return buffer
         } catch (failure: Throwable) {
             releaseStream()
             throw failure
         }
+        if (read == 0) {
+            releaseStream()
+            return ByteArray(0)
+        }
+        streamOffset = offset + read
+        return if (read == buffer.size) buffer else buffer.copyOf(read)
     }
 
     private fun releaseStream() {

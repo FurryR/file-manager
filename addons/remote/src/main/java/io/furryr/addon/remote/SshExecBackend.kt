@@ -132,11 +132,10 @@ internal class SshExecBackend(private val location: SshLocation) {
                 val current = worker ?: SshWorkers.acquire(location).also { worker = it }
                 RemoteTransfers.readStarted(transfer)
                 val chunk = try {
-                    current.read(path, offset, wanted.toInt(), size)
+                    current.read(path, offset, wanted.toInt())
                 } finally {
                     RemoteTransfers.readFinished(transfer)
                 }
-                if (chunk.size != wanted.toInt()) throw SshException(SshError.FILE_CHANGED)
                 RemoteTransfers.advance(transfer, chunk.size)
                 buffer = chunk
                 bufferStart = offset
@@ -185,20 +184,20 @@ internal class SshExecBackend(private val location: SshLocation) {
             runCatching { SshWorkers.release(location, current) }
         }
     }
-    fun uploadStream(path: String, source: InputStream, length: Long) {
+    fun uploadStream(path: String, source: InputStream) {
         mutablePath(path)
         // The sender may stall on a slow source or a paused copy, so it must
         // not share a session with directory browsing.
         SshConnections.open(location).use { lease ->
-            execute(uploadScript(path, length), input = source, connection = lease.connection)
+            execute(uploadScript(path), input = source, connection = lease.connection)
         }
         invalidate(location.id)
     }
 
-    private fun uploadScript(path: String, length: Long): String {
+    private fun uploadScript(path: String): String {
         val temp = parentPath(path).trimEnd('/') + "/.file-manager-${UUID.randomUUID()}.tmp"
-        // Receive into a unique sibling, verify the complete binary stream, and
-        // rename only after success. An interrupted upload never truncates dst.
+        // Receive into a unique sibling and rename only after success. An
+        // interrupted upload never truncates dst.
         return """
             p=${quote(path)}
             t=${quote(temp)}
@@ -207,8 +206,6 @@ internal class SshExecBackend(private val location: SshLocation) {
             (set -C; : > "${'$'}t") || exit 71
             trap 'rm -f -- "${'$'}t"' 0 HUP INT TERM
             cat > "${'$'}t" || exit 72
-            n=${'$'}(wc -c < "${'$'}t") || exit 72
-            [ "${'$'}n" -eq $length ] || exit 73
             if [ -f "${'$'}p" ]; then
                 (${metadataScript(path, temp)}) || exit 74
             fi
@@ -507,9 +504,8 @@ internal class SshExecBackend(private val location: SshLocation) {
     }
     /**
      * Random-access [FileSource] over a live `tail -c +N` exec pipe. Sequential
-     * reads stay on the current pipe; any other offset reopens it. The header
-     * carries the server-reported length, so a file that changed after `stat`
-     * is rejected unless the whole declared byte count arrived.
+     * reads stay on the current pipe; any other offset reopens it. A file that
+     * changes after `stat` is read to its current end instead of being rejected.
      */
     private class SshSeekableStream(
         private val lease: SshLease,
@@ -552,12 +548,16 @@ internal class SshExecBackend(private val location: SshLocation) {
             val wanted = minOf(len.toLong(), size - position).toInt()
             val buffer = ByteArray(wanted)
             var read = 0
+            var ended = false
             RemoteTransfers.readStarted(transfer)
             try {
                 while (read < wanted) {
                     interrupted()
                     val count = input.read(buffer, read, wanted - read)
-                    if (count < 0) throw SshException(SshError.TRANSFER)
+                    if (count < 0) {
+                        ended = true
+                        break
+                    }
                     read += count
                     RemoteTransfers.advance(transfer, count)
                 }
@@ -565,8 +565,8 @@ internal class SshExecBackend(private val location: SshLocation) {
                 RemoteTransfers.readFinished(transfer)
             }
             position += read
-            if (position >= size) finish()
-            return buffer
+            if (ended || position >= size) finish()
+            return if (read == buffer.size) buffer else buffer.copyOf(read)
         }
 
         private fun openAt(offset: Long) {
@@ -626,28 +626,13 @@ internal class SshExecBackend(private val location: SshLocation) {
                 if (next !in '0'.code..'9'.code || line.length >= 32) throw SshException(SshError.RESPONSE)
                 line.append(next.toChar())
             }
-            val declared = line.toString().toLongOrNull() ?: throw SshException(SshError.RESPONSE)
-            if (declared != size) throw SshException(SshError.FILE_CHANGED)
+            if (line.toString().toLongOrNull() == null) throw SshException(SshError.RESPONSE)
         }
 
         private fun finish() {
             if (finished) return
             finished = true
-            val exec = channel ?: return
-            try {
-                val deadline = System.nanoTime() + 5_000_000_000L
-                while (true) {
-                    if ((stdout?.available() ?: 0) > 0) throw SshException(SshError.FILE_CHANGED)
-                    if (exec.isClosed) break
-                    interrupted()
-                    if (System.nanoTime() > deadline) break
-                    Thread.sleep(5)
-                }
-                if (exec.exitStatus != 0) throw SshException(SshError.TRANSFER, detail = exec.exitStatus.toString())
-            } catch (interrupted: InterruptedException) {
-                Thread.currentThread().interrupt()
-                throw SshException(SshError.CANCELLED, cause = interrupted)
-            }
+            releaseChannel()
         }
 
         override fun writeAt(offset: Long, data: ByteArray) =

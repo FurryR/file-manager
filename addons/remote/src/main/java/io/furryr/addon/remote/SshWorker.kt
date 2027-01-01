@@ -28,13 +28,13 @@ internal class SshWorker(val location: SshLocation) {
     private var sequence = 0L
 
     /** Read at most [length] bytes at [offset]; fewer only at EOF. */
-    fun read(path: String, offset: Long, length: Int, expectedSize: Long): ByteArray = synchronized(lock) {
+    fun read(path: String, offset: Long, length: Int): ByteArray = synchronized(lock) {
         require(offset >= 0 && length >= 0)
         if (length == 0) return ByteArray(0)
         var attempt = 0
         while (true) {
             try {
-                return readLocked(path, offset, length, expectedSize)
+                return readLocked(path, offset, length)
             } catch (failure: SshException) {
                 val transient = failure.error == SshError.CHANNEL || failure.error == SshError.UNAVAILABLE
                 if (transient && attempt == 0) {
@@ -49,12 +49,12 @@ internal class SshWorker(val location: SshLocation) {
         ByteArray(0)
     }
 
-    private fun readLocked(path: String, offset: Long, length: Int, expectedSize: Long): ByteArray {
+    private fun readLocked(path: String, offset: Long, length: Int): ByteArray {
         ensureOpenLocked()
         val out = stdout ?: throw SshException(SshError.CHANNEL)
         val sink = stdin ?: throw SshException(SshError.CHANNEL)
         val id = (++sequence).toString()
-        val command = "READ $id $offset $length $expectedSize ${token(path)}\n"
+        val command = "READ $id $offset $length ${token(path)}\n"
         try {
             sink.write(command.toByteArray(Charsets.US_ASCII))
             sink.flush()
@@ -66,7 +66,6 @@ internal class SshWorker(val location: SshLocation) {
             val header = readLine(out)
             val parts = header.split(' ')
             if (parts.size != 3 || parts[1] != id) throw damaged()
-            if (parts[0] == "C") throw SshException(SshError.FILE_CHANGED)
             if (parts[0] == "E") throw SshException(SshError.COMMAND, detail = "read failed")
             if (parts[0] != "R") throw damaged()
             val count = parts[2].toIntOrNull()?.takeIf { it in 0..length } ?: throw damaged()
@@ -202,14 +201,13 @@ internal class SshWorker(val location: SshLocation) {
             printf '$HANDSHAKE\n'
             while IFS= read -r line; do
                 set -- ${'$'}line
-                verb=${'$'}1; id=${'$'}2; off=${'$'}3; len=${'$'}4; expected=${'$'}5; tok=${'$'}6
+                verb=${'$'}1; id=${'$'}2; off=${'$'}3; len=${'$'}4; tok=${'$'}5
                 [ "${'$'}verb" = READ ] || continue
                 # Preserve trailing newlines in the filename across command substitution.
                 p=${'$'}(printf '%b.' "${'$'}tok") || { printf 'E %s 0\n' "${'$'}id"; continue; }
                 p=${'$'}{p%.}
                 [ -f "${'$'}p" ] || { printf 'E %s 0\n' "${'$'}id"; continue; }
                 sz=${'$'}(wc -c < "${'$'}p" 2>/dev/null) || { printf 'E %s 0\n' "${'$'}id"; continue; }
-                [ "${'$'}sz" -eq "${'$'}expected" ] || { printf 'C %s 0\n' "${'$'}id"; continue; }
                 avail=$((sz - off))
                 [ "${'$'}avail" -gt 0 ] || avail=0
                 n=${'$'}len

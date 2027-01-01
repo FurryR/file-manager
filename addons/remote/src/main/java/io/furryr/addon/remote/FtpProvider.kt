@@ -149,13 +149,12 @@ internal class FtpProvider(store: LocationStore, cacheDir: File) : ServerProvide
         expect(rename(remote, to), "RNTO")
     }
 
+    @Suppress("UNUSED_PARAMETER")
     override fun upload(server: FileServer, path: String, input: InputStream, length: Long) = withClient(server) {
         val target = commandPath(path)
         val temp = parentPath(target).trimEnd('/') + "/.upload-${UUID.randomUUID()}"
         try {
             expect(storeFile(temp, input), "STOR")
-            val stored = getSize(temp)?.toLongOrNull() ?: entry(temp)?.size?.takeIf { it >= 0 }
-            if (stored != null && stored != length) throw IOException("Incomplete FTP upload")
             interrupted()
             if (!rename(temp, target)) {
                 // Some FTP servers reject RNTO when the destination already exists.
@@ -201,7 +200,6 @@ internal class FtpProvider(store: LocationStore, cacheDir: File) : ServerProvide
                     // StreamFileSource.close is best effort. Check the final reply before publishing EOF.
                     super.close()
                     ftp.expect(ftp.completePendingCommand(), "RETR")
-                    if (size >= 0 && received != size) throw IOException("FTP file size changed during download")
                     finished = true
                     return -1
                 }

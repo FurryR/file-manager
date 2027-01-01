@@ -12,6 +12,7 @@
     <string name="nav_root">根目錄 /</string>
     <string name="home_title">首頁</string>
     <string name="home_empty">暫無內容</string>
+    <string name="home_empty_hint">開始瀏覽後，這裡會顯示歷史記錄。</string>
     <string name="home_no_matches">沒有符合的項目</string>
     <string name="home_recent">最近</string>
     <string name="home_recent_locations">最近位置</string>
@@ -25,8 +26,6 @@
     <string name="bookmark_remove">移除書籤</string>
     <string name="settings">設定</string>
     <string name="settings_other">其他</string>
-    <string name="settings_debug">偵錯</string>
-    <string name="settings_debug_desc">觸發一個測試例外</string>
     <string name="language">語言</string>
     <string name="language_system">跟隨系統</string>
     <string name="language_english">English</string>
@@ -206,6 +205,7 @@
     <string name="picker_name_exists">同名檔案已存在</string>
     <string name="warning">警告</string>
     <string name="addons">附加元件</string>
+    <string name="safe_mode">安全模式</string>
     <string name="addons_desc">安裝及管理擴充功能</string>
     <string name="addons_intro">啟用內建附加元件，或匯入 APK。</string>
     <string name="addon_import">匯入</string>
@@ -238,7 +238,6 @@
     <string name="addon_delete_data_done">已刪除 %1$s 的資料。</string>
     <string name="addon_delete_data_failed">無法刪除擴充功能資料：%1$s</string>
     <string name="addon_back">返回</string>
-    <string name="addon_changes_applied">已重新載入附加元件。</string>
     <string name="addon_changes_saved">已儲存，正在執行的附加元件未變更。</string>
     <string name="addon_remove_confirm">移除此附加元件？</string>
     <string name="addon_restart_confirm">重新啟動以套用附加元件變更？</string>

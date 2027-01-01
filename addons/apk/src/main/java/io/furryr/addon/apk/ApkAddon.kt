@@ -4,6 +4,7 @@ import io.furryr.file.addon.App
 import io.furryr.file.addon.Addon
 import io.furryr.file.addon.api.FactoryBinding
 import io.furryr.file.addon.api.FileIconBinding
+import io.furryr.file.addon.api.FileIconOverlayBinding
 import io.furryr.file.addon.api.FileIconTint
 import io.furryr.file.addon.api.FilePreviewBinding
 import io.furryr.addon.apk.api.ApkText
@@ -36,6 +37,13 @@ class ApkAddon : Addon {
             FilePreviewBinding(
                 mime = "application/vnd.android.package-archive",
                 provider = ApkPreviewProvider(),
+            ),
+        )
+        app.fileIconOverlay(
+            FileIconOverlayBinding(
+                provider = PackageFolderIconProvider(
+                    app.context.applicationContext ?: app.context,
+                ),
             ),
         )
         app.actions("drawer.tools", object : io.furryr.file.addon.Action,

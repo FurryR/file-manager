@@ -45,8 +45,15 @@ interface DaemonApi {
     fun addHostConnectionListener(listener: () -> Unit)
     fun removeHostConnectionListener(listener: () -> Unit)
 
-    /** Directory that holds the utility symlinks every shell gets on PATH. */
-    suspend fun utilityDir(): String
+    /** Directory that holds the utility symlinks every shell gets on PATH, or null when no addon provides them. */
+    suspend fun utilityDir(): String?
+
+    /**
+     * Register an addon-owned directory of shell commands. The directory is
+     * linked into the PATH directory while the provider is active; removing
+     * the handle deletes those links immediately.
+     */
+    fun registerBinaryDir(provider: () -> String?): () -> Unit
 
     /** Configuration the settings screen owns; the addon forwards it to the daemon. */
     fun configure(
@@ -100,7 +107,7 @@ interface DaemonApi {
     val hubSocketName: String?
     fun hubKey(target: DaemonTarget): String
     fun isContainerHubId(id: String): Boolean
-    val binDir: String
+    val binDir: String?
     fun targets(): List<TargetInfo>
 
     fun addNamedChangeListener(listener: () -> Unit)

@@ -195,7 +195,7 @@ class AddonCatalogDatabase(context: Context) : SQLiteOpenHelper(
     }
 
     fun selected(): List<AddonRow> = readableDatabase.rawQuery(
-        "SELECT id, version_code, package_ref, enabled FROM addons",
+        "SELECT id, version_code, package_ref, enabled FROM addons ORDER BY id",
         null,
     ).use { cursor -> buildList {
         while (cursor.moveToNext()) add(AddonRow(

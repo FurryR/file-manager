@@ -79,7 +79,10 @@ internal class DaemonAdapter(
         hostListeners -= listener
     }
 
-    override suspend fun utilityDir(): String = DaemonManager.utilityDir()
+    override suspend fun utilityDir(): String? = DaemonManager.utilityDir()
+
+    override fun registerBinaryDir(provider: () -> String?): () -> Unit =
+        DaemonManager.registerBinaryDir(provider)
 
     override fun configure(
         rootEnabled: Boolean,
@@ -143,7 +146,7 @@ internal class DaemonAdapter(
 
     override fun isContainerHubId(id: String): Boolean = DaemonManager.isContainerHubId(id)
 
-    override val binDir: String get() = DaemonManager.binDir
+    override val binDir: String? get() = DaemonManager.binDir
 
     override fun targets(): List<TargetInfo> = DaemonManager.targetCatalog()
 

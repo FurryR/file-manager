@@ -8,6 +8,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuAnchorType
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -60,6 +65,7 @@ internal fun AddLocationDialog(
         }
     }
     var address by remember { mutableStateOf("") }
+    var protocolMenu by remember { mutableStateOf(false) }
     var selected by remember(wizards) { mutableStateOf<Pair<LocationSupport, LocationWizard>?>(null) }
     val values = remember(wizards) { mutableStateMapOf<String, String?>() }
     var error by remember(wizards) { mutableStateOf<String?>(null) }
@@ -84,6 +90,20 @@ internal fun AddLocationDialog(
             values.clear()
         }
         hit.second.forEach { (key, value) -> if (value != null) values[key] = value }
+    }
+
+    // Picking a protocol fills the address header and shows its form, so the
+    // user does not need to remember scheme spellings.
+    fun chooseProtocol(hit: Pair<LocationSupport, LocationWizard>) {
+        val wizard = hit.second
+        address = wizard.addressPrefix
+        protocolMenu = false
+        error = null
+        if (selected?.second !== wizard) {
+            selected = hit
+            values.clear()
+        }
+        wizard.fromAddress(address)?.forEach { (key, value) -> if (value != null) values[key] = value }
     }
 
     // Form → address: a field edit rewrites the shared address line.
@@ -130,14 +150,14 @@ internal fun AddLocationDialog(
         title = { Text(stringResource(R.string.drawer_add_unified_location)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                OutlinedTextField(
-                    value = address,
-                    onValueChange = ::changeAddress,
-                    label = { Text(stringResource(R.string.location_path)) },
-                    placeholder = { Text(stringResource(R.string.location_path_hint)) },
-                    singleLine = true,
-                    isError = error != null,
-                    modifier = Modifier.fillMaxWidth(),
+                AddressField(
+                    address = address,
+                    onAddressChange = ::changeAddress,
+                    error = error != null,
+                    wizards = wizards,
+                    expanded = protocolMenu,
+                    onExpandedChange = { if (wizards.isNotEmpty()) protocolMenu = it },
+                    onPick = ::chooseProtocol,
                 )
                 val wizard = selected?.second
                 if (wizard != null) {
@@ -186,6 +206,56 @@ internal fun AddLocationDialog(
             }
         },
     )
+}
+
+/** Address field with a protocol-header menu on the same input. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AddressField(
+    address: String,
+    onAddressChange: (String) -> Unit,
+    error: Boolean,
+    wizards: List<Pair<LocationSupport, LocationWizard>>,
+    expanded: Boolean,
+    onExpandedChange: (Boolean) -> Unit,
+    onPick: (Pair<LocationSupport, LocationWizard>) -> Unit,
+) {
+    ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = onExpandedChange) {
+        OutlinedTextField(
+            value = address,
+            onValueChange = onAddressChange,
+            label = { Text(stringResource(R.string.location_path)) },
+            placeholder = { Text(stringResource(R.string.location_path_hint)) },
+            singleLine = true,
+            isError = error,
+            trailingIcon = if (wizards.isNotEmpty()) {
+                { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) }
+            } else {
+                null
+            },
+            modifier = Modifier
+                .fillMaxWidth()
+                .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryEditable, enabled = wizards.isNotEmpty()),
+        )
+        ExposedDropdownMenu(expanded = expanded, onDismissRequest = { onExpandedChange(false) }) {
+            wizards.forEach { hit ->
+                val wizard = hit.second
+                DropdownMenuItem(
+                    text = {
+                        Column {
+                            Text(wizard.title)
+                            Text(
+                                wizard.addressPrefix,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    },
+                    onClick = { onPick(hit) },
+                )
+            }
+        }
+    }
 }
 
 /** The provider form's map: every write also rewrites the shared address. */

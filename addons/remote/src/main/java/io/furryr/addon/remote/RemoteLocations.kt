@@ -282,6 +282,7 @@ internal class SimpleWizard(
     private val build: (Map<String, String?>) -> Any,
 ) : LocationWizard {
     override val description: String get() = descriptionText()
+    override val addressPrefix: String get() = "$kind://"
 
     override fun fromAddress(address: String): Map<String, String?>? = from?.invoke(address)
 

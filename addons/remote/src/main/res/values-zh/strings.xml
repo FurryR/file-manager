@@ -69,7 +69,6 @@
     <string name="ssh_error_transfer">SSH 文件传输失败。</string>
     <string name="ssh_error_transfer_detail">SSH 文件传输失败：%1$s</string>
     <string name="ssh_error_response">SSH 服务器返回了无效响应。</string>
-    <string name="ssh_error_file_changed">传输过程中 SSH 文件已更改。</string>
     <string name="ssh_error_unavailable">SSH 数据流不可用。</string>
     <string name="ssh_error_cancelled">操作已取消。</string>
 </resources>

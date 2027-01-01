@@ -177,7 +177,7 @@ internal class SshProvider(
     }
 
     override suspend fun prepareMoveSource(path: String, directory: Boolean) =
-        remoteRemoval(path, directory, ::resolve) { location, remote ->
+        remoteRemoval(path, ::resolve) { location, remote ->
             SshExecBackend(location).removeMovedEntry(remote, directory)
         }
 
@@ -203,9 +203,9 @@ internal class SshProvider(
             return@openRemote try {
                 SeekableCacheFileSource(
                     file, mode, display,
-                    commit = { input, length ->
+                    commit = { input, _ ->
                         check(resolve(path).first == location) { "Connection changed during transfer" }
-                        client.uploadStream(remote, input, length)
+                        client.uploadStream(remote, input)
                     },
                     preload = if (mode == OpenMode.READ_WRITE) { target ->
                         val info = client.stat(remote) ?: throw FileNotFoundException(remote)
@@ -242,7 +242,7 @@ internal class SshProvider(
             val input = CountingInputStream(SourceInputStream(src), counter)
             coroutineScope {
                 val upload = async(Dispatchers.IO) {
-                    runInterruptible { client.uploadStream(remote, input, total) }
+                    runInterruptible { client.uploadStream(remote, input) }
                 }
                 try {
                     while (!upload.isCompleted) {

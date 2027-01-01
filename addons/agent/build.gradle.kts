@@ -24,6 +24,25 @@ android {
     lint { disable += "ExpiredTargetSdkVersion" }
 }
 
+// The terminal `agent` client ships as this addon's payload; the daemon links
+// it into the shell PATH directory alongside the shell utilities.
+val nativeOwnerDir = rootProject.layout.projectDirectory.dir("native/build/owners/agent")
+val addonAbis = (extra["addonAbis"] as List<*>).map { it.toString() }
+
+val stageAgentNative = tasks.register<Sync>("stageAgentNative") {
+    dependsOn(rootProject.extra["addonNativeBuildTask"] as String)
+    from(nativeOwnerDir) {
+        addonAbis.forEach { include("$it/libagent.so") }
+    }
+    into(layout.buildDirectory.dir("generated/agentAssets/lib"))
+    rename { it.removePrefix("lib").removeSuffix(".so") }
+}
+
+android {
+    sourceSets["main"].assets.srcDir(layout.buildDirectory.dir("generated/agentAssets"))
+}
+tasks.named("preBuild").configure { dependsOn(stageAgentNative) }
+
 dependencies {
     compileOnly(project(":addon-api"))
     compileOnly(project(":addons:daemon-api"))

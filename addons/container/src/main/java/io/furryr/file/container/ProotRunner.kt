@@ -278,6 +278,9 @@ object ProotRunner {
                 "    export PATH=\"\${PATH:+\$PATH:}\$HUB_PATH\"\n" +
                 "    unset HUB_PATH\n" +
                 "fi\n" +
+                "if [ -z \"\${BROWSER-}\" ]; then\n" +
+                "    export BROWSER=termux-open\n" +
+                "fi\n" +
                 "if [ -n \"\${CONTAINER_START_PATH-}\" ]; then\n" +
                 "    cd \"\$CONTAINER_START_PATH\" 2>/dev/null\n" +
                 "    unset CONTAINER_START_PATH\n" +

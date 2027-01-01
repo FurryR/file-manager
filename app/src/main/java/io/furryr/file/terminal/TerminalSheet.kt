@@ -166,6 +166,7 @@ fun TerminalSheet(
     val currentOnShow by rememberUpdatedState(onShow)
     val currentOnDismiss by rememberUpdatedState(onDismiss)
     val currentOnDropAccepted by rememberUpdatedState(onDropAccepted)
+    val currentCanCreateTerminal by rememberUpdatedState(newTerminal != null)
 
     fun inDropZone(position: Offset): Boolean {
         if (currentExtentPx <= 0f) return false
@@ -182,11 +183,11 @@ fun TerminalSheet(
         object : DragAndDropTarget {
             override fun onStarted(event: DragAndDropEvent) {
                 dragDropped = false
-                if (!currentVisible) currentOnShow()
+                if (currentCanCreateTerminal && !currentVisible) currentOnShow()
             }
 
             override fun onEntered(event: DragAndDropEvent) {
-                if (!currentVisible) currentOnShow()
+                if (currentCanCreateTerminal && !currentVisible) currentOnShow()
             }
 
             override fun onMoved(event: DragAndDropEvent) {
@@ -336,7 +337,10 @@ fun TerminalSheet(
             if (coordinates.isAttached) dragBounds = coordinates.boundsInRoot()
         }
         .dragAndDropTarget(
-            shouldStartDragAndDrop = { it.toAndroidDragEvent().localState is FileEntry },
+            shouldStartDragAndDrop = {
+                (newTerminal != null || visible) &&
+                    it.toAndroidDragEvent().localState is FileEntry
+            },
             target = dropTarget,
         )
     ) {

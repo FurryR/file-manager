@@ -69,12 +69,11 @@ internal class AlistBackend(private val location: AlistLocation) {
         // parent distinguishes absence from permission/network/driver errors.
         return list(parentPath(path)).firstOrNull { it.name == path.substringAfterLast('/') }
     }
-    fun download(path: String, listedSize: Long, sink: (ByteArray, Int) -> Unit) {
+    fun download(path: String, sink: (ByteArray, Int) -> Unit) {
         val parent = parentPath(path)
         val data = api("/api/fs/get", JSONObject().put("path", path).put("password", directoryPassword(parent)),
             protectedDirectory = parent).getJSONObject("data")
         require(!data.getBoolean("is_dir")) { "Cannot download a directory" }
-        val size = data.optLong("size", listedSize)
         var url = URL(URL("$base/"), data.getString("raw_url").also { require(it.isNotBlank()) })
         var redirects = 0
         while (true) {
@@ -104,7 +103,7 @@ internal class AlistBackend(private val location: AlistLocation) {
                     total
                 }
                 val expected = connection.getHeaderFieldLong("Content-Length", -1)
-                if ((expected >= 0 && bytes != expected) || (size >= 0 && bytes != size)) {
+                if (expected >= 0 && bytes != expected) {
                     throw IOException("AList download was incomplete")
                 }
                 return

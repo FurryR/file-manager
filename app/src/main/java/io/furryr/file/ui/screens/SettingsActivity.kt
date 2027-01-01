@@ -139,6 +139,13 @@ private fun SettingsMainPage(
                 .padding(padding)
                 .verticalScroll(rememberScrollState())
         ) {
+            SettingsSection(stringResource(R.string.addons))
+            SettingsRow(
+                title = stringResource(R.string.addons),
+                summary = stringResource(R.string.addons_desc),
+                onClick = { context.startActivity(Intent(context, AddonsActivity::class.java)) },
+            )
+            SettingsDivider()
             SettingsSection(stringResource(R.string.settings_appearance))
             SettingsRow(
                 title = stringResource(R.string.settings_color_scheme),
@@ -262,20 +269,6 @@ private fun SettingsMainPage(
                     },
                 ),
                 onClick = { showLanguageDialog = true },
-            )
-            SettingsDivider()
-            SettingsRow(
-                title = stringResource(R.string.addons),
-                summary = stringResource(R.string.addons_desc),
-                onClick = { context.startActivity(Intent(context, AddonsActivity::class.java)) },
-            )
-            SettingsDivider()
-            SettingsRow(
-                title = stringResource(R.string.settings_debug),
-                summary = stringResource(R.string.settings_debug_desc),
-                onClick = {
-                    throw RuntimeException("Debug exception triggered from settings")
-                },
             )
         }
     }

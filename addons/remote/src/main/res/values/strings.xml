@@ -69,7 +69,6 @@
     <string name="ssh_error_transfer">SSH file transfer failed.</string>
     <string name="ssh_error_transfer_detail">SSH file transfer failed: %1$s</string>
     <string name="ssh_error_response">The SSH server sent an invalid response.</string>
-    <string name="ssh_error_file_changed">The SSH file changed during transfer.</string>
     <string name="ssh_error_unavailable">The SSH data stream is unavailable.</string>
     <string name="ssh_error_cancelled">Operation cancelled.</string>
 </resources>

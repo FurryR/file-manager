@@ -34,6 +34,9 @@ object AddonBindings {
 
     fun filePreviews(): List<Pair<String, FilePreviewBinding>> = registry?.filePreviews().orEmpty()
 
+    fun fileIconOverlays(): List<Pair<String, FileIconOverlayBinding>> =
+        registry?.fileIconOverlays().orEmpty()
+
     val folderFactory: FolderFactory?
         get() = registry?.folderFactory
 }

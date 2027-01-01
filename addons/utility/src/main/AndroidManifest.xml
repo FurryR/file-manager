@@ -10,7 +10,7 @@
         <meta-data android:name="io.furryr.file.addon.format" android:value="1" />
         <meta-data android:name="io.furryr.file.addon.sdk" android:value="1" />
         <meta-data android:name="io.furryr.file.addon.entry" android:value="io.furryr.addon.utility.UtilityAddon" />
-        <meta-data android:name="io.furryr.file.addon.hotReload" android:value="false" />
+        <meta-data android:name="io.furryr.file.addon.hotReload" android:value="true" />
         <meta-data android:name="io.furryr.file.addon.apiExport" android:value="io.furryr.addon.utility.api.UtilityApi" />
         <meta-data android:name="io.furryr.file.addon.dependency" android:value="optional:io.furryr.addon.folder,optional:io.furryr.addon.browser" />
         <meta-data android:name="io.furryr.file.addon.api" android:value="optional:io.furryr.addon.folder.api.FolderApi,optional:io.furryr.addon.browser.api.BrowserApi" />

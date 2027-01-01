@@ -313,6 +313,20 @@ class FolderListing(
         animatedIndices = emptySet()
     }
 
+    /** Play the row reveal ahead of a refresh while the page is hidden. */
+    fun prepareRefreshAnimation() {
+        if (entries.isEmpty()) return
+        val firstVisible = listState.firstVisibleItemIndex.coerceIn(0, entries.lastIndex)
+        beginAnimation(firstVisible, entries.size)
+    }
+
+    private fun beginAnimation(firstVisible: Int, count: Int) {
+        animationStartIndex = firstVisible
+        animatedIndices = (firstVisible until (firstVisible + 24).coerceAtMost(count)).toSet()
+        animationRun++
+        activeAnimationRun = animationRun
+    }
+
     /**
      * Refresh the listing already shown, without waiting for the UI to
      * recompose. Used by the shell and the renderer's own actions.
@@ -383,6 +397,13 @@ class FolderListing(
         if (!force && request == loadedRequest && error == null) {
             isRefreshing = false
             return null
+        }
+        // A refresh starts the reveal on the list already on screen, so the
+        // stale rows do not paint flat while the new listing is fetched.
+        val animationStarted = animate && !locationChanged && entries.isNotEmpty()
+        if (animationStarted && activeAnimationRun == 0) {
+            val firstVisible = listState.firstVisibleItemIndex.coerceIn(0, entries.lastIndex)
+            beginAnimation(firstVisible, entries.size)
         }
         isRefreshing = force
         if (locationChanged && folderOverride?.provider !== observedProvider) bindProvider(null)
@@ -487,10 +508,15 @@ class FolderListing(
                 onNavigationLoaded(requestedPath)
                 isInternal = folder.path.isBarePath && (folder.path.toString() == "/storage/emulated/0" || folder.path.toString().startsWith("/storage/emulated/0/"))
                 if (animate) {
-                    animationStartIndex = firstVisible
-                    animatedIndices = (firstVisible until (firstVisible + 24).coerceAtMost(visible.size)).toSet()
-                    animationRun++
-                    activeAnimationRun = animationRun
+                    if (animationStarted && activeAnimationRun > 0) {
+                        // Keep the reveal already playing, only widen it to
+                        // the refreshed visible window.
+                        animationStartIndex = firstVisible
+                        animatedIndices =
+                            (firstVisible until (firstVisible + 24).coerceAtMost(visible.size)).toSet()
+                    } else {
+                        beginAnimation(firstVisible, visible.size)
+                    }
                 } else {
                     animatedIndices = emptySet()
                     activeAnimationRun = 0

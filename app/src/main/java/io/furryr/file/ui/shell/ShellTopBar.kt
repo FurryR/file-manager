@@ -4,7 +4,6 @@ import android.content.res.Configuration
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.WindowInsets
@@ -25,6 +24,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
@@ -89,50 +89,12 @@ internal fun ShellTopBar(
     val webProgress = (loadProgress ?: 0) / 100f
     var showMoreMenu by remember(activeTab.currentPage.id) { mutableStateOf(false) }
     var menuChildren by remember(activeTab.currentPage.id) { mutableStateOf<List<RendererMenuItem>?>(null) }
-    Column(
+    Box(
         modifier = Modifier
             .background(MaterialTheme.colorScheme.surface)
             .fillMaxWidth()
             .onGloballyPositioned { onBounds(it.boundsInWindow()) },
     ) {
-        if (operationProgress != null && !operationHidden) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(2.dp)
-                    .background(MaterialTheme.colorScheme.primary)
-            )
-        } else if (copyMode) {
-            // A frozen copy/move payload outlives the tab that made
-            // it; the strip keeps the mode visible after switching.
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(2.dp)
-                    .background(MaterialTheme.colorScheme.primary)
-            )
-        } else if (webLoading) {
-            // Same top strip as copy/move progress, so page loading
-            // never adds a second bar or re-measures the content.
-            // A fresh navigation reports progress 0 until the first
-            // byte arrives; a determinate bar at 0 would draw
-            // nothing, so keep an indeterminate animation visible
-            // for that whole wait.
-            if (webProgress > 0f) {
-                LinearProgressIndicator(
-                    progress = { webProgress },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(2.dp),
-                )
-            } else {
-                LinearProgressIndicator(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(2.dp),
-                )
-            }
-        }
         titleAppBar(
             activeTab = activeTab,
             activeRenderer = activeRenderer,
@@ -152,6 +114,46 @@ internal fun ShellTopBar(
             menuChildren = menuChildren,
             onMenuChildren = { menuChildren = it },
         )
+        // Overlay the strip rather than placing it above the bar: a 2 dp
+        // height change would shift the title bar and re-lay out the content.
+        val stripModifier = Modifier
+            .align(Alignment.TopCenter)
+            .fillMaxWidth()
+            .height(2.dp)
+        if (operationProgress != null && !operationHidden) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .height(2.dp)
+                    .background(MaterialTheme.colorScheme.primary)
+            )
+        } else if (copyMode) {
+            // A frozen copy/move payload outlives the tab that made
+            // it; the strip keeps the mode visible after switching.
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .height(2.dp)
+                    .background(MaterialTheme.colorScheme.primary)
+            )
+        } else if (webLoading) {
+            // Same top strip as copy/move progress, so page loading
+            // never adds a second bar or re-measures the content.
+            // A fresh navigation reports progress 0 until the first
+            // byte arrives; a determinate bar at 0 would draw
+            // nothing, so keep an indeterminate animation visible
+            // for that whole wait.
+            if (webProgress > 0f) {
+                LinearProgressIndicator(
+                    progress = { webProgress },
+                    modifier = stripModifier,
+                )
+            } else {
+                LinearProgressIndicator(modifier = stripModifier)
+            }
+        }
     }
 }
 

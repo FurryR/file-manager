@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="addon_name">終端工具</string>
-    <string name="addon_description">提供 run0、here、agent 以及 Termux 風格的剪貼簿/開啟命令，用於存取 shell、定位檔案、開啟網頁分頁和 AI 對話。</string>
+    <string name="addon_description">提供 run0、here 以及 Termux 風格的剪貼簿/開啟命令，用於存取 shell、定位檔案和開啟網頁分頁。</string>
 </resources>

@@ -19,10 +19,10 @@ import io.furryr.file.core.VFile
 internal class ArchiveOpener(
     private val files: FileWorld,
     private val registry: AddonRegistry?,
-    label: String,
+    private val label: () -> String,
 ) : Factory {
-    override val option: FactoryMetadata =
-        FactoryMetadata(id = "archive", label = label, icon = PageIcon.Vector(Icons.Default.Archive))
+    override val option: FactoryMetadata
+        get() = FactoryMetadata(id = "archive", label = label(), icon = PageIcon.Vector(Icons.Default.Archive))
 
     override suspend fun create(file: VFile): Result<RendererBase<*>> {
         val archive = files.proxies.forMime("application/zip")

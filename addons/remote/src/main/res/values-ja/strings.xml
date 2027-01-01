@@ -69,7 +69,6 @@
     <string name="ssh_error_transfer">SSH ファイル転送に失敗しました。</string>
     <string name="ssh_error_transfer_detail">SSH ファイル転送に失敗しました：%1$s</string>
     <string name="ssh_error_response">SSH サーバーが無効な応答を返しました。</string>
-    <string name="ssh_error_file_changed">転送中に SSH ファイルが変更されました。</string>
     <string name="ssh_error_unavailable">SSH データストリームを利用できません。</string>
     <string name="ssh_error_cancelled">操作はキャンセルされました。</string>
 </resources>

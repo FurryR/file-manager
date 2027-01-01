@@ -7,6 +7,7 @@ import io.furryr.addon.hub.HubServer.Reply
 
 import io.furryr.file.agent.AgentEnvironment
 import io.furryr.addon.daemon.api.DaemonApi
+import io.furryr.addon.daemon.api.DaemonTarget
 import io.furryr.addon.daemon.api.HubActions
 import io.furryr.file.addon.api.execution.CommandSpec
 import io.furryr.file.proto.hub.AiConfigResponse
@@ -82,7 +83,12 @@ internal suspend fun HubServer.dispatchExecOps(
                 requireNotNull(HubActions.resolveCwd) { "filesystem resolution is unavailable" }
                     .invoke(root, targetId, it)
             }
-            val env = exec.envMap + Hub.environment(target) +
+            val defaults = if (target is DaemonTarget.Named) {
+                mapOf("BROWSER" to "termux-open")
+            } else {
+                emptyMap()
+            }
+            val env = defaults + exec.envMap + Hub.environment(target) +
                 mapOf("HUB_TERMINAL" to state.terminalId)
             val service = Hub.daemon.execFor(target)
             if (exec.pipes) {

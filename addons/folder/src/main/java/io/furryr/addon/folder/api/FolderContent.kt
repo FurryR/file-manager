@@ -491,7 +491,10 @@ private fun FileRow(
                     onDrag = { change, _ -> change.consume() },
                     onDragEnd = { currentOnFileDragEnd() },
                 )
-            }),
+            })
+                // The default drag shadow caches the first draw. Keep the icon in
+                // a child layer so async previews and badges can redraw independently.
+                .graphicsLayer(),
         )
         Spacer(Modifier.width(12.dp))
         Text(

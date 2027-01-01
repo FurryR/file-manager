@@ -14,6 +14,7 @@ import io.furryr.file.addon.api.AddonApiScope
 import io.furryr.file.addon.api.FactoryBinding
 import io.furryr.file.addon.api.FolderFactory
 import io.furryr.file.addon.api.FileIconBinding
+import io.furryr.file.addon.api.FileIconOverlayBinding
 import io.furryr.file.addon.api.FileIconRegistry
 import io.furryr.file.addon.api.FilePreviewBinding
 import io.furryr.file.addon.api.RendererBase
@@ -99,6 +100,11 @@ class AddonContext(
             "Preview binding requires a valid MIME type"
         }
         filePreviewBindings += binding
+    }
+
+    /** Contribute an async corner badge for file and folder row icons. */
+    fun fileIconOverlay(binding: FileIconOverlayBinding) = registry.declare {
+        fileIconOverlayBindings += binding
     }
 
     fun folder(factory: FolderFactory) = registry.declare {
@@ -261,6 +267,7 @@ class AddonRegistry private constructor(
     internal val factoryBindings = mutableListOf<FactoryBinding>()
     internal val fileIconBindings = mutableListOf<FileIconBinding>()
     internal val filePreviewBindings = mutableListOf<FilePreviewBinding>()
+    internal val fileIconOverlayBindings = mutableListOf<FileIconOverlayBinding>()
     internal var localFolderFactory: FolderFactory? = null
     internal val managedLifecycles = mutableListOf<AddonLifecycle>()
     private val bindings = LinkedHashMap<Class<*>, Any>()
@@ -371,6 +378,9 @@ class AddonRegistry private constructor(
 
     fun filePreviews(): List<Pair<String, FilePreviewBinding>> = contributions()
         .flatMap { module -> module.filePreviewBindings.map { requireNotNull(module.owner) to it } }
+
+    fun fileIconOverlays(): List<Pair<String, FileIconOverlayBinding>> = contributions()
+        .flatMap { module -> module.fileIconOverlayBindings.map { requireNotNull(module.owner) to it } }
 
     private fun contributions(): List<AddonRegistry> = if (parent == null) modules else listOf(this)
 
@@ -497,7 +507,7 @@ class AddonRegistry private constructor(
                     if (registeredSlot == slot) add(action)
                 }
             }
-        }
+        }.sortedBy { it.id }
 
     fun fileMenu(context: ActionContext): List<FileMenuItem> =
         actions(ActionSlots.FILE_MENU).mapNotNull { action ->

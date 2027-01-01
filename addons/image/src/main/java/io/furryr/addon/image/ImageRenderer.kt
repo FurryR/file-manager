@@ -42,6 +42,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import io.furryr.file.addon.api.ClipboardEntry
 import io.furryr.file.addon.api.Factory
 import io.furryr.file.addon.api.FactoryMetadata
 import io.furryr.file.addon.api.FolderIcons
@@ -527,7 +528,21 @@ internal class ImageRendererSession(
 
     override fun menuItems(context: Context): List<RendererMenuItem> = buildList {
         val entry = visitEntry
+        val host = host
         val bookmarks = host?.bookmarks
+        if (host != null) {
+            add(
+                RendererMenuItem(
+                    title = ImageText.get("select_here"),
+                    icon = FolderIcons.SelectAll,
+                    enabled = !host.clipboardInTransfer,
+                    priority = 500,
+                    onClick = {
+                        host.showFileMenu(listOf(ClipboardEntry(currentFile, currentFile.name)))
+                    },
+                ),
+            )
+        }
         if (entry != null && bookmarks != null) {
             val bookmarked = bookmarks.isBookmarked(entry)
             add(

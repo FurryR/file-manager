@@ -1871,10 +1871,18 @@ private fun WebHitDialog(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Spacer(Modifier.height(12.dp))
-                WebHitAction(BrowserIcons.ContentCopy, hostText("copy")) {
-                    // The file, not a string: the tab's own copy flow takes the
-                    // node, so the destination folder streams it on demand.
-                    host.copyFile(target.file, target.stat)
+                val picker = host.pickerSelection
+                WebHitAction(
+                    if (picker != null) FolderIcons.SelectAll else BrowserIcons.ContentCopy,
+                    hostText(if (picker != null) "picker_select" else "copy"),
+                ) {
+                    if (picker != null) {
+                        picker.select(target.file)
+                    } else {
+                        // The file, not a string: the tab's own copy flow takes
+                        // the node, so the destination folder streams it on demand.
+                        host.copyFile(target.file, target.stat)
+                    }
                     onDismiss()
                 }
                 WebHitAction(

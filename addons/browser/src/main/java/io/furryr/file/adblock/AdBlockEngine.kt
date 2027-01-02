@@ -25,13 +25,13 @@ object AdBlockEngine {
     private var attempted = false
 
     private val loadLock = Any()
-    private lateinit var scope: CoroutineScope
 
-    /** Start loading the cached engine when the app process starts. */
-    fun install(context: Context, scope: CoroutineScope) {
+    @Volatile
+    private var scope: CoroutineScope? = null
+
+    /** Attach the addon scope; the engine itself stays lazy until first use. */
+    fun attach(scope: CoroutineScope) {
         this.scope = scope
-        if (!AdBlockSettings.isEnabled(context)) return
-        ensureLoaded(context.applicationContext, force = true)
     }
 
     /** True once a compiled rule set is installed in the native library. */
@@ -44,6 +44,7 @@ object AdBlockEngine {
     fun ensureLoaded(context: Context, force: Boolean = false) {
         if (ready) return
         if (!force && attempted) return
+        val target = scope ?: return
         synchronized(loadLock) {
             if (ready || loading) return
             if (!force && attempted) return
@@ -51,7 +52,7 @@ object AdBlockEngine {
             loading = true
         }
         val app = context.applicationContext
-        scope.launch(Dispatchers.IO) {
+        target.launch(Dispatchers.IO) {
             try {
                 reloadNow(app)
             } finally {
@@ -68,7 +69,7 @@ object AdBlockEngine {
         val app = context.applicationContext
         val cache = AdBlockSettings.engineCache(app)
         if (cache.isFile) {
-            val loaded = runCatching { AdBlockNative.loadEngine(cache.readBytes()) }
+            val loaded = runCatching { AdBlockNative.loadEngine(cache.path) }
                 .getOrDefault(false)
             if (loaded) {
                 ready = true
@@ -81,12 +82,15 @@ object AdBlockEngine {
     /** Compile every enabled list and replace the engine. */
     @Synchronized
     fun rebuildNow(context: Context): Result<Unit> = runCatching {
-        val rules = AdBlockSettings.combinedRules(context)
-        if (rules.isBlank()) {
+        val sources = AdBlockSettings.enabledSources(context)
+        if (sources.isEmpty()) {
             AdBlockNative.clear()
             error("No filter rules")
         }
-        val serialized = AdBlockNative.buildEngine(rules) ?: error("Could not build the engine")
+        val serialized = AdBlockNative.buildEngine(
+            sources.map { it.file.path }.toTypedArray(),
+            sources.map { it.hosts }.toBooleanArray(),
+        ) ?: error("Could not build the engine")
         val cache = AdBlockSettings.engineCache(context)
         cache.parentFile?.mkdirs()
         val temp = File(cache.parentFile, "${cache.name}.tmp")
@@ -106,7 +110,7 @@ object AdBlockEngine {
     /** Rebuild in the background, then report the result on the worker thread. */
     fun rebuildAsync(context: Context, onDone: (Result<Unit>) -> Unit = {}) {
         val app = context.applicationContext
-        scope.launch(Dispatchers.IO) { onDone(rebuildNow(app)) }
+        scope?.launch(Dispatchers.IO) { onDone(rebuildNow(app)) }
     }
 
     /** Drop the native engine (the user turned blocking off). */

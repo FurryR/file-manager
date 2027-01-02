@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -29,6 +30,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import io.furryr.file.R
 import io.furryr.file.addon.api.location.LocationAdding
@@ -64,7 +67,7 @@ internal fun AddLocationDialog(
             support.locationWizard()?.let { support to it }
         }
     }
-    var address by remember { mutableStateOf("") }
+    var address by remember { mutableStateOf(TextFieldValue("")) }
     var protocolMenu by remember { mutableStateOf(false) }
     var selected by remember(wizards) { mutableStateOf<Pair<LocationSupport, LocationWizard>?>(null) }
     val values = remember(wizards) { mutableStateMapOf<String, String?>() }
@@ -73,10 +76,12 @@ internal fun AddLocationDialog(
 
     // Only typed addresses are parsed back into fields. A form-generated
     // address must not reset names, partial ports or other in-progress edits.
-    fun changeAddress(input: String) {
+    fun changeAddress(input: TextFieldValue) {
         address = input
         error = null
-        val trimmed = input.trim()
+        val text = input.text
+        if (hasProtocolHeader(text)) protocolMenu = false
+        val trimmed = text.trim()
         if (trimmed.isEmpty()) {
             selected = null
             values.clear()
@@ -84,7 +89,12 @@ internal fun AddLocationDialog(
         }
         val hit = wizards.firstNotNullOfOrNull { (provider, wizard) ->
             wizard.fromAddress(trimmed)?.let { (provider to wizard) to it }
-        } ?: return
+        }
+        if (hit == null) {
+            selected = null
+            values.clear()
+            return
+        }
         if (selected?.second !== hit.first.second) {
             selected = hit.first
             values.clear()
@@ -96,20 +106,26 @@ internal fun AddLocationDialog(
     // user does not need to remember scheme spellings.
     fun chooseProtocol(hit: Pair<LocationSupport, LocationWizard>) {
         val wizard = hit.second
-        address = wizard.addressPrefix
+        val prefix = wizard.addressPrefix
+        address = TextFieldValue(prefix, selection = TextRange(prefix.length))
         protocolMenu = false
         error = null
         if (selected?.second !== wizard) {
             selected = hit
             values.clear()
         }
-        wizard.fromAddress(address)?.forEach { (key, value) -> if (value != null) values[key] = value }
+        wizard.fromAddress(prefix)?.forEach { (key, value) -> if (value != null) values[key] = value }
     }
 
     // Form → address: a field edit rewrites the shared address line.
     fun syncAddress() {
         val wizard = selected?.second ?: return
-        wizard.toAddress(values)?.let { if (it != address) address = it }
+        wizard.toAddress(values)?.let {
+            if (it != address.text) {
+                address = TextFieldValue(it, selection = TextRange(it.length))
+                if (hasProtocolHeader(it)) protocolMenu = false
+            }
+        }
     }
 
     fun submit() {
@@ -156,7 +172,7 @@ internal fun AddLocationDialog(
                     error = error != null,
                     wizards = wizards,
                     expanded = protocolMenu,
-                    onExpandedChange = { if (wizards.isNotEmpty()) protocolMenu = it },
+                    onExpandedChange = { protocolMenu = it },
                     onPick = ::chooseProtocol,
                 )
                 val wizard = selected?.second
@@ -212,15 +228,20 @@ internal fun AddLocationDialog(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun AddressField(
-    address: String,
-    onAddressChange: (String) -> Unit,
+    address: TextFieldValue,
+    onAddressChange: (TextFieldValue) -> Unit,
     error: Boolean,
     wizards: List<Pair<LocationSupport, LocationWizard>>,
     expanded: Boolean,
     onExpandedChange: (Boolean) -> Unit,
     onPick: (Pair<LocationSupport, LocationWizard>) -> Unit,
 ) {
-    ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = onExpandedChange) {
+    val menuAvailable = wizards.isNotEmpty() && !hasProtocolHeader(address.text)
+    val menuExpanded = expanded && menuAvailable
+    ExposedDropdownMenuBox(
+        expanded = menuExpanded,
+        onExpandedChange = { if (menuAvailable) onExpandedChange(it) },
+    ) {
         OutlinedTextField(
             value = address,
             onValueChange = onAddressChange,
@@ -228,16 +249,20 @@ private fun AddressField(
             placeholder = { Text(stringResource(R.string.location_path_hint)) },
             singleLine = true,
             isError = error,
-            trailingIcon = if (wizards.isNotEmpty()) {
-                { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) }
+            trailingIcon = if (menuAvailable) {
+                { ExposedDropdownMenuDefaults.TrailingIcon(expanded = menuExpanded) }
             } else {
                 null
             },
             modifier = Modifier
                 .fillMaxWidth()
-                .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryEditable, enabled = wizards.isNotEmpty()),
+                .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryEditable, enabled = menuAvailable),
         )
-        ExposedDropdownMenu(expanded = expanded, onDismissRequest = { onExpandedChange(false) }) {
+        ExposedDropdownMenu(
+            expanded = menuExpanded,
+            onDismissRequest = { onExpandedChange(false) },
+            modifier = Modifier.heightIn(max = 200.dp),
+        ) {
             wizards.forEach { hit ->
                 val wizard = hit.second
                 DropdownMenuItem(
@@ -257,6 +282,12 @@ private fun AddressField(
         }
     }
 }
+
+private val ProtocolHeader = Regex("^[A-Za-z][A-Za-z0-9+.-]*://")
+
+/** A typed protocol header (https://, ftp://, …) already selects the form. */
+private fun hasProtocolHeader(address: String): Boolean =
+    ProtocolHeader.containsMatchIn(address.trim())
 
 /** The provider form's map: every write also rewrites the shared address. */
 private class AddressSyncingValues(

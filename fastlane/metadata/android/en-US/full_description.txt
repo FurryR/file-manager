@@ -1,26 +1,41 @@
-File is a file manager for Android. It browses local storage, SAF trees,
-FTP, SFTP, SSH, AList and HTTP(S) locations in one tabbed interface.
+File is a privacy-first, power-user file manager for Android. It brings local
+storage, SAF trees, FTP, SFTP, SSH, AList and HTTP(S) locations into one
+tabbed interface.
 
-It can list and extract zip-compatible archives, edit text files, view images, render
-HTML files, open files with other apps, and share files through a
-document provider. Tabs keep their own history and renderer state, so
-switching tabs does not reload a page or a web view.
+Browse files with tabs that keep their own history and renderer state, so
+switching tabs never reloads a folder, web page, image or editor. Manage
+selections with copy, move, rename, delete, properties, permission editing,
+search, bookmarks and sharing through Android's document provider.
 
-Power-user features are optional:
-* Root or Shizuku access for system directories.
-* Linux containers using chroot or proot, with a nested Wayland desktop
-  and PulseAudio.
-* A terminal, an AI agent, an in-app browser with userscripts and
-  ad-blocking lists, and a code editor with language support.
+Archive tools are built in:
+* Browse and extract ZIP, 7z, TAR, gzip, bzip2 and xz archives.
+* Create and edit ZIP, 7z and TAR with 7-Zip via JNI, including compression
+  levels, algorithms and optional passwords for ZIP and 7z.
+* Read seekable archives in place instead of copying them first. Stream-only
+  sources are staged once in the cache.
+
+More tools are optional addons:
+* Root or Shizuku access for protected system folders.
+* Linux containers using chroot or proot, with a nested Wayland desktop and
+  PulseAudio.
+* A terminal with extra keys and touch controls, plus run0 and here utilities.
+* A text editor with syntax highlighting and language server support, an image
+  viewer with zoom and rotation, and a browser with ad blocking, userscripts
+  and a download manager.
 * Chrome DevTools for WebView debugging.
+* An anonymous read-write FTP server for sharing a folder.
+* An AI agent with configurable OpenAI-compatible providers, tools, approval
+  rules, sessions and MCP servers.
+* APK details, installation and an installed-application browser.
 
-Root and Shizuku are not required. Without them the app works as a
-normal file manager. Container root filesystems are downloaded only when
-you explicitly create a container. AI requests go only to the
-OpenAI-compatible provider you configure; the app ships no API keys and
-does not send telemetry.
+Root and Shizuku are not required; without them File works as a normal file
+manager. Container root filesystems are downloaded only when you create a
+container. AI requests go only to the provider you configure. The app ships
+no API keys, no ads, no tracking and no telemetry.
 
-File is free software under the GPL-3.0-only. The universal APK
-contains native code for arm64-v8a, armeabi-v7a, x86 and x86_64.
+All features ship as signed, optional addons; third-party addons can be
+imported as APKs signed with their own key.
 
-No ads. No tracking. No proprietary services are required.
+File is free software under GPL-3.0-only. Release APKs contain native code
+for arm64-v8a, armeabi-v7a, x86 and x86_64, with per-ABI and universal APKs
+published on GitHub Releases.

@@ -15,21 +15,21 @@ import io.furryr.file.core.Path
  * so no directory listing or extra I/O is needed to identify it.
  */
 internal class PackageFolderIconProvider(private val context: Context) : FileIconOverlayProvider {
-    private val icons = LruCache<String, ImageBitmap>(64)
     private val missing = LruCache<String, Boolean>(64)
+
+    override fun cacheKey(request: FileIconOverlayRequest): String? {
+        val entry = request.entry
+        if (!entry.isDirectory) return null
+        return packageNameForPath(entry.path)
+    }
 
     override suspend fun overlay(request: FileIconOverlayRequest): ImageBitmap? {
         val entry = request.entry
         if (!entry.isDirectory) return null
         val packageName = packageNameForPath(entry.path) ?: return null
-        icons.get(packageName)?.let { return it }
         if (missing.get(packageName) == true) return null
         val icon = loadIcon(packageName)
-        if (icon != null) {
-            icons.put(packageName, icon)
-        } else {
-            missing.put(packageName, true)
-        }
+        if (icon == null) missing.put(packageName, true)
         return icon
     }
 

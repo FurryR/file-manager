@@ -1,6 +1,7 @@
 package io.furryr.file
 
 import android.content.Context
+import android.os.Build
 import android.os.Bundle
 import android.util.Log
 import android.view.MotionEvent
@@ -28,6 +29,7 @@ import io.furryr.file.open.IncomingOpen
 import io.furryr.file.open.OpenRequest
 import io.furryr.file.open.RevealRequest
 import io.furryr.file.addon.api.HostPages
+import io.furryr.file.ui.components.AboutDialog
 import io.furryr.file.ui.theme.FileManagerTheme
 import io.furryr.file.ui.util.OperationNotification
 
@@ -118,11 +120,13 @@ class MainActivity : ComponentActivity() {
                 AddonHost.failStartup(failure)
             }
             if (isFinishing || isDestroyed) return@launch
+            val showAboutOnStart = consumeAboutForVersion(this@MainActivity)
             // The world is built under the launcher's splash screen. The
             // activity draws its first frame only once that work is done, so
             // startup never shows a spinner window of its own.
             setContent {
                 var darkTheme by remember { mutableStateOf(prefs.getBoolean("dark_theme", true)) }
+                var showAbout by remember { mutableStateOf(showAboutOnStart) }
 
                 FileManagerTheme(darkTheme = darkTheme) {
                     Surface(modifier = Modifier.fillMaxSize()) {
@@ -139,6 +143,9 @@ class MainActivity : ComponentActivity() {
                                 }
                             )
                         }
+                    }
+                    if (showAbout) {
+                        AboutDialog(onDismiss = { showAbout = false })
                     }
                 }
             }
@@ -207,4 +214,26 @@ class MainActivity : ComponentActivity() {
     }
 
     private var openRequestId = 0
+}
+
+private const val AboutPrefs = "about"
+private const val AboutShownVersion = "shown_version"
+
+@Suppress("DEPRECATION")
+private fun versionCode(context: Context): Long {
+    val info = context.packageManager.getPackageInfo(context.packageName, 0)
+    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        info.longVersionCode
+    } else {
+        info.versionCode.toLong()
+    }
+}
+
+/** The About card is shown once per installed version: first install and every update. */
+private fun consumeAboutForVersion(context: Context): Boolean {
+    val prefs = context.getSharedPreferences(AboutPrefs, Context.MODE_PRIVATE)
+    val current = runCatching { versionCode(context) }.getOrNull() ?: return false
+    if (prefs.getLong(AboutShownVersion, 0L) >= current) return false
+    prefs.edit().putLong(AboutShownVersion, current).apply()
+    return true
 }

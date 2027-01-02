@@ -7,6 +7,9 @@ import android.graphics.ImageDecoder
 import android.graphics.Matrix
 import android.media.ExifInterface
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.view.Choreographer
 import androidx.annotation.RequiresApi
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -83,8 +86,34 @@ import kotlin.math.roundToInt
 private const val MAX_IMAGE_BYTES = 512L * 1024 * 1024
 private const val MAX_DECODE_SIDE = 4096
 private const val FALLBACK_DECODE_SIDE = 2048
+private const val NEIGHBOR_DECODE_SIDE = 1024
 private const val THUMBNAIL_SIZE = 96
 private const val READ_CHUNK = 128 * 1024
+
+private fun screenMaxSide(context: Context): Int {
+    val metrics = context.resources.displayMetrics
+    return max(metrics.widthPixels, metrics.heightPixels).coerceAtLeast(1)
+}
+
+private fun initialDecodeSide(context: Context): Int =
+    screenMaxSide(context).coerceIn(512, MAX_DECODE_SIDE)
+
+private fun neighborDecodeSide(context: Context): Int =
+    (screenMaxSide(context) / 2).coerceIn(512, NEIGHBOR_DECODE_SIDE)
+
+/** Keep a replaced bitmap alive through the next frames, then release its native pixels. */
+private fun recycleLater(bitmap: Bitmap?) {
+    if (bitmap == null || bitmap.isRecycled) return
+    val run = Runnable {
+        Choreographer.getInstance().postFrameCallback {
+            Choreographer.getInstance().postFrameCallback {
+                if (!bitmap.isRecycled) bitmap.recycle()
+            }
+        }
+    }
+    if (Looper.myLooper() == Looper.getMainLooper()) run.run()
+    else Handler(Looper.getMainLooper()).post(run)
+}
 
 internal class ImageFailure(
     detail: String,
@@ -172,6 +201,8 @@ internal class ImageRendererSession(
     private var currentFile by mutableStateOf(initialFile)
     private var neighborLoaded by mutableStateOf<Map<Int, LoadedImage>>(emptyMap())
     private var neighborPreviews by mutableStateOf<Map<Int, ImageBitmap>>(emptyMap())
+    private var currentBitmap: Bitmap? = null
+    private var currentThumbnail: Bitmap? = null
 
     var image by mutableStateOf<ImageBitmap?>(null)
         private set
@@ -252,10 +283,19 @@ internal class ImageRendererSession(
                 val currentAddress = currentFile.path.toString()
                 siblings = images
                 siblingIndex = images.indexOfFirst { it.path.toString() == currentAddress }
-                preloadNeighbors()
             }
             siblingsLoaded = true
         }
+    }
+
+    fun prepareNeighborsForSwipe() {
+        if (closed || preloadJob?.isActive == true || neighborLoaded.isNotEmpty()) return
+        if (!siblingsLoaded || siblingIndex < 0) return
+        preloadNeighbors()
+    }
+
+    fun clearNeighborPreviews() {
+        clearNeighbors()
     }
 
     private fun preloadNeighbors() {
@@ -265,24 +305,66 @@ internal class ImageRendererSession(
         val targets = listOf(-1, 1).mapNotNull { step ->
             siblings.getOrNull(index + step)?.let { step to it }
         }
-        if (targets.isEmpty()) {
-            neighborLoaded = emptyMap()
-            neighborPreviews = emptyMap()
-            return
-        }
+        if (targets.isEmpty()) return
         val ownerAddress = currentFile.path.toString()
+        val maxSide = neighborDecodeSide(context)
         preloadJob?.cancel()
         preloadJob = scope.launch {
             val loaded = LinkedHashMap<Int, LoadedImage>()
             for ((step, node) in targets) {
                 val result = runCatching {
-                    readImage(context, node, maxDecodeSide = FALLBACK_DECODE_SIDE)
+                    readImage(context, node, maxDecodeSide = maxSide, includeThumbnail = true)
                 }.getOrNull() ?: continue
-                if (closed || currentFile.path.toString() != ownerAddress) return@launch
+                if (closed || currentFile.path.toString() != ownerAddress) {
+                    releaseLoadedImage(result)
+                    return@launch
+                }
                 loaded[step] = result
                 neighborLoaded = loaded.toMap()
                 neighborPreviews = loaded.mapValues { it.value.bitmap.asImageBitmap() }
             }
+        }
+    }
+
+    private fun clearNeighbors() {
+        preloadJob?.cancel()
+        preloadJob = null
+        val loaded = neighborLoaded
+        neighborLoaded = emptyMap()
+        neighborPreviews = emptyMap()
+        for (value in loaded.values) {
+            if (value.bitmap !== currentBitmap && value.bitmap !== currentThumbnail) {
+                recycleLater(value.bitmap)
+            }
+            if (value.thumbnail !== value.bitmap &&
+                value.thumbnail !== currentBitmap &&
+                value.thumbnail !== currentThumbnail
+            ) {
+                recycleLater(value.thumbnail)
+            }
+        }
+    }
+
+    private fun releaseLoadedImage(value: LoadedImage) {
+        if (value.bitmap !== currentBitmap && value.bitmap !== currentThumbnail) {
+            recycleLater(value.bitmap)
+        }
+        if (value.thumbnail !== value.bitmap &&
+            value.thumbnail !== currentBitmap &&
+            value.thumbnail !== currentThumbnail
+        ) {
+            recycleLater(value.thumbnail)
+        }
+    }
+
+    private fun replaceCurrent(bitmap: Bitmap?, thumbnail: Bitmap?) {
+        val oldBitmap = currentBitmap
+        val oldThumbnail = currentThumbnail
+        currentBitmap = bitmap
+        currentThumbnail = thumbnail
+        image = bitmap?.asImageBitmap()
+        if (oldBitmap != null && oldBitmap !== oldThumbnail && oldBitmap !== bitmap) {
+            recycleLater(oldBitmap)
         }
     }
 
@@ -308,25 +390,31 @@ internal class ImageRendererSession(
         error = null
         reportProgress(0)
         try {
-            val loadedImage = readImage(context.applicationContext, currentFile) { percent ->
+            val loadedImage = readImage(
+                context.applicationContext,
+                currentFile,
+                maxDecodeSide = initialDecodeSide(context),
+            ) { percent ->
                 reportProgress(percent)
             }
-            if (closed || generation != loadGeneration) return
-            image = loadedImage.bitmap.asImageBitmap()
+            if (closed || generation != loadGeneration) {
+                releaseLoadedImage(loadedImage)
+                return
+            }
+            replaceCurrent(loadedImage.bitmap, loadedImage.thumbnail)
             meta = ImageMeta(loadedImage.width, loadedImage.height, loadedImage.bytes, loadedImage.format)
             state.rotation = rotation
             loaded = true
             host?.updatePageIcon(PageIcon.Bitmap(loadedImage.thumbnail.asImageBitmap()))
             fit()
-            if (siblingsLoaded) preloadNeighbors()
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Throwable) {
             if (generation != loadGeneration || closed) return
             if (failure is VirtualMachineError && failure !is OutOfMemoryError) throw failure
+            replaceCurrent(null, null)
             error = failure as? ImageFailure ?: ImageFailure(ImageText.get("image_open_failed"), failure)
             loaded = true
-            image = null
             meta = null
         } finally {
             if (generation == loadGeneration) {
@@ -342,7 +430,8 @@ internal class ImageRendererSession(
         if (loading || closed) return
         loadJob?.cancel()
         error = null
-        image = null
+        replaceCurrent(null, null)
+        clearNeighbors()
         meta = null
         loaded = false
         loadJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -359,7 +448,8 @@ internal class ImageRendererSession(
         if (index < 0 || targetIndex !in siblings.indices) return false
         val host = host ?: return false
         val next = siblings[targetIndex]
-        val preview = neighborLoaded[step]
+        val held = neighborLoaded
+        val preview = held[step]
         preloadJob?.cancel()
         preloadJob = null
         loadJob?.cancel()
@@ -369,6 +459,9 @@ internal class ImageRendererSession(
         currentFile = next
         neighborLoaded = emptyMap()
         neighborPreviews = emptyMap()
+        for ((key, value) in held) {
+            if (key != step || value !== preview) releaseLoadedImage(value)
+        }
         state.rotation = 0
         rotation = 0
         error = null
@@ -377,20 +470,19 @@ internal class ImageRendererSession(
         offsetX = 0f
         offsetY = 0f
         if (preview != null) {
-            image = preview.bitmap.asImageBitmap()
+            replaceCurrent(preview.bitmap, preview.thumbnail)
             meta = ImageMeta(preview.width, preview.height, preview.bytes, preview.format)
             loaded = true
             host.updatePageIcon(PageIcon.Bitmap(preview.thumbnail.asImageBitmap()))
             fit()
         } else {
-            image = null
+            replaceCurrent(null, null)
             meta = null
             loaded = false
         }
         // Replace the current stop so Back still returns to the folder.
         host.onPageVisited(next.path.toString(), replacePrevious = oldAddress)
         host.updateTitle(next.name)
-        preloadNeighbors()
         loadJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             load(host.context ?: return@launch)
         }
@@ -597,6 +689,7 @@ internal class ImageRendererSession(
         loadJob?.cancel()
         loadJob = null
         if (loading) loading = false
+        clearNeighbors()
     }
 
     override fun dispose() {
@@ -610,9 +703,8 @@ internal class ImageRendererSession(
         preloadJob?.cancel()
         preloadJob = null
         scope.cancel()
-        neighborLoaded = emptyMap()
-        neighborPreviews = emptyMap()
-        image = null
+        clearNeighbors()
+        replaceCurrent(null, null)
         meta = null
     }
 }
@@ -689,6 +781,7 @@ private fun ImageContent(
                     var multiTouch = false
                     var moved = false
                     var swiping = false
+                    var neighborRequested = false
                     var totalPan = Offset.Zero
                     do {
                         val event = awaitPointerEvent()
@@ -704,6 +797,10 @@ private fun ImageContent(
                         if (moved && pressed.isNotEmpty()) {
                             if (!multiTouch && pressed.size <= 1 && session.isAtFit) {
                                 swiping = true
+                                if (!neighborRequested) {
+                                    neighborRequested = true
+                                    session.prepareNeighborsForSwipe()
+                                }
                                 val limit = width * 0.4f
                                 dragOffset = totalPan.x.coerceIn(-limit, limit)
                             } else {
@@ -723,13 +820,16 @@ private fun ImageContent(
                     if (moved && swiping && !multiTouch && step != 0 && session.canStep(step)) {
                         swipeJob = uiScope.launch {
                             animateSwipeOffset(released, -step * width, 180L) { dragOffset = it }
-                            session.finishSwipe(step)
+                            if (!session.finishSwipe(step)) session.clearNeighborPreviews()
                             dragOffset = 0f
                         }
                     } else if (released != 0f) {
                         swipeJob = uiScope.launch {
                             animateSwipeOffset(released, 0f, 160L) { dragOffset = it }
+                            if (neighborRequested) session.clearNeighborPreviews()
                         }
+                    } else if (neighborRequested) {
+                        session.clearNeighborPreviews()
                     }
                 }
             },
@@ -785,6 +885,7 @@ internal suspend fun readImage(
     file: VFile,
     maxDecodeSide: Int = MAX_DECODE_SIDE,
     maxBytes: Long = MAX_IMAGE_BYTES,
+    includeThumbnail: Boolean = true,
     onProgress: suspend (Int) -> Unit = {},
 ): LoadedImage = withContext(Dispatchers.IO) {
     val stat = try {
@@ -856,7 +957,7 @@ internal suspend fun readImage(
         val mime = stat?.mime ?: ContentTypes.fromName(file.name)
         LoadedImage(
             bitmap = decoded.bitmap,
-            thumbnail = makeThumbnail(decoded.bitmap),
+            thumbnail = if (includeThumbnail) makeThumbnail(decoded.bitmap) else decoded.bitmap,
             width = decoded.width,
             height = decoded.height,
             bytes = bytes,

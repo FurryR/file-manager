@@ -45,6 +45,12 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+private const val PREVIEW_CACHE_BYTES = 2 * 1024 * 1024
+private const val OVERLAY_CACHE_BYTES = 1 * 1024 * 1024
+
+private fun imageBitmapBytes(value: ImageBitmap): Int =
+    value.width.coerceAtLeast(0) * value.height.coerceAtLeast(0) * 4
+
 /** Semantic color role a file icon uses; resolved against the active Material theme. */
 enum class FileIconTint {
     Primary,
@@ -117,6 +123,9 @@ data class FileIconOverlayRequest(
 /** Produces an optional corner badge; throwing or returning null keeps the icon unchanged. */
 fun interface FileIconOverlayProvider {
     suspend fun overlay(request: FileIconOverlayRequest): ImageBitmap?
+
+    /** Stable cache key for sharing one badge across entries; null falls back to the path. */
+    fun cacheKey(request: FileIconOverlayRequest): String? = null
 }
 
 /** A corner-badge provider hosted by an addon; higher [priority] is tried first. */
@@ -137,8 +146,12 @@ data class FileIconOverlayBinding(
 object FileIconRegistry {
     const val DIRECTORY_MIME: String = "inode/directory"
 
-    private val previewCache = LruCache<String, ImageBitmap>(128)
-    private val overlayCache = LruCache<String, ImageBitmap>(128)
+    private val previewCache = object : LruCache<String, ImageBitmap>(PREVIEW_CACHE_BYTES) {
+        override fun sizeOf(key: String, value: ImageBitmap): Int = imageBitmapBytes(value)
+    }
+    private val overlayCache = object : LruCache<String, ImageBitmap>(OVERLAY_CACHE_BYTES) {
+        override fun sizeOf(key: String, value: ImageBitmap): Int = imageBitmapBytes(value)
+    }
 
     internal fun clearPreviewCache() {
         previewCache.evictAll()
@@ -181,11 +194,15 @@ object FileIconRegistry {
         val application = request.context.applicationContext ?: request.context
         val effective = if (application === request.context) request else request.copy(context = application)
         for ((_, binding) in bindings.sortedByDescending { it.second.priority }) {
+            val sharedKey = binding.provider.cacheKey(effective)
+            val entryKey = sharedKey ?: buildString {
+                append(request.entry.path)
+                append(':').append(request.entry.isDirectory)
+            }
             val cacheKey = buildString {
                 append(System.identityHashCode(binding.provider))
                 append(':').append(request.world?.id)
-                append(':').append(request.entry.path)
-                append(':').append(request.entry.isDirectory)
+                append(':').append(entryKey)
             }
             overlayCache.get(cacheKey)?.let { return it }
             val result = try {
@@ -319,7 +336,7 @@ fun FilePreviewIcon(
     val revision = AddonBindings.revision
     val context = LocalContext.current
     val density = LocalDensity.current
-    val previewSize = with(density) { 48.dp.roundToPx() }.coerceAtLeast(48)
+    val previewSize = with(density) { 24.dp.roundToPx() }.coerceAtLeast(16)
     val mime = remember(entry.name, revision) { ContentTypes.fromName(entry.name) }
     val spec = remember(entry.name, entry.isDirectory, mime, revision) {
         FileIconRegistry.resolve(

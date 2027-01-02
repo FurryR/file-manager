@@ -14,42 +14,87 @@
 use adblock::lists::{ParseOptions, RuleTypes};
 use adblock::request::Request;
 use adblock::{Engine, FilterSet};
-use jni::objects::{JClass, JString};
+use jni::objects::{JBooleanArray, JClass, JObjectArray, JString};
 use jni::sys::{jboolean, jbyteArray, JNI_FALSE, JNI_TRUE};
 use jni::JNIEnv;
 use std::sync::RwLock;
 
 static ENGINE: RwLock<Option<Engine>> = RwLock::new(None);
 
-/// Parse a full filter list and install it as the current engine.
+const MAX_LIST_BYTES: u64 = 16 * 1024 * 1024;
+
+/// Parse every filter-list file and install the resulting engine.
 ///
-/// Returns the serialized cache, or null when parsing panics or the rule text
-/// cannot be read. The cache is only a load-time optimization: a null result
-/// leaves the previous engine in place.
+/// Each file is read and parsed as its own list, so a rebuild never builds one
+/// concatenated rule string on the Kotlin side. Hosts files are rewritten to
+/// Adblock Plus syntax before parsing.
 #[no_mangle]
 pub extern "system" fn Java_io_furryr_file_adblock_AdBlockNative_nativeBuildEngine<'local>(
     mut env: JNIEnv<'local>,
     _class: JClass<'local>,
-    rules: JString<'local>,
+    files: JObjectArray<'local>,
+    host_flags: JBooleanArray<'local>,
 ) -> jbyteArray {
-    let Ok(text) = env.get_string(&rules) else {
+    let Ok(count) = env.get_array_length(&files) else {
         return std::ptr::null_mut();
     };
-    let rules = String::from(text);
+    let Ok(flag_count) = env.get_array_length(&host_flags) else {
+        return std::ptr::null_mut();
+    };
+    if count <= 0 || count != flag_count {
+        return std::ptr::null_mut();
+    }
+    let mut flags = vec![JNI_FALSE; count as usize];
+    if env.get_boolean_array_region(&host_flags, 0, &mut flags).is_err() {
+        return std::ptr::null_mut();
+    }
+
+    let mut lists = Vec::with_capacity(count as usize);
+    for index in 0..count {
+        let Ok(element) = env.get_object_array_element(&files, index) else {
+            return std::ptr::null_mut();
+        };
+        let name = JString::from(element);
+        let Ok(path) = env.get_string(&name) else {
+            return std::ptr::null_mut();
+        };
+        let path: String = path.into();
+        let within_limit = std::fs::metadata(&path)
+            .map(|meta| meta.is_file() && meta.len() <= MAX_LIST_BYTES)
+            .unwrap_or(false);
+        if !within_limit {
+            continue;
+        }
+        let Ok(bytes) = std::fs::read(&path) else {
+            continue;
+        };
+        let mut text = String::from_utf8_lossy(&bytes).into_owned();
+        if flags[index as usize] != JNI_FALSE {
+            text = expand_hosts(&text);
+        }
+        if !text.trim().is_empty() {
+            lists.push(text);
+        }
+    }
+    if lists.is_empty() {
+        return std::ptr::null_mut();
+    }
 
     // Parsing a multi-megabyte list can panic on a malformed pattern. Never
     // let that cross the JNI boundary.
-    let built = std::panic::catch_unwind(|| {
+    let built = std::panic::catch_unwind(move || {
         let mut set = FilterSet::new(false);
         // The WebView blocks network requests only; cosmetic rules would be
         // parsed, stored and never used.
-        set.add_filter_list(
-            rules,
-            ParseOptions {
-                rule_types: RuleTypes::NetworkOnly,
-                ..ParseOptions::default()
-            },
-        );
+        for list in lists {
+            set.add_filter_list(
+                list,
+                ParseOptions {
+                    rule_types: RuleTypes::NetworkOnly,
+                    ..ParseOptions::default()
+                },
+            );
+        }
         Engine::new_with_filter_set(set)
     });
     let Ok(engine) = built else {
@@ -68,21 +113,74 @@ pub extern "system" fn Java_io_furryr_file_adblock_AdBlockNative_nativeBuildEngi
         .unwrap_or(std::ptr::null_mut())
 }
 
-/// Replace the current engine with a cache written by
-/// [`nativeBuildEngine`]. Returns false when the cache is corrupt.
+/// Rewrite `0.0.0.0 domain` / `127.0.0.1 domain` lines into `||domain^`.
+fn expand_hosts(text: &str) -> String {
+    let mut output = String::with_capacity(text.len());
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with('!') {
+            output.push_str(line);
+            output.push('\n');
+            continue;
+        }
+        match hosts_tail(trimmed) {
+            Some(tail) => {
+                for part in tail.split_whitespace() {
+                    if part.starts_with('#') {
+                        break;
+                    }
+                    if !part.is_empty() {
+                        output.push_str("||");
+                        output.push_str(part);
+                        output.push_str("^\n");
+                    }
+                }
+            }
+            None => {
+                output.push_str(line);
+                output.push('\n');
+            }
+        }
+    }
+    output
+}
+
+fn hosts_tail(line: &str) -> Option<&str> {
+    for prefix in ["0.0.0.0", "127.0.0.1", "::1", "::"] {
+        if let Some(rest) = line.strip_prefix(prefix) {
+            if rest.starts_with(char::is_whitespace) {
+                let tail = rest.trim_start();
+                if !tail.is_empty() {
+                    return Some(tail);
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Install a cache produced by [`nativeBuildEngine`] read from [path].
+///
+/// Reading in native code avoids copying the serialized cache through a Java
+/// byte array. Returns false when the file is missing or corrupt.
 #[no_mangle]
 pub extern "system" fn Java_io_furryr_file_adblock_AdBlockNative_nativeLoadEngine<'local>(
-    env: JNIEnv<'local>,
+    mut env: JNIEnv<'local>,
     _class: JClass<'local>,
-    serialized: jni::objects::JByteArray<'local>,
+    path: JString<'local>,
 ) -> jboolean {
-    let Ok(bytes) = env.convert_byte_array(&serialized) else {
+    let Ok(path) = env.get_string(&path) else {
+        return JNI_FALSE;
+    };
+    let path: String = path.into();
+    let Ok(bytes) = std::fs::read(&path) else {
         return JNI_FALSE;
     };
     let loaded = std::panic::catch_unwind(|| {
         let mut engine = Engine::default();
         engine.deserialize(&bytes).ok().map(|()| engine)
     });
+    drop(bytes);
     let Ok(engine) = loaded else {
         return JNI_FALSE;
     };

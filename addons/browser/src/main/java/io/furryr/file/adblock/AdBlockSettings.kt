@@ -34,6 +34,12 @@ data class AdBlockList(
     val hosts: Boolean = false,
 )
 
+/** One enabled filter-list body on disk, with whether it uses hosts syntax. */
+data class AdBlockSource(
+    val file: File,
+    val hosts: Boolean,
+)
+
 /** Result of one "update filter lists" run. */
 data class AdBlockUpdateReport(
     val updated: Int,
@@ -191,23 +197,16 @@ object AdBlockSettings {
         return File(context.filesDir, "adblock/lists/$safe.txt")
     }
 
-    /** Combine every enabled list into the text the engine parses. */
+    /** Body files for every enabled list that is present on disk. */
     @Synchronized
-    fun combinedRules(context: Context): String {
-        val builder = StringBuilder()
+    fun enabledSources(context: Context): List<AdBlockSource> {
+        val result = mutableListOf<AdBlockSource>()
         for (list in lists(context)) {
             if (!list.enabled) continue
             val file = listFile(context, list.id)
-            if (!file.isFile) continue
-            val text = try {
-                readLimited(file.inputStream(), MAX_LIST_BYTES).toString(Charsets.UTF_8)
-            } catch (_: Exception) {
-                continue
-            }
-            builder.append(if (list.hosts) hostsToRules(text) else text)
-            builder.append('\n')
+            if (file.isFile) result.add(AdBlockSource(file, list.hosts))
         }
-        return builder.toString()
+        return result
     }
 
     /**
@@ -306,29 +305,6 @@ object AdBlockSettings {
             )
         }
         return result
-    }
-
-    /** Rewrite `0.0.0.0 domain` / `127.0.0.1 domain` lines into `||domain^`. */
-    private fun hostsToRules(text: String): String {
-        val builder = StringBuilder(text.length)
-        for (line in text.lineSequence()) {
-            val trimmed = line.trim()
-            if (trimmed.isEmpty() || trimmed.startsWith("#") || trimmed.startsWith("!")) {
-                builder.append(line).append('\n')
-                continue
-            }
-            val match = HOSTS_LINE.matchEntire(trimmed)
-            if (match == null) {
-                builder.append(line).append('\n')
-                continue
-            }
-            val tail = match.groupValues[1]
-            for (part in tail.split(Regex("\\s+"))) {
-                if (part.startsWith("#")) break
-                if (part.isNotEmpty()) builder.append("||").append(part).append("^\n")
-            }
-        }
-        return builder.toString()
     }
 
     private fun looksLikeHosts(text: String): Boolean {

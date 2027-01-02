@@ -1,1 +1,1 @@
-A file manager with archives, remote locations, root and containers.
+Power-user file manager: archives, remote, root & containers.

@@ -1,0 +1,8 @@
+File 1.0.1
+
+- Tabbed browsing with independent history and renderer state
+- Archive browsing, extraction and editing improvements
+- Image viewer with zoom, pan and rotation
+- Remote location fixes and SSH/shell utility updates
+- Reorganized settings, addon manager and file actions
+- Bug fixes for file stat, notifications and AI agent sessions

@@ -12,9 +12,11 @@ This directory keeps the source-side F-Droid notes and a draft of the
    (`v1.0.0`). `UpdateCheckMode: Tags` relies on this.
 3. Replace `commit: v1.0.0` in `io.furryr.file.yml` with the full commit hash
    of the tag. F-Droid prefers a hash over a moving tag.
-4. Add at least one phone screenshot (two are recommended) under
-   `fastlane/metadata/android/en-US/images/phoneScreenshots/`. They must be
-   captured from a real device; the icon is already present.
+4. Phone screenshots are captured under
+   `fastlane/metadata/android/en-US/images/phoneScreenshots/` (six previews:
+   tabs, archive, image viewer, editor, terminal and addon manager). Refresh
+   them from a real device before release; the icon and feature graphic are
+   already present.
 5. Build once from a clean clone:
    ```bash
    ./gradlew assembleRelease -PskipPostprocess

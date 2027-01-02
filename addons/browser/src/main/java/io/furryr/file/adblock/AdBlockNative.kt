@@ -13,13 +13,13 @@ internal object AdBlockNative {
         true
     }.getOrDefault(false)
 
-    /** Parse [rules] and install the result; returns the serialized cache. */
-    fun buildEngine(rules: String): ByteArray? =
-        if (available) runCatching { nativeBuildEngine(rules) }.getOrNull() else null
+    /** Parse the filter-list files and install the result; returns the serialized cache. */
+    fun buildEngine(files: Array<String>, hosts: BooleanArray): ByteArray? =
+        if (available) runCatching { nativeBuildEngine(files, hosts) }.getOrNull() else null
 
-    /** Install a cache produced by [buildEngine]. */
-    fun loadEngine(serialized: ByteArray): Boolean =
-        if (available) runCatching { nativeLoadEngine(serialized) }.getOrDefault(false) else false
+    /** Install a cache produced by [buildEngine] from [cachePath]. */
+    fun loadEngine(cachePath: String): Boolean =
+        if (available) runCatching { nativeLoadEngine(cachePath) }.getOrDefault(false) else false
 
     fun clear() {
         if (available) runCatching { nativeClear() }
@@ -36,10 +36,10 @@ internal object AdBlockNative {
         }
 
     @JvmStatic
-    private external fun nativeBuildEngine(rules: String): ByteArray?
+    private external fun nativeBuildEngine(files: Array<String>, hosts: BooleanArray): ByteArray?
 
     @JvmStatic
-    private external fun nativeLoadEngine(serialized: ByteArray): Boolean
+    private external fun nativeLoadEngine(cachePath: String): Boolean
 
     @JvmStatic
     private external fun nativeClear()

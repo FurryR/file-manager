@@ -4,12 +4,17 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
+import android.os.Bundle
+import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.Message
+import android.os.Messenger
 import android.util.Log
 import android.view.Surface
 import java.io.File
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 /**
@@ -53,8 +58,8 @@ object WaylandManager {
     private val lock = Any()
 
     private var binding: ServiceConnection? = null
-    private var hostConnection = CompletableFuture<WaylandService>()
-    private var host: WaylandService? = null
+    private var hostConnection = CompletableFuture<RemoteHost>()
+    private var host: RemoteHost? = null
     private var viewerSurface: Surface? = null
     private var viewerWidth = 0
     private var viewerHeight = 0
@@ -103,13 +108,20 @@ object WaylandManager {
      * existing file alone could be stale after a process crash.
      */
     fun ensureHost(context: Context) {
-        val appContext = context.applicationContext
-        ensurePrepared(appContext)
+        val addonContext = context.applicationContext
+        ensurePrepared(addonContext)
+        val appContext = hostApplication(context)
         bindHost(appContext)
         if (Looper.myLooper() != Looper.getMainLooper()) {
             val connection = synchronized(lock) { hostConnection }
             try {
-                connection.get(10, TimeUnit.SECONDS).awaitReady()
+                connection.get(10, TimeUnit.SECONDS)
+                val socket = File(socketDir(addonContext), SOCKET_NAME)
+                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+                while (!socket.exists() && System.nanoTime() < deadline) {
+                    Thread.sleep(50)
+                }
+                check(socket.exists()) { "Wayland compositor did not create $socket" }
             } catch (error: Exception) {
                 Log.w(TAG, "Wayland host did not become ready", error)
             }
@@ -131,12 +143,40 @@ object WaylandManager {
         if (connection != null) context.applicationContext.unbindService(connection)
     }
 
+    /** Thin binder proxy for the private-process compositor service. */
+    private class RemoteHost(private val messenger: Messenger) {
+        fun attach(surface: Surface, width: Int, height: Int) {
+            val data = Bundle().apply { putParcelable("surface", surface) }
+            messenger.send(Message.obtain(null, 1, width, height).apply { this.data = data })
+        }
+
+        fun detach() {
+            messenger.send(Message.obtain(null, 2))
+        }
+
+        fun setScale(scale: Float) {
+            val data = Bundle().apply { putFloat("scale", scale) }
+            messenger.send(Message.obtain(null, 3).apply { this.data = data })
+        }
+    }
+
+    /** Bind the resident service from the real Application, not an Activity-backed addon wrapper. */
+    private fun hostApplication(context: Context): Context {
+        var current: Context = context
+        while (current is android.content.ContextWrapper) {
+            val base = current.baseContext
+            if (base === current) break
+            current = base
+        }
+        return current.applicationContext
+    }
+
     private fun bindHost(context: Context) {
         synchronized(lock) {
             if (binding != null) return
             val connection = object : ServiceConnection {
                 override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
-                    val target = (service as? WaylandService.LocalBinder)?.service
+                    val target = service?.let { RemoteHost(Messenger(it)) }
                     synchronized(lock) {
                         if (binding !== this) return
                         if (target == null) {

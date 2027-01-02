@@ -31,7 +31,11 @@ import io.furryr.addon.browser.http.WebTransferService
 import io.furryr.addon.browser.http.WebTransfers
 import io.furryr.file.addon.api.location.LocationStore
 import io.furryr.file.provider.ProviderSchemes
+import android.content.ComponentCallbacks2
+import android.content.res.Configuration
 import android.webkit.WebView
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * HTTP(S) resources, HTML, live URLs and browser-owned services: the WebView
@@ -119,9 +123,38 @@ class BrowserAddon : Addon {
             android.webkit.CookieManager.getInstance().removeAllCookies(null)
             io.furryr.file.render.WebDialogGuards.clear()
         }
+        val application = context.applicationContext ?: context
+        var trimCallbacks: ComponentCallbacks2? = null
         app.lifecycle(
-            start = { AdBlockEngine.install(context, app.scope) },
+            start = {
+                AdBlockEngine.attach(app.scope)
+                val callbacks = object : ComponentCallbacks2 {
+                    @Suppress("DEPRECATION")
+                    override fun onTrimMemory(level: Int) {
+                        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+                            AdBlockEngine.clear()
+                            AdBlockEngine.resetAttempt()
+                        }
+                    }
+
+                    override fun onLowMemory() {
+                        AdBlockEngine.clear()
+                        AdBlockEngine.resetAttempt()
+                    }
+
+                    override fun onConfigurationChanged(newConfig: Configuration) = Unit
+                }
+                withContext(Dispatchers.Main.immediate) {
+                    trimCallbacks?.let(application::unregisterComponentCallbacks)
+                    trimCallbacks = callbacks
+                    application.registerComponentCallbacks(callbacks)
+                }
+            },
             stop = {
+                withContext(Dispatchers.Main.immediate) {
+                    trimCallbacks?.let(application::unregisterComponentCallbacks)
+                    trimCallbacks = null
+                }
                 app.stopService(WebTransferService::class.java)
                 AdBlockEngine.clear()
             },

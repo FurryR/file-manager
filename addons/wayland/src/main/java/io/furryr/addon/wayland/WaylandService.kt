@@ -4,8 +4,12 @@ import android.content.Context
 import io.furryr.file.addon.AddonService
 import io.furryr.file.addon.ServiceCapability
 import android.content.Intent
-import android.os.Binder
+import android.os.Bundle
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
+import android.os.Message
+import android.os.Messenger
 import android.util.Log
 import android.view.Surface
 import java.io.File
@@ -33,9 +37,27 @@ class WaylandService : AddonService {
     private var attachedSurface: Surface? = null
     private var attachedSize = 0 to 0
 
-    inner class LocalBinder : Binder() {
-        val service get() = this@WaylandService
-    }
+    private val messenger = Messenger(object : Handler(Looper.getMainLooper()) {
+        override fun handleMessage(msg: Message) {
+            when (msg.what) {
+                MSG_ATTACH -> {
+                    @Suppress("DEPRECATION")
+                    val surface = msg.data.getParcelable<Surface>("surface") ?: return
+                    attach(surface, msg.arg1, msg.arg2)
+                }
+                MSG_DETACH -> detach()
+                MSG_SCALE -> msg.data.getFloat("scale", 1f).let(::setScale)
+                MSG_READY -> executor.execute {
+                    val data = Bundle().apply {
+                        putBoolean("started", started)
+                        failure?.let { putString("failure", it) }
+                    }
+                    msg.replyTo?.send(Message.obtain(null, MSG_READY).apply { this.data = data })
+                }
+                else -> super.handleMessage(msg)
+            }
+        }
+    })
 
     override fun onCreate(context: Context) {
         this.context = context
@@ -73,14 +95,9 @@ class WaylandService : AddonService {
         }
     }
 
-    override fun onBind(intent: Intent?): IBinder = LocalBinder()
+    override fun onBind(intent: Intent?): IBinder = messenger.binder
 
-    internal fun awaitReady() {
-        executor.submit {}.get(10, TimeUnit.SECONDS)
-        check(started) { "Wayland compositor is not running: ${failure ?: "unknown reason"}" }
-    }
-
-    internal fun attach(surface: Surface, width: Int, height: Int) {
+    private fun attach(surface: Surface, width: Int, height: Int) {
         executor.execute {
             attachedSurface = surface
             attachedSize = width to height
@@ -88,14 +105,14 @@ class WaylandService : AddonService {
         }
     }
 
-    internal fun detach() {
+    private fun detach() {
         executor.execute {
             NativeCompositor.nativeDetachSurface()
             attachedSurface = null
         }
     }
 
-    internal fun setScale(scale: Float) {
+    private fun setScale(scale: Float) {
         executor.execute { NativeCompositor.nativeSetScale(scale) }
     }
 
@@ -109,5 +126,9 @@ class WaylandService : AddonService {
 
     private companion object {
         const val TAG = "WaylandService"
+        const val MSG_ATTACH = 1
+        const val MSG_DETACH = 2
+        const val MSG_SCALE = 3
+        const val MSG_READY = 4
     }
 }
